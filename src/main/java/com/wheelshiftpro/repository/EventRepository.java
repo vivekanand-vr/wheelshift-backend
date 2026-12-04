@@ -52,4 +52,16 @@ public interface EventRepository extends JpaRepository<Event, Long> {
      * Find events by title containing (case insensitive).
      */
     Page<Event> findByTitleContainingIgnoreCase(String title, Pageable pageable);
+
+    /**
+     * Events with a client.
+     */
+    Page<Event> findByClientId(Long clientId, Pageable pageable);
+
+    /**
+     * Events an employee attends.
+     */
+    @Query(value = "SELECT e FROM Event e JOIN e.attendees a WHERE a.id = :employeeId",
+           countQuery = "SELECT COUNT(e) FROM Event e JOIN e.attendees a WHERE a.id = :employeeId")
+    Page<Event> findByAttendeeId(@Param("employeeId") Long employeeId, Pageable pageable);
 }

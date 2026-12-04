@@ -53,6 +53,16 @@ public interface ClientRepository extends JpaRepository<Client, Long> {
     Page<Client> searchClients(@Param("searchTerm") String searchTerm, Pageable pageable);
 
     /**
+     * Picker lookup: optional case-insensitive match on name/email/phone and optional status.
+     */
+    @Query("SELECT c FROM Client c WHERE " +
+           "(:q IS NULL OR LOWER(c.name) LIKE LOWER(CONCAT('%', :q, '%')) " +
+           "    OR LOWER(c.email) LIKE LOWER(CONCAT('%', :q, '%')) " +
+           "    OR c.phone LIKE CONCAT('%', :q, '%')) " +
+           "AND (:status IS NULL OR c.status = :status)")
+    Page<Client> lookup(@Param("q") String q, @Param("status") ClientStatus status, Pageable pageable);
+
+    /**
      * Find top buyers by total purchases.
      */
     @Query("SELECT c FROM Client c WHERE c.totalPurchases > 0 ORDER BY c.totalPurchases DESC")

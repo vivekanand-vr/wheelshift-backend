@@ -2,45 +2,28 @@ package com.wheelshiftpro.mapper;
 
 import com.wheelshiftpro.dto.response.FileMetadataResponse;
 import com.wheelshiftpro.entity.FileMetadata;
+import com.wheelshiftpro.utils.FileUrlBuilder;
 import org.mapstruct.Mapper;
+import org.mapstruct.Mapping;
 
 import java.util.List;
 
 /**
- * MapStruct mapper for converting between FileMetadata entity and DTOs.
+ * MapStruct mapper for FileMetadata entity.
+ *
+ * <p>{@code publicUrl} is generated per response as a signed, expiring URL (the value stored in
+ * the database is a legacy unsigned path and is not exposed).
  */
-@Mapper(componentModel = "spring")
+@Mapper(componentModel = "spring", imports = FileUrlBuilder.class)
 public interface FileMetadataMapper {
 
-    /**
-     * Convert FileMetadata entity to full response DTO.
-     *
-     * @param fileMetadata FileMetadata entity
-     * @return FileMetadataResponse DTO
-     */
+    @Mapping(target = "publicUrl", expression = "java(FileUrlBuilder.buildFileUrl(fileMetadata.getFileId()))")
     FileMetadataResponse toResponse(FileMetadata fileMetadata);
 
-    /**
-     * Convert FileMetadata entity to simplified response DTO.
-     *
-     * @param fileMetadata FileMetadata entity
-     * @return Simplified FileMetadataResponse DTO
-     */
+    @Mapping(target = "publicUrl", expression = "java(FileUrlBuilder.buildFileUrl(fileMetadata.getFileId()))")
     FileMetadataResponse.Simplified toSimplifiedResponse(FileMetadata fileMetadata);
 
-    /**
-     * Convert list of FileMetadata entities to list of response DTOs.
-     *
-     * @param fileMetadataList List of FileMetadata entities
-     * @return List of FileMetadataResponse DTOs
-     */
     List<FileMetadataResponse> toResponseList(List<FileMetadata> fileMetadataList);
 
-    /**
-     * Convert list of FileMetadata entities to list of simplified response DTOs.
-     *
-     * @param fileMetadataList List of FileMetadata entities
-     * @return List of simplified FileMetadataResponse DTOs
-     */
     List<FileMetadataResponse.Simplified> toSimplifiedResponseList(List<FileMetadata> fileMetadataList);
 }

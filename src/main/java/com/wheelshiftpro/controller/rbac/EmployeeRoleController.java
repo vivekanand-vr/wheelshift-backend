@@ -1,5 +1,6 @@
 package com.wheelshiftpro.controller.rbac;
 
+import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.rbac.RoleResponse;
 import com.wheelshiftpro.service.rbac.RoleService;
 
@@ -26,28 +27,28 @@ public class EmployeeRoleController {
     @GetMapping("/{employeeId}/roles")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Operation(summary = "Get employee roles", description = "Retrieve all roles assigned to an employee")
-    public ResponseEntity<Set<RoleResponse>> getEmployeeRoles(@PathVariable Long employeeId) {
+    public ResponseEntity<ApiResponse<Set<RoleResponse>>> getEmployeeRoles(@PathVariable Long employeeId) {
         Set<RoleResponse> response = roleService.getRolesByEmployeeId(employeeId);
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     @PostMapping("/{employeeId}/roles/{roleId}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Operation(summary = "Assign role to employee", description = "Assign a role to an employee (Admin or Super Admin)")
-    public ResponseEntity<Void> assignRoleToEmployee(
+    public ResponseEntity<ApiResponse<Void>> assignRoleToEmployee(
             @PathVariable Long employeeId,
             @PathVariable Long roleId) {
         roleService.assignRoleToEmployee(employeeId, roleId);
-        return ResponseEntity.ok().build();
+        return ResponseEntity.ok(ApiResponse.<Void>success("Updated successfully", null));
     }
 
     @DeleteMapping("/{employeeId}/roles/{roleId}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Operation(summary = "Remove role from employee", description = "Remove a role from an employee (Admin or Super Admin)")
-    public ResponseEntity<Void> removeRoleFromEmployee(
+    public ResponseEntity<ApiResponse<Void>> removeRoleFromEmployee(
             @PathVariable Long employeeId,
             @PathVariable Long roleId) {
         roleService.removeRoleFromEmployee(employeeId, roleId);
-        return ResponseEntity.noContent().build();
+        return ResponseEntity.ok(ApiResponse.<Void>success("Deleted successfully", null));
     }
 }

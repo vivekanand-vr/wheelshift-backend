@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.dto.response.CarResponse;
 import com.wheelshiftpro.dto.request.CarInspectionRequest;
 import com.wheelshiftpro.dto.response.CarInspectionResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -21,7 +22,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
+import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -102,7 +103,7 @@ public class CarInspectionServiceImpl implements CarInspectionService {
     public PageResponse<CarInspectionResponse> getAllInspections(int page, int size) {
         log.debug("Fetching all inspections - page: {}, size: {}", page, size);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("inspectionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
         Page<CarInspection> inspectionsPage = carInspectionRepository.findAll(pageable);
 
         return buildPageResponse(inspectionsPage);
@@ -131,7 +132,7 @@ public class CarInspectionServiceImpl implements CarInspectionService {
             throw new ResourceNotFoundException("Car", "id", carId);
         }
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("inspectionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
         Page<CarInspection> inspectionsPage = carInspectionRepository.findByCarId(carId, pageable);
 
         return buildPageResponse(inspectionsPage);
@@ -161,7 +162,7 @@ public class CarInspectionServiceImpl implements CarInspectionService {
             throw new ResourceNotFoundException("Employee", "id", employeeId);
         }
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("inspectionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
         // Note: CarInspection entity uses inspectorName field, not employee relationship
         // This method returns empty results as there's no employee relationship
         Page<CarInspection> inspectionsPage = Page.empty(pageable);
@@ -175,7 +176,7 @@ public class CarInspectionServiceImpl implements CarInspectionService {
                                                                           int page, int size) {
         log.debug("Fetching inspections between {} and {}", startDate, endDate);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("inspectionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
         Page<CarInspection> inspectionsPage = carInspectionRepository.findByInspectionDateBetween(
                 startDate, endDate, pageable);
 
@@ -184,11 +185,11 @@ public class CarInspectionServiceImpl implements CarInspectionService {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<?> getCarsRequiringInspection(int daysSinceLastInspection, int page, int size) {
+    public PageResponse<CarResponse> getCarsRequiringInspection(int daysSinceLastInspection, int page, int size) {
         log.debug("Fetching cars requiring inspection (last inspection > {} days ago)", daysSinceLastInspection);
 
         // Return empty page response for now - implementation requires complex query
-        return PageResponse.builder()
+        return PageResponse.<CarResponse>builder()
                 .content(Collections.emptyList())
                 .pageNumber(page)
                 .pageSize(size)

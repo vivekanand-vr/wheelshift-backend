@@ -21,7 +21,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
+import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -115,7 +115,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
     public PageResponse<MotorcycleInspectionResponse> getAllInspections(int page, int size) {
         log.debug("Fetching all motorcycle inspections - page: {}, size: {}", page, size);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("inspectionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
         Page<MotorcycleInspection> inspectionsPage = motorcycleInspectionRepository.findAll(pageable);
 
         return buildPageResponse(inspectionsPage);
@@ -144,7 +144,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
             throw new ResourceNotFoundException("Motorcycle", "id", motorcycleId);
         }
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("inspectionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
         List<MotorcycleInspection> inspections = motorcycleInspectionRepository.findByMotorcycleIdOrderByInspectionDateDesc(motorcycleId);
         
         // Convert list to page
@@ -180,7 +180,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
             throw new ResourceNotFoundException("Employee", "id", inspectorId);
         }
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("inspectionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
         List<MotorcycleInspection> inspections = motorcycleInspectionRepository.findByInspectorId(inspectorId);
         
         // Convert list to page
@@ -198,7 +198,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
                                                                                  int page, int size) {
         log.debug("Fetching motorcycle inspections between {} and {}", startDate, endDate);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("inspectionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
         List<MotorcycleInspection> inspections = motorcycleInspectionRepository.findByInspectionDateBetween(startDate, endDate);
         
         // Convert list to page
@@ -215,7 +215,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
     public PageResponse<MotorcycleInspectionResponse> getFailedInspections(int page, int size) {
         log.debug("Fetching failed motorcycle inspections");
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("inspectionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
         List<MotorcycleInspection> inspections = motorcycleInspectionRepository.findByPassedFalse();
         
         // Convert list to page
@@ -232,7 +232,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
     public PageResponse<MotorcycleInspectionResponse> getInspectionsRequiringRepair(int page, int size) {
         log.debug("Fetching motorcycle inspections requiring repair");
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("inspectionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
         List<MotorcycleInspection> inspections = motorcycleInspectionRepository.findByRequiresRepairTrue();
         
         // Convert list to page
@@ -249,7 +249,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
     public PageResponse<MotorcycleInspectionResponse> getInspectionsWithAccidentHistory(int page, int size) {
         log.debug("Fetching motorcycle inspections with accident history");
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("inspectionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
         List<MotorcycleInspection> inspections = motorcycleInspectionRepository.findByHasAccidentHistoryTrue();
         
         // Convert list to page
@@ -266,7 +266,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
     public PageResponse<MotorcycleInspectionResponse> getInspectionsByCondition(String condition, int page, int size) {
         log.debug("Fetching motorcycle inspections with condition: {}", condition);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("inspectionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
         Page<MotorcycleInspection> inspectionsPage = motorcycleInspectionRepository.findByOverallCondition(condition, pageable);
 
         return buildPageResponse(inspectionsPage);

@@ -1,5 +1,9 @@
 package com.wheelshiftpro.service.impl;
 
+import org.springframework.data.domain.PageRequest;
+import com.wheelshiftpro.dto.response.TaskBoardResponse;
+import java.util.LinkedHashMap;
+import com.wheelshiftpro.dto.response.TaskStatisticsResponse;
 import com.wheelshiftpro.dto.request.TaskRequest;
 import com.wheelshiftpro.dto.response.PageResponse;
 import com.wheelshiftpro.dto.response.TaskResponse;
@@ -21,7 +25,7 @@ import com.wheelshiftpro.service.TaskService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
+import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -41,6 +45,9 @@ import java.util.Map;
 @Slf4j
 @Transactional(rollbackFor = Exception.class)
 public class TaskServiceImpl implements TaskService {
+
+    private static final int MAX_BOARD_COLUMN = 200;
+    private static final int MAX_BOARD_DONE = 100;
 
     private final TaskRepository taskRepository;
     private final TaskMapper taskMapper;
@@ -150,7 +157,7 @@ public class TaskServiceImpl implements TaskService {
     public PageResponse<TaskResponse> getAllTasks(String search, int page, int size) {
         log.debug("Fetching all tasks - search: {}, page: {}, size: {}", search, page, size);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         Page<Task> tasksPage;
         
         if (search != null && !search.trim().isEmpty()) {
@@ -197,7 +204,7 @@ public class TaskServiceImpl implements TaskService {
         log.debug("Searching tasks with filters - search: {}, assignedTo: {}, status: {}, priority: {}, startDate: {}, endDate: {}",
                 search, assignedToId, status, priority, startDate, endDate);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
 
         // Build specification for filtering
         Specification<Task> spec = (root, query, cb) -> cb.conjunction();
@@ -246,7 +253,7 @@ public class TaskServiceImpl implements TaskService {
             throw new ResourceNotFoundException("Employee", "id", employeeId);
         }
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         
         // Build specification with employee filter and optional text search
         Specification<Task> spec = (root, query, cb) -> cb.equal(root.get("assignee").get("id"), employeeId);
@@ -269,7 +276,7 @@ public class TaskServiceImpl implements TaskService {
     public PageResponse<TaskResponse> getTasksByStatus(TaskStatus status, int page, int size) {
         log.debug("Fetching tasks by status: {}", status);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         Page<Task> tasksPage = taskRepository.findByStatus(status, pageable);
 
         return buildPageResponse(tasksPage);
@@ -280,7 +287,7 @@ public class TaskServiceImpl implements TaskService {
     public PageResponse<TaskResponse> getTasksByPriority(TaskPriority priority, int page, int size) {
         log.debug("Fetching tasks by priority: {}", priority);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         Page<Task> tasksPage = taskRepository.findByPriority(priority, pageable);
 
         return buildPageResponse(tasksPage);
@@ -291,7 +298,7 @@ public class TaskServiceImpl implements TaskService {
     public PageResponse<TaskResponse> getOverdueTasks(int page, int size) {
         log.debug("Fetching overdue tasks");
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("dueDate"));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("dueDate"));
         Specification<Task> spec = (root, query, cb) -> cb.and(
                 cb.lessThan(root.get("dueDate"), LocalDateTime.now()),
                 cb.notEqual(root.get("status"), TaskStatus.DONE)
@@ -340,13 +347,11 @@ public class TaskServiceImpl implements TaskService {
 
     @Override
     @Transactional(readOnly = true)
-    public Object getTaskStatistics() {
+    public TaskStatisticsResponse getTaskStatistics() {
         log.debug("Fetching task statistics");
 
-        Map<String, Object> statistics = new HashMap<>();
-
         // Get counts by status
-        Map<String, Long> statusCounts = new HashMap<>();
+        Map<String, Long> statusCounts = new LinkedHashMap<>();
         for (TaskStatus status : TaskStatus.values()) {
             Specification<Task> spec = (root, query, cb) -> cb.equal(root.get("status"), status);
             long count = taskRepository.count(spec);
@@ -354,16 +359,14 @@ public class TaskServiceImpl implements TaskService {
         }
 
         // Get counts by priority
-        Map<String, Long> priorityCounts = new HashMap<>();
+        Map<String, Long> priorityCounts = new LinkedHashMap<>();
         for (TaskPriority priority : TaskPriority.values()) {
             Specification<Task> spec = (root, query, cb) -> cb.equal(root.get("priority"), priority);
             long count = taskRepository.count(spec);
             priorityCounts.put(priority.name(), count);
         }
 
-        statistics.put("statusCounts", statusCounts);
-        statistics.put("priorityCounts", priorityCounts);
-        statistics.put("totalTasks", taskRepository.count());
+        long totalTasks = taskRepository.count();
 
         // Get overdue count
         Specification<Task> overdueSpec = (root, query, cb) -> cb.and(
@@ -371,7 +374,12 @@ public class TaskServiceImpl implements TaskService {
                 cb.notEqual(root.get("status"), TaskStatus.DONE)
         );
         long overdueCount = taskRepository.count(overdueSpec);
-        statistics.put("overdueTasks", overdueCount);
+        TaskStatisticsResponse statistics = TaskStatisticsResponse.builder()
+                .totalTasks(totalTasks)
+                .overdueTasks(overdueCount)
+                .statusCounts(statusCounts)
+                .priorityCounts(priorityCounts)
+                .build();
 
         log.info("Retrieved task statistics");
         return statistics;
@@ -383,6 +391,46 @@ public class TaskServiceImpl implements TaskService {
             return employeeRepository.getReferenceById(u.getId());
         }
         return null;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public TaskBoardResponse getTaskBoard(Long assigneeId, TaskPriority priority, int columnLimit, int doneLimit) {
+        int openLimit = Math.min(Math.max(columnLimit, 1), MAX_BOARD_COLUMN);
+        int finishedLimit = Math.min(Math.max(doneLimit, 0), MAX_BOARD_DONE);
+
+        Map<String, List<TaskResponse>> columns = new LinkedHashMap<>();
+        Map<String, Long> totals = new LinkedHashMap<>();
+        for (TaskStatus status : TaskStatus.values()) {
+            Specification<Task> spec = (root, query, cb) -> cb.equal(root.get("status"), status);
+            if (assigneeId != null) {
+                spec = spec.and((root, query, cb) -> cb.equal(root.get("assignee").get("id"), assigneeId));
+            }
+            if (priority != null) {
+                spec = spec.and((root, query, cb) -> cb.equal(root.get("priority"), priority));
+            }
+
+            boolean done = status == TaskStatus.DONE;
+            int limit = done ? finishedLimit : openLimit;
+            if (limit == 0) {
+                columns.put(status.name(), List.of());
+                totals.put(status.name(), taskRepository.count(spec));
+                continue;
+            }
+            Sort sort = done
+                    ? Sort.by(Sort.Order.desc("updatedAt"))
+                    : Sort.by(Sort.Order.asc("dueDate").nullsLast(), Sort.Order.asc("id"));
+            Page<Task> page = taskRepository.findAll(spec, PageRequest.of(0, limit, sort));
+            columns.put(status.name(), taskMapper.toResponseList(page.getContent()));
+            totals.put(status.name(), page.getTotalElements());
+        }
+
+        return TaskBoardResponse.builder()
+                .columns(columns)
+                .totals(totals)
+                .columnLimit(openLimit)
+                .doneLimit(finishedLimit)
+                .build();
     }
 
     private PageResponse<TaskResponse> buildPageResponse(Page<Task> page) {

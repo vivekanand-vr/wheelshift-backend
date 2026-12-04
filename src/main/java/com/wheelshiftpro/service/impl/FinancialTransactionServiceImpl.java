@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service.impl;
 
+import java.util.LinkedHashMap;
+import com.wheelshiftpro.dto.response.FinancialSummaryResponse;
 import com.wheelshiftpro.dto.request.FinancialTransactionRequest;
 import com.wheelshiftpro.dto.response.FinancialTransactionResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -23,7 +25,7 @@ import com.wheelshiftpro.service.FinancialTransactionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
+import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -124,7 +126,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
     public PageResponse<FinancialTransactionResponse> getAllTransactions(int page, int size) {
         log.debug("Fetching all transactions - page: {}, size: {}", page, size);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("transactionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("transactionDate").descending());
         Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findAll(pageable);
 
         return buildPageResponse(transactionsPage);
@@ -153,7 +155,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
         log.debug("Searching transactions with filters - saleId: {}, type: {}, method: {}, startDate: {}, endDate: {}",
                 saleId, transactionType, paymentMethod, startDate, endDate);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("transactionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("transactionDate").descending());
 
         // Build specification for filtering
         Specification<FinancialTransaction> spec = (root, query, cb) -> cb.conjunction();
@@ -194,7 +196,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
             throw new ResourceNotFoundException("Sale", "id", saleId);
         }
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("transactionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("transactionDate").descending());
         Specification<FinancialTransaction> spec = (root, query, cb) -> cb.equal(root.get("sale").get("id"), saleId);
         Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findAll(spec, pageable);
 
@@ -206,7 +208,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
     public PageResponse<FinancialTransactionResponse> getTransactionsByType(TransactionType transactionType, int page, int size) {
         log.debug("Fetching transactions by type: {}", transactionType);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("transactionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("transactionDate").descending());
         Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findByTransactionType(
                 transactionType, pageable);
 
@@ -218,7 +220,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
     public PageResponse<FinancialTransactionResponse> getTransactionsByPaymentMethod(PaymentMethod paymentMethod, int page, int size) {
         log.debug("Fetching transactions by payment method: {}", paymentMethod);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("transactionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("transactionDate").descending());
         Specification<FinancialTransaction> spec = (root, query, cb) -> cb.equal(root.get("paymentMethod"), paymentMethod);
         Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findAll(spec, pageable);
 
@@ -231,7 +233,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
                                                                                   int page, int size) {
         log.debug("Fetching transactions between {} and {}", startDate, endDate);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("transactionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("transactionDate").descending());
         LocalDateTime startDateTime = startDate.atStartOfDay();
         LocalDateTime endDateTime = endDate.plusDays(1).atStartOfDay();
 
@@ -266,57 +268,50 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
 
     @Override
     @Transactional(readOnly = true)
-    public Object getFinancialSummary(LocalDate startDate, LocalDate endDate) {
+    public FinancialSummaryResponse getFinancialSummary(LocalDate startDate, LocalDate endDate) {
         log.debug("Fetching financial summary between {} and {}", startDate, endDate);
 
-        LocalDateTime startDateTime = startDate.atStartOfDay();
-        LocalDateTime endDateTime = endDate.plusDays(1).atStartOfDay();
+        LocalDateTime startInclusive = startDate.atStartOfDay();
+        LocalDateTime endExclusive = endDate.plusDays(1).atStartOfDay();
 
-        Map<String, Object> summary = new HashMap<>();
+        List<FinancialTransaction> transactions = financialTransactionRepository.findAll(
+                (root, query, cb) -> cb.and(
+                        cb.greaterThanOrEqualTo(root.get("transactionDate"), startInclusive),
+                        cb.lessThan(root.get("transactionDate"), endExclusive)
+                )
+        );
 
-        // Get totals by transaction type
-        Map<String, Double> totalsByType = new HashMap<>();
+        // Every enum value is present (zero when no transactions) so clients get a stable shape.
+        Map<String, BigDecimal> totalsByType = new LinkedHashMap<>();
         for (TransactionType type : TransactionType.values()) {
-            List<FinancialTransaction> transactions = financialTransactionRepository.findAll(
-                    (root, query, cb) -> cb.and(
-                            cb.equal(root.get("transactionType"), type),
-                            cb.between(root.get("transactionDate"), startDateTime, endDateTime)
-                    )
-            );
-
-            double total = transactions.stream()
-                    .map(FinancialTransaction::getAmount)
-                    .mapToDouble(BigDecimal::doubleValue)
-                    .sum();
-
-            totalsByType.put(type.name(), total);
+            totalsByType.put(type.name(), BigDecimal.ZERO);
+        }
+        for (FinancialTransaction tx : transactions) {
+            BigDecimal amount = tx.getAmount() != null ? tx.getAmount() : BigDecimal.ZERO;
+            if (tx.getTransactionType() != null) {
+                totalsByType.merge(tx.getTransactionType().name(), amount, BigDecimal::add);
+            }
         }
 
-        // Get totals by payment method
-        Map<String, Double> totalsByPaymentMethod = new HashMap<>();
+        // Payment method is stored on sales (financial transactions have no payment method).
+        Map<String, BigDecimal> salesByPaymentMethod = new LinkedHashMap<>();
         for (PaymentMethod method : PaymentMethod.values()) {
-            List<FinancialTransaction> transactions = financialTransactionRepository.findAll(
-                    (root, query, cb) -> cb.and(
-                            cb.equal(root.get("paymentMethod"), method),
-                            cb.between(root.get("transactionDate"), startDateTime, endDateTime)
-                    )
-            );
-
-            double total = transactions.stream()
-                    .map(FinancialTransaction::getAmount)
-                    .mapToDouble(BigDecimal::doubleValue)
-                    .sum();
-
-            totalsByPaymentMethod.put(method.name(), total);
+            salesByPaymentMethod.put(method.name(), BigDecimal.ZERO);
+        }
+        for (Object[] row : saleRepository.sumSalePriceByPaymentMethod(startInclusive, endExclusive)) {
+            if (row[0] instanceof PaymentMethod method && row[1] instanceof BigDecimal total) {
+                salesByPaymentMethod.put(method.name(), total);
+            }
         }
 
-        summary.put("totalsByType", totalsByType);
-        summary.put("totalsByPaymentMethod", totalsByPaymentMethod);
-        summary.put("startDate", startDate);
-        summary.put("endDate", endDate);
-
-        log.info("Retrieved financial summary");
-        return summary;
+        log.info("Retrieved financial summary ({} transactions)", transactions.size());
+        return FinancialSummaryResponse.builder()
+                .startDate(startDate)
+                .endDate(endDate)
+                .totalsByType(totalsByType)
+                .salesByPaymentMethod(salesByPaymentMethod)
+                .transactionCount(transactions.size())
+                .build();
     }
 
     private PageResponse<FinancialTransactionResponse> buildPageResponse(Page<FinancialTransaction> page) {

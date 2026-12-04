@@ -1,5 +1,9 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.dto.request.action.StatusUpdateRequest;
+import com.wheelshiftpro.enums.rbac.RoleType;
+import com.wheelshiftpro.dto.response.EmployeeLookupResponse;
+import com.wheelshiftpro.dto.response.EmployeePerformanceResponse;
 import com.wheelshiftpro.dto.request.EmployeeRequest;
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.EmployeeResponse;
@@ -97,6 +101,21 @@ public class EmployeeController {
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
+    @GetMapping("/lookup")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "Employee picker lookup",
+               description = "Lightweight list (id, name, position, status, roles) for assignment pickers. "
+                       + "Available to any authenticated user; no contact details are returned.")
+    public ResponseEntity<ApiResponse<PageResponse<EmployeeLookupResponse>>> lookupEmployees(
+            @Parameter(description = "Case-insensitive match on name or email") @RequestParam(required = false) String q,
+            @Parameter(description = "Role filter") @RequestParam(required = false) RoleType role,
+            @Parameter(description = "Status filter (pickers usually pass ACTIVE)") @RequestParam(required = false) EmployeeStatus status,
+            @Parameter(description = "Page number (0-indexed)") @RequestParam(defaultValue = "0") int page,
+            @Parameter(description = "Page size (max 100)") @RequestParam(defaultValue = "20") int size) {
+        PageResponse<EmployeeLookupResponse> response = employeeService.lookupEmployees(q, role, status, page, size);
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
     @GetMapping("/active")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Operation(summary = "Get active employees", description = "Retrieves all active employees")
@@ -112,17 +131,19 @@ public class EmployeeController {
     @Operation(summary = "Update employee status", description = "Updates the status of an employee")
     public ResponseEntity<ApiResponse<Void>> updateEmployeeStatus(
             @Parameter(description = "Employee ID") @PathVariable Long id,
-            @Parameter(description = "New employee status") @RequestParam EmployeeStatus status) {
-        employeeService.updateEmployeeStatus(id, status);
+            @Valid @RequestBody(required = false) StatusUpdateRequest<EmployeeStatus> body,
+            @Parameter(description = "Deprecated: send {\"status\": …} in the JSON body", deprecated = true) @RequestParam(required = false) EmployeeStatus status) {
+        EmployeeStatus newStatus = ActionParams.require(body, StatusUpdateRequest::getStatus, status, "status");
+        employeeService.updateEmployeeStatus(id, newStatus);
         return ResponseEntity.ok(ApiResponse.<Void>success("Employee status updated successfully", null));
     }
 
     @GetMapping("/{id}/performance")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Operation(summary = "Get employee performance", description = "Retrieves performance metrics for an employee")
-    public ResponseEntity<ApiResponse<Object>> getEmployeePerformance(
+    public ResponseEntity<ApiResponse<EmployeePerformanceResponse>> getEmployeePerformance(
             @Parameter(description = "Employee ID") @PathVariable Long id) {
-        Object performance = employeeService.getEmployeePerformance(id);
+        EmployeePerformanceResponse performance = employeeService.getEmployeePerformance(id);
         return ResponseEntity.ok(ApiResponse.success(performance));
     }
 }

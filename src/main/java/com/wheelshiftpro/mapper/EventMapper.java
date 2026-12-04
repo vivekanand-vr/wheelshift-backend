@@ -1,5 +1,7 @@
 package com.wheelshiftpro.mapper;
 
+import com.wheelshiftpro.entity.Employee;
+import com.wheelshiftpro.dto.response.EventAttendeeResponse;
 import com.wheelshiftpro.dto.request.EventRequest;
 import com.wheelshiftpro.dto.response.EventResponse;
 import com.wheelshiftpro.entity.Event;
@@ -23,7 +25,22 @@ public interface EventMapper {
     @Mapping(source = "motorcycle.vinNumber", target = "motorcycleVin")
     @Mapping(target = "attachmentFileIds", expression = "java(FileUrlBuilder.splitToList(event.getAttachmentFileIds()))")
     @Mapping(target = "attachmentFileUrls", expression = "java(FileUrlBuilder.buildFileUrls(event.getAttachmentFileIds()))")
+    @Mapping(source = "client.id", target = "clientId")
+    @Mapping(source = "client.name", target = "clientName")
+    @Mapping(target = "attendees", expression = "java(toAttendees(event.getAttendees()))")
     EventResponse toResponse(Event event);
+
+    /** Attendees sorted by name for stable output. */
+    default List<EventAttendeeResponse> toAttendees(java.util.Set<Employee> attendees) {
+        if (attendees == null) {
+            return List.of();
+        }
+        return attendees.stream()
+                .sorted(java.util.Comparator.comparing(Employee::getName,
+                        java.util.Comparator.nullsLast(String::compareToIgnoreCase)))
+                .map(e -> new EventAttendeeResponse(e.getId(), e.getName()))
+                .toList();
+    }
 
     /**
      * Converts EventRequest DTO to Event entity.
@@ -32,6 +49,8 @@ public interface EventMapper {
     @Mapping(source = "carId", target = "car.id")
     @Mapping(source = "motorcycleId", target = "motorcycle.id")
     @Mapping(target = "attachmentFileIds", expression = "java(FileUrlBuilder.joinList(request.getAttachmentFileIds()))")
+    @Mapping(target = "client", ignore = true)
+    @Mapping(target = "attendees", ignore = true)
     Event toEntity(EventRequest request);
 
     /**
@@ -48,5 +67,7 @@ public interface EventMapper {
     @Mapping(source = "carId", target = "car.id")
     @Mapping(source = "motorcycleId", target = "motorcycle.id")
     @Mapping(target = "attachmentFileIds", expression = "java(FileUrlBuilder.joinList(request.getAttachmentFileIds()))")
+    @Mapping(target = "client", ignore = true)
+    @Mapping(target = "attendees", ignore = true)
     void updateEntityFromRequest(EventRequest request, @MappingTarget Event event);
 }

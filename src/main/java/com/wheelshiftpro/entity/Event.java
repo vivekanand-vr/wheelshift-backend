@@ -1,5 +1,7 @@
 package com.wheelshiftpro.entity;
 
+import java.util.Set;
+import java.util.HashSet;
 import com.wheelshiftpro.enums.VehicleType;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.NotBlank;
@@ -61,4 +63,24 @@ public class Event extends BaseEntity {
 
     @Column(name = "attachment_file_ids", columnDefinition = "TEXT")
     private String attachmentFileIds;
+
+    /** Client the appointment is with (optional). */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "client_id", foreignKey = @ForeignKey(name = "fk_event_client"))
+    private Client client;
+
+    @Size(max = 255, message = "Location must not exceed 255 characters")
+    @Column(name = "location", length = 255)
+    private String location;
+
+    @Column(name = "notes", columnDefinition = "TEXT")
+    private String notes;
+
+    /** Employees attending the event. */
+    @ManyToMany(fetch = FetchType.LAZY)
+    @JoinTable(name = "event_attendees",
+            joinColumns = @JoinColumn(name = "event_id"),
+            inverseJoinColumns = @JoinColumn(name = "employee_id"))
+    @Builder.Default
+    private Set<Employee> attendees = new HashSet<>();
 }

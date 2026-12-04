@@ -1,5 +1,6 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.dto.response.FinancialSummaryResponse;
 import com.wheelshiftpro.dto.request.FinancialTransactionRequest;
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.FinancialTransactionResponse;
@@ -15,6 +16,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -29,6 +31,7 @@ public class FinancialTransactionController {
 
     @PostMapping
     @Operation(summary = "Create a new financial transaction", description = "Creates a new financial transaction record")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FINANCE')")
     public ResponseEntity<ApiResponse<FinancialTransactionResponse>> createFinancialTransaction(
             @Valid @RequestBody FinancialTransactionRequest request) {
         FinancialTransactionResponse response = financialTransactionService.createTransaction(request);
@@ -38,6 +41,7 @@ public class FinancialTransactionController {
 
     @PutMapping("/{id}")
     @Operation(summary = "Update a financial transaction", description = "Updates an existing financial transaction by ID")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','FINANCE')")
     public ResponseEntity<ApiResponse<FinancialTransactionResponse>> updateFinancialTransaction(
             @Parameter(description = "Financial Transaction ID") @PathVariable Long id,
             @Valid @RequestBody FinancialTransactionRequest request) {
@@ -47,6 +51,7 @@ public class FinancialTransactionController {
 
     @GetMapping("/{id}")
     @Operation(summary = "Get financial transaction by ID", description = "Retrieves a specific financial transaction by its ID")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FINANCE')")
     public ResponseEntity<ApiResponse<FinancialTransactionResponse>> getFinancialTransactionById(
             @Parameter(description = "Financial Transaction ID") @PathVariable Long id) {
         FinancialTransactionResponse response = financialTransactionService.getTransactionById(id);
@@ -55,6 +60,7 @@ public class FinancialTransactionController {
 
     @GetMapping
     @Operation(summary = "Get all financial transactions", description = "Retrieves all financial transactions with pagination")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FINANCE')")
     public ResponseEntity<ApiResponse<PageResponse<FinancialTransactionResponse>>> getAllFinancialTransactions(
             @Parameter(description = "Page number (0-indexed)") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Page size") @RequestParam(defaultValue = "20") int size) {
@@ -64,6 +70,7 @@ public class FinancialTransactionController {
 
     @DeleteMapping("/{id}")
     @Operation(summary = "Delete a financial transaction", description = "Deletes a financial transaction by ID")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<Void>> deleteFinancialTransaction(
             @Parameter(description = "Financial Transaction ID") @PathVariable Long id) {
         financialTransactionService.deleteTransaction(id);
@@ -72,6 +79,7 @@ public class FinancialTransactionController {
 
     @GetMapping("/search")
     @Operation(summary = "Search financial transactions", description = "Search financial transactions with multiple filter criteria")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FINANCE')")
     public ResponseEntity<ApiResponse<PageResponse<FinancialTransactionResponse>>> searchTransactions(
             @Parameter(description = "Sale ID filter") @RequestParam(required = false) Long saleId,
             @Parameter(description = "Transaction type filter") @RequestParam(required = false) TransactionType transactionType,
@@ -87,6 +95,7 @@ public class FinancialTransactionController {
 
     @GetMapping("/sale/{saleId}")
     @Operation(summary = "Get transactions by sale ID", description = "Retrieves all transactions for a specific sale")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FINANCE')")
     public ResponseEntity<ApiResponse<PageResponse<FinancialTransactionResponse>>> getTransactionsBySaleId(
             @Parameter(description = "Sale ID") @PathVariable Long saleId,
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
@@ -97,6 +106,7 @@ public class FinancialTransactionController {
 
     @GetMapping("/type/{transactionType}")
     @Operation(summary = "Get transactions by type", description = "Retrieves all transactions of a specific type")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FINANCE')")
     public ResponseEntity<ApiResponse<PageResponse<FinancialTransactionResponse>>> getTransactionsByType(
             @Parameter(description = "Transaction type") @PathVariable TransactionType transactionType,
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
@@ -107,6 +117,7 @@ public class FinancialTransactionController {
 
     @GetMapping("/payment-method/{paymentMethod}")
     @Operation(summary = "Get transactions by payment method", description = "Retrieves all transactions using a specific payment method")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FINANCE')")
     public ResponseEntity<ApiResponse<PageResponse<FinancialTransactionResponse>>> getTransactionsByPaymentMethod(
             @Parameter(description = "Payment method") @PathVariable PaymentMethod paymentMethod,
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
@@ -117,6 +128,7 @@ public class FinancialTransactionController {
 
     @GetMapping("/date-range")
     @Operation(summary = "Get transactions by date range", description = "Retrieves all transactions within a date range")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FINANCE')")
     public ResponseEntity<ApiResponse<PageResponse<FinancialTransactionResponse>>> getTransactionsByDateRange(
             @Parameter(description = "Start date (YYYY-MM-DD)") @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
             @Parameter(description = "End date (YYYY-MM-DD)") @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
@@ -128,6 +140,7 @@ public class FinancialTransactionController {
 
     @GetMapping("/total-by-type/{transactionType}")
     @Operation(summary = "Calculate total by type", description = "Calculates total amount for a specific transaction type")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FINANCE')")
     public ResponseEntity<ApiResponse<Double>> calculateTotalByType(
             @Parameter(description = "Transaction type") @PathVariable TransactionType transactionType,
             @Parameter(description = "Start date (YYYY-MM-DD)") @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
@@ -140,12 +153,13 @@ public class FinancialTransactionController {
 
     @GetMapping("/summary")
     @Operation(summary = "Get financial summary", description = "Retrieves comprehensive financial summary")
-    public ResponseEntity<ApiResponse<Object>> getFinancialSummary(
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FINANCE')")
+    public ResponseEntity<ApiResponse<FinancialSummaryResponse>> getFinancialSummary(
             @Parameter(description = "Start date (YYYY-MM-DD)") @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
             @Parameter(description = "End date (YYYY-MM-DD)") @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
         LocalDate start = startDate != null ? startDate : LocalDate.now().minusYears(1);
         LocalDate end = endDate != null ? endDate : LocalDate.now();
-        Object summary = financialTransactionService.getFinancialSummary(start, end);
+        FinancialSummaryResponse summary = financialTransactionService.getFinancialSummary(start, end);
         return ResponseEntity.ok(ApiResponse.success(summary));
     }
 }

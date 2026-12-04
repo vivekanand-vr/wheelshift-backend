@@ -31,7 +31,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import org.springframework.data.domain.PageRequest;
+import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.core.Authentication;
@@ -136,7 +136,7 @@ public class ReservationServiceImpl implements ReservationService {
     public PageResponse<ReservationResponse> getAllReservations(int page, int size) {
         log.debug("Fetching all reservations - page: {}, size: {}", page, size);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("reservationDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("reservationDate").descending());
         Page<Reservation> reservationsPage = reservationRepository.findAll(pageable);
 
         return buildPageResponse(reservationsPage);
@@ -167,7 +167,7 @@ public class ReservationServiceImpl implements ReservationService {
     public PageResponse<ReservationResponse> getReservationsByStatus(ReservationStatus status, int page, int size) {
         log.debug("Fetching reservations by status: {}", status);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("reservationDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("reservationDate").descending());
         Page<Reservation> reservationsPage = reservationRepository.findByStatus(status, pageable);
 
         return buildPageResponse(reservationsPage);
@@ -182,7 +182,7 @@ public class ReservationServiceImpl implements ReservationService {
             throw new ResourceNotFoundException("Client", "id", clientId);
         }
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("reservationDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("reservationDate").descending());
         Page<Reservation> reservationsPage = reservationRepository.findByClientId(clientId, pageable);
 
         return buildPageResponse(reservationsPage);
@@ -193,7 +193,7 @@ public class ReservationServiceImpl implements ReservationService {
     public PageResponse<ReservationResponse> getActiveReservations(int page, int size) {
         log.debug("Fetching active reservations");
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("reservationDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("reservationDate").descending());
         Page<Reservation> reservationsPage = reservationRepository.findByStatus(ReservationStatus.CONFIRMED, pageable);
 
         return buildPageResponse(reservationsPage);
@@ -234,7 +234,7 @@ public class ReservationServiceImpl implements ReservationService {
         LocalDateTime startTime = LocalDateTime.now();
         LocalDateTime endTime = startTime.plusDays(daysUntilExpiry);
         List<Reservation> reservations = reservationRepository.findReservationsExpiringSoon(startTime, endTime);
-        Pageable pageable = PageRequest.of(page, size, Sort.by("expiryDate"));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("expiryDate"));
         Page<Reservation> reservationsPage = new org.springframework.data.domain.PageImpl<>(reservations, pageable, reservations.size());
 
         return buildPageResponse(reservationsPage);

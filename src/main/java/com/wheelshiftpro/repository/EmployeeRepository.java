@@ -89,4 +89,22 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long> {
      * Find all employees that have the specified role.
      */
     List<Employee> findByRoles_Name(com.wheelshiftpro.enums.rbac.RoleType roleName);
+
+    /**
+     * Picker lookup: optional case-insensitive match on name/email, optional status and role filters.
+     */
+    @Query(value = "SELECT DISTINCT e FROM Employee e LEFT JOIN e.roles r WHERE " +
+            "(:q IS NULL OR LOWER(e.name) LIKE LOWER(CONCAT('%', :q, '%')) " +
+            "    OR LOWER(e.email) LIKE LOWER(CONCAT('%', :q, '%'))) " +
+            "AND (:status IS NULL OR e.status = :status) " +
+            "AND (:role IS NULL OR r.name = :role)",
+           countQuery = "SELECT COUNT(DISTINCT e) FROM Employee e LEFT JOIN e.roles r WHERE " +
+            "(:q IS NULL OR LOWER(e.name) LIKE LOWER(CONCAT('%', :q, '%')) " +
+            "    OR LOWER(e.email) LIKE LOWER(CONCAT('%', :q, '%'))) " +
+            "AND (:status IS NULL OR e.status = :status) " +
+            "AND (:role IS NULL OR r.name = :role)")
+    Page<Employee> lookup(@Param("q") String q,
+                          @Param("status") EmployeeStatus status,
+                          @Param("role") com.wheelshiftpro.enums.rbac.RoleType role,
+                          Pageable pageable);
 }

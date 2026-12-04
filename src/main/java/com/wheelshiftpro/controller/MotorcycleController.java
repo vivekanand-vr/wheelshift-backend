@@ -1,5 +1,10 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.service.VehicleMovementService;
+import com.wheelshiftpro.dto.response.VehicleMovementResponse;
+import com.wheelshiftpro.service.AllowedActionsService;
+import com.wheelshiftpro.dto.request.action.StatusUpdateRequest;
+import com.wheelshiftpro.dto.request.action.MoveVehicleRequest;
 import com.wheelshiftpro.dto.request.MotorcycleRequest;
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.MotorcycleResponse;
@@ -28,6 +33,8 @@ import java.util.List;
 public class MotorcycleController {
 
     private final MotorcycleService motorcycleService;
+    private final AllowedActionsService allowedActionsService;
+    private final VehicleMovementService vehicleMovementService;
 
     @PostMapping
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
@@ -55,6 +62,7 @@ public class MotorcycleController {
     public ResponseEntity<ApiResponse<MotorcycleResponse>> getMotorcycleById(
             @Parameter(description = "Motorcycle ID") @PathVariable Long id) {
         MotorcycleResponse response = motorcycleService.getMotorcycleById(id);
+        response.setAllowedActions(allowedActionsService.forMotorcycle(response));
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
@@ -172,13 +180,27 @@ public class MotorcycleController {
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
+    @GetMapping("/{id}/movements")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "Get motorcycle movement history",
+               description = "Location moves of the motorcycle, newest first (sortable via sort=movedAt,asc)")
+    public ResponseEntity<ApiResponse<PageResponse<VehicleMovementResponse>>> getMotorcycleMovements(
+            @Parameter(description = "Motorcycle ID") @PathVariable Long id,
+            @Parameter(description = "Page number (0-indexed)") @RequestParam(defaultValue = "0") int page,
+            @Parameter(description = "Page size (max 100)") @RequestParam(defaultValue = "20") int size) {
+        PageResponse<VehicleMovementResponse> response = vehicleMovementService.getMotorcycleMovements(id, page, size);
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
     @PostMapping("/{id}/move")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
     @Operation(summary = "Move motorcycle to location", description = "Moves a motorcycle to a different storage location")
     public ResponseEntity<ApiResponse<MotorcycleResponse>> moveMotorcycleToLocation(
             @Parameter(description = "Motorcycle ID") @PathVariable Long id,
-            @Parameter(description = "Target Storage Location ID") @RequestParam Long locationId) {
-        MotorcycleResponse response = motorcycleService.moveMotorcycleToLocation(id, locationId);
+            @Valid @RequestBody(required = false) MoveVehicleRequest body,
+            @Parameter(description = "Deprecated: send {\"locationId\": …} in the JSON body", deprecated = true) @RequestParam(required = false) Long locationId) {
+        MotorcycleResponse response = motorcycleService.moveMotorcycleToLocation(id,
+                ActionParams.require(body, MoveVehicleRequest::getLocationId, locationId, "locationId"));
         return ResponseEntity.ok(ApiResponse.success("Motorcycle moved successfully", response));
     }
 
@@ -187,8 +209,10 @@ public class MotorcycleController {
     @Operation(summary = "Update motorcycle status", description = "Updates the status of a motorcycle")
     public ResponseEntity<ApiResponse<MotorcycleResponse>> updateMotorcycleStatus(
             @Parameter(description = "Motorcycle ID") @PathVariable Long id,
-            @Parameter(description = "New motorcycle status") @RequestParam MotorcycleStatus status) {
-        MotorcycleResponse response = motorcycleService.updateMotorcycleStatus(id, status);
+            @Valid @RequestBody(required = false) StatusUpdateRequest<MotorcycleStatus> body,
+            @Parameter(description = "Deprecated: send {\"status\": …} in the JSON body", deprecated = true) @RequestParam(required = false) MotorcycleStatus status) {
+        MotorcycleStatus newStatus = ActionParams.require(body, StatusUpdateRequest::getStatus, status, "status");
+        MotorcycleResponse response = motorcycleService.updateMotorcycleStatus(id, newStatus);
         return ResponseEntity.ok(ApiResponse.success("Motorcycle status updated successfully", response));
     }
 

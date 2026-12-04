@@ -2,6 +2,7 @@ package com.wheelshiftpro.notification;
 
 import com.wheelshiftpro.enums.RecipientType;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -43,7 +44,35 @@ public class NotificationSseEmitterManager {
             cleanup.run();
         });
 
+        // Tell the client the subscription is live; also flushes headers through buffering proxies.
+        try {
+            emitter.send(SseEmitter.event().name("connected").data("{\"recipient\":\"" + key + "\"}"));
+        } catch (IOException e) {
+            log.debug("Could not send connected event for key={}", key);
+            cleanup.run();
+        }
+
         return emitter;
+    }
+
+    /**
+     * Sends an SSE comment to every open connection so proxies and load balancers do not close
+     * idle streams, and dead connections are detected and removed. Comments are ignored by
+     * {@code EventSource} listeners. Runs on every instance (no distributed lock): each instance
+     * owns its own connections.
+     */
+    @Scheduled(fixedRateString = "${notification.sse.heartbeat-interval-ms:25000}")
+    public void sendHeartbeat() {
+        emitters.forEach((key, list) -> list.removeIf(emitter -> {
+            try {
+                emitter.send(SseEmitter.event().comment("heartbeat"));
+                return false;
+            } catch (IOException | IllegalStateException e) {
+                log.debug("Removing dead SSE emitter for key={} during heartbeat", key);
+                return true;
+            }
+        }));
+        emitters.entrySet().removeIf(entry -> entry.getValue().isEmpty());
     }
 
     /**

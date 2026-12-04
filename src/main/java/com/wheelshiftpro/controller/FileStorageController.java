@@ -4,8 +4,11 @@ import com.wheelshiftpro.dto.request.FileUploadRequest;
 import com.wheelshiftpro.dto.response.FileBatchUploadResponse;
 import com.wheelshiftpro.dto.response.FileMetadataResponse;
 import com.wheelshiftpro.enums.FileType;
+import com.wheelshiftpro.exception.InvalidFileSignatureException;
+import com.wheelshiftpro.utils.FileUrlBuilder;
 import com.wheelshiftpro.service.FileStorageService;
 import com.wheelshiftpro.dto.response.ApiResponse;
+import com.wheelshiftpro.dto.response.PageResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -16,6 +19,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.Resource;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
+import org.springdoc.core.annotations.ParameterObject;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -24,6 +30,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -140,10 +147,42 @@ public class FileStorageController {
             @Parameter(description = "Force download instead of inline display")
             @RequestParam(defaultValue = "false") boolean download) {
 
+        return serveFile(fileId, download, false);
+    }
+
+    @GetMapping("/public/{fileId}")
+    @Operation(
+            summary = "Download a file via signed URL",
+            description = "No Authorization header required. Serves the file when `exp` has not passed and `sig` "
+                    + "is a valid HMAC issued by the API (every *Url field in API responses is such a URL). "
+                    + "Returns 403 INVALID_FILE_SIGNATURE otherwise."
+    )
+    public ResponseEntity<Resource> downloadFileWithSignature(
+            @Parameter(description = "Unique file identifier", required = true)
+            @PathVariable String fileId,
+            @Parameter(description = "Expiry (epoch seconds)", required = true)
+            @RequestParam long exp,
+            @Parameter(description = "URL signature", required = true)
+            @RequestParam String sig,
+            @Parameter(description = "Force download instead of inline display")
+            @RequestParam(defaultValue = "false") boolean download) {
+
+        if (!FileUrlBuilder.verifySignedUrl(fileId, exp, sig)) {
+            throw new InvalidFileSignatureException("File link is invalid or has expired");
+        }
+        return serveFile(fileId, download, true);
+    }
+
+    private ResponseEntity<Resource> serveFile(String fileId, boolean download, boolean signed) {
         Resource resource = fileStorageService.getFileAsResource(fileId);
         FileMetadataResponse metadata = fileStorageService.getFileMetadata(fileId);
 
         HttpHeaders headers = new HttpHeaders();
+        headers.add("X-Content-Type-Options", "nosniff");
+        if (signed) {
+            // Signed URLs are stable within an expiry bucket, so browsers may cache them privately.
+            headers.setCacheControl(CacheControl.maxAge(Duration.ofHours(1)).cachePrivate());
+        }
         
         if (download) {
             headers.add(HttpHeaders.CONTENT_DISPOSITION, 
@@ -188,12 +227,12 @@ public class FileStorageController {
     @Operation(
             description = "Retrieve all files with pagination"
     )
-    public ResponseEntity<ApiResponse<Page<FileMetadataResponse>>> getAllFiles(
-            @Parameter(description = "Pagination parameters")
+    public ResponseEntity<ApiResponse<PageResponse<FileMetadataResponse>>> getAllFiles(
+            @ParameterObject @PageableDefault(size = 20)
             Pageable pageable) {
 
         Page<FileMetadataResponse> response = fileStorageService.getAllFiles(pageable);
-        return ResponseEntity.ok(ApiResponse.success("Files retrieved successfully", response));
+        return ResponseEntity.ok(ApiResponse.success("Files retrieved successfully", PageResponse.from(response)));
     }
 
     @GetMapping("/type/{fileType}")
@@ -201,16 +240,16 @@ public class FileStorageController {
     @Operation(
             description = "Retrieve files of a specific type (IMAGE, PDF, EXCEL, CSV, DOCUMENT, OTHER)"
     )
-    public ResponseEntity<ApiResponse<Page<FileMetadataResponse>>> getFilesByType(
+    public ResponseEntity<ApiResponse<PageResponse<FileMetadataResponse>>> getFilesByType(
             @Parameter(description = "Type of files to retrieve", required = true)
             @PathVariable FileType fileType,
             
-            @Parameter(description = "Pagination parameters")
+            @ParameterObject @PageableDefault(size = 20)
             Pageable pageable) {
 
         Page<FileMetadataResponse> response = fileStorageService.getFilesByType(fileType, pageable);
         return ResponseEntity.ok(ApiResponse.success(
-                "Files of type " + fileType + " retrieved successfully", response));
+                "Files of type " + fileType + " retrieved successfully", PageResponse.from(response)));
     }
 
     @GetMapping("/source/{uploadSource}")
@@ -218,16 +257,16 @@ public class FileStorageController {
     @Operation(
             description = "Retrieve files from a specific upload source"
     )
-    public ResponseEntity<ApiResponse<Page<FileMetadataResponse>>> getFilesByUploadSource(
+    public ResponseEntity<ApiResponse<PageResponse<FileMetadataResponse>>> getFilesByUploadSource(
             @Parameter(description = "Upload source identifier", required = true)
             @PathVariable String uploadSource,
             
-            @Parameter(description = "Pagination parameters")
+            @ParameterObject @PageableDefault(size = 20)
             Pageable pageable) {
 
         Page<FileMetadataResponse> response = fileStorageService.getFilesByUploadSource(uploadSource, pageable);
         return ResponseEntity.ok(ApiResponse.success(
-                "Files from source " + uploadSource + " retrieved successfully", response));
+                "Files from source " + uploadSource + " retrieved successfully", PageResponse.from(response)));
     }
 
     @GetMapping("/user/{uploadedBy}")
@@ -235,16 +274,16 @@ public class FileStorageController {
     @Operation(
             description = "Retrieve files uploaded by a specific user"
     )
-    public ResponseEntity<ApiResponse<Page<FileMetadataResponse>>> getFilesByUploadedBy(
+    public ResponseEntity<ApiResponse<PageResponse<FileMetadataResponse>>> getFilesByUploadedBy(
             @Parameter(description = "Username or user identifier", required = true)
             @PathVariable String uploadedBy,
             
-            @Parameter(description = "Pagination parameters")
+            @ParameterObject @PageableDefault(size = 20)
             Pageable pageable) {
 
         Page<FileMetadataResponse> response = fileStorageService.getFilesByUploadedBy(uploadedBy, pageable);
         return ResponseEntity.ok(ApiResponse.success(
-                "Files uploaded by " + uploadedBy + " retrieved successfully", response));
+                "Files uploaded by " + uploadedBy + " retrieved successfully", PageResponse.from(response)));
     }
 
     @PostMapping("/batch-metadata")

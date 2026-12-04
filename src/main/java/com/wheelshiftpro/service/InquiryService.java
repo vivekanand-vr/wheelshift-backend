@@ -1,5 +1,9 @@
 package com.wheelshiftpro.service;
 
+import java.time.LocalDateTime;
+import java.math.BigDecimal;
+import com.wheelshiftpro.dto.response.ReservationResponse;
+import com.wheelshiftpro.dto.response.InquiryStatisticsResponse;
 import com.wheelshiftpro.dto.request.InquiryRequest;
 import com.wheelshiftpro.dto.response.InquiryResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -103,24 +107,26 @@ public interface InquiryService {
     InquiryResponse updateInquiryStatus(Long id, InquiryStatus status);
 
     /**
-     * Converts an inquiry into a reservation.
-     * Updates inquiry status to CONVERTED and creates a new reservation.
+     * Converts an inquiry into a reservation for the inquiry's own vehicle (car or motorcycle)
+     * and moves the inquiry to IN_PROGRESS.
      *
-     * @param inquiryId the inquiry ID
-     * @param carId the car ID for the reservation
-     * @param depositAmount the deposit amount
+     * @param inquiryId     the inquiry ID
+     * @param depositAmount the deposit amount (must be &gt; 0)
+     * @param expiryDate    reservation expiry; null = 7 days from now
+     * @param notes         reservation notes; null/blank = "Converted from inquiry ID: {id}"
      * @return the created reservation response
-     * @throws com.wheelshiftpro.exception.ResourceNotFoundException if inquiry or car not found
-     * @throws com.wheelshiftpro.exception.BusinessException if inquiry already converted or car unavailable
+     * @throws com.wheelshiftpro.exception.ResourceNotFoundException if the inquiry is not found
+     * @throws com.wheelshiftpro.exception.BusinessException if the inquiry status, deposit or vehicle availability is invalid
      */
-    Object convertToReservation(Long inquiryId, Long carId, Double depositAmount);
+    ReservationResponse convertToReservation(Long inquiryId, BigDecimal depositAmount,
+                                             LocalDateTime expiryDate, String notes);
 
     /**
      * Retrieves inquiry statistics including total counts by status.
      *
      * @return inquiry statistics
      */
-    Object getInquiryStatistics();
+    InquiryStatisticsResponse getInquiryStatistics();
 
     /**
      * Assigns an inquiry to an employee.

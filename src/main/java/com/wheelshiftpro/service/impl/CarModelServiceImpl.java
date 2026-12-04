@@ -20,7 +20,7 @@ import com.wheelshiftpro.service.CarModelService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
+import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.core.Authentication;
@@ -103,7 +103,7 @@ public class CarModelServiceImpl implements CarModelService {
     public PageResponse<CarModelResponse> getAllCarModels(int page, int size) {
         log.debug("Fetching all car models - page: {}, size: {}", page, size);
         
-        Pageable pageable = PageRequest.of(page, size, Sort.by("make", "model", "variant"));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("make", "model", "variant"));
         Page<CarModel> carModelsPage = carModelRepository.findAll(pageable);
         
         return buildPageResponse(carModelsPage);
@@ -137,7 +137,7 @@ public class CarModelServiceImpl implements CarModelService {
                                                           int page, int size) {
         log.debug("Searching car models with filters");
         
-        Pageable pageable = PageRequest.of(page, size, Sort.by("make", "model"));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("make", "model"));
         Page<CarModel> carModelsPage = carModelRepository.searchCarModels(
                 make, model, fuelType, bodyType, pageable);
         

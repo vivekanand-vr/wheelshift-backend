@@ -1,6 +1,8 @@
 package com.wheelshiftpro.repository;
 
 import com.wheelshiftpro.entity.MotorcycleMovement;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -20,6 +22,11 @@ public interface MotorcycleMovementRepository extends JpaRepository<MotorcycleMo
      * Find all movements for a specific motorcycle
      */
     List<MotorcycleMovement> findByMotorcycleIdOrderByMovedAtDesc(Long motorcycleId);
+
+    /**
+     * Paged movement history of a motorcycle (order via the Pageable's sort).
+     */
+    Page<MotorcycleMovement> findByMotorcycleId(Long motorcycleId, Pageable pageable);
 
     /**
      * Find all movements from a specific location

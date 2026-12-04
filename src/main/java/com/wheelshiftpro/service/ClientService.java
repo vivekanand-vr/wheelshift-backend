@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service;
 
+import com.wheelshiftpro.dto.response.ClientLookupResponse;
+import com.wheelshiftpro.dto.response.ClientStatisticsResponse;
 import com.wheelshiftpro.dto.request.ClientRequest;
 import com.wheelshiftpro.dto.response.ClientResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -71,6 +73,14 @@ public interface ClientService {
     PageResponse<ClientResponse> searchClients(String searchTerm, int page, int size);
 
     /**
+     * Lightweight picker lookup (id, name, email, phone, status).
+     *
+     * @param query  optional case-insensitive match on name, email or phone
+     * @param status optional status filter
+     */
+    PageResponse<ClientLookupResponse> lookupClients(String query, ClientStatus status, int page, int size);
+
+    /**
      * Retrieves clients by status.
      *
      * @param status the client status
@@ -102,7 +112,7 @@ public interface ClientService {
      *
      * @return statistics map
      */
-    Object getClientStatistics();
+    ClientStatisticsResponse getClientStatistics();
 
     /**
      * Updates client purchase information after a sale.

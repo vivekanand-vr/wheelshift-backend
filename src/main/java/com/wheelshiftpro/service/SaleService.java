@@ -111,14 +111,6 @@ public interface SaleService {
      */
     BigDecimal calculateTotalCommission(LocalDateTime startDate, LocalDateTime endDate);
 
-    /**
-     * Retrieves employee sales performance.
-     *
-     * @param startDate start date
-     * @param endDate end date
-     * @return performance statistics
-     */
-    Object getEmployeePerformance(LocalDateTime startDate, LocalDateTime endDate);
 
     /**
      * Deletes a sale record.

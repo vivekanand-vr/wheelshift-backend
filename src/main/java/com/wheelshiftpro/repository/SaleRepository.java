@@ -75,6 +75,25 @@ public interface SaleRepository extends JpaRepository<Sale, Long> {
     long countByEmployeeId(Long employeeId);
 
     /**
+     * Sum of sale prices grouped by payment method, for sales in [from, to).
+     * Each row: [PaymentMethod (nullable), BigDecimal total].
+     */
+    @Query("SELECT s.paymentMethod, COALESCE(SUM(s.salePrice), 0) FROM Sale s " +
+           "WHERE s.saleDate >= :from AND s.saleDate < :to GROUP BY s.paymentMethod")
+    List<Object[]> sumSalePriceByPaymentMethod(@Param("from") LocalDateTime from,
+                                               @Param("to") LocalDateTime to);
+
+    /**
+     * Sales count, revenue and commission of one employee for sales in [from, to).
+     * Single row: [Long count, BigDecimal revenue, BigDecimal commission].
+     */
+    @Query("SELECT COUNT(s), COALESCE(SUM(s.salePrice), 0), COALESCE(SUM(s.totalCommission), 0) FROM Sale s " +
+           "WHERE s.employee.id = :employeeId AND s.saleDate >= :from AND s.saleDate < :to")
+    List<Object[]> summarizeSalesForEmployee(@Param("employeeId") Long employeeId,
+                                             @Param("from") LocalDateTime from,
+                                             @Param("to") LocalDateTime to);
+
+    /**
      * Count total sales.
      */
     @Query("SELECT COUNT(s) FROM Sale s")

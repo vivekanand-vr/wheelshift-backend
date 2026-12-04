@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service;
 
+import com.wheelshiftpro.dto.response.CarResponse;
 import com.wheelshiftpro.dto.request.CarInspectionRequest;
 import com.wheelshiftpro.dto.response.CarInspectionResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -107,5 +108,5 @@ public interface CarInspectionService {
      * @param size the page size
      * @return paginated cars requiring inspection
      */
-    PageResponse<?> getCarsRequiringInspection(int daysSinceLastInspection, int page, int size);
+    PageResponse<CarResponse> getCarsRequiringInspection(int daysSinceLastInspection, int page, int size);
 }

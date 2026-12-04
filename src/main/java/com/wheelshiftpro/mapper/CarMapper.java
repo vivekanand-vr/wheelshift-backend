@@ -36,8 +36,8 @@ public interface CarMapper {
     
     // File IDs
     @Mapping(target = "primaryImageId", source = "primaryImageId")
-    @Mapping(target = "galleryImageIds", source = "galleryImageIds")
-    @Mapping(target = "documentFileIds", source = "documentFileIds")
+    @Mapping(target = "galleryImageIds", expression = "java(FileUrlBuilder.toIdList(car.getGalleryImageIds()))")
+    @Mapping(target = "documentFileIds", expression = "java(FileUrlBuilder.toIdList(car.getDocumentFileIds()))")
 
     // Generate file URLs using FileUrlBuilder for response DTO
     @Mapping(target = "primaryImageUrl", expression = "java(FileUrlBuilder.buildFileUrl(car.getPrimaryImageId()))")

@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service.impl;
 
+import java.util.LinkedHashMap;
+import com.wheelshiftpro.dto.response.InquiryStatisticsResponse;
 import com.wheelshiftpro.dto.request.InquiryRequest;
 import com.wheelshiftpro.dto.response.InquiryResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -35,7 +37,7 @@ import java.math.BigDecimal;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
+import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -55,6 +57,8 @@ import java.util.Map;
 @Slf4j
 @Transactional(rollbackFor = Exception.class)
 public class InquiryServiceImpl implements InquiryService {
+
+    private static final int DEFAULT_RESERVATION_DAYS = 7;
 
     private final InquiryRepository inquiryRepository;
     private final InquiryMapper inquiryMapper;
@@ -147,7 +151,7 @@ public class InquiryServiceImpl implements InquiryService {
     public PageResponse<InquiryResponse> getAllInquiries(int page, int size) {
         log.debug("Fetching all inquiries - page: {}, size: {}", page, size);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         Page<Inquiry> inquiriesPage = inquiryRepository.findAll(pageable);
 
         return buildPageResponse(inquiriesPage);
@@ -182,7 +186,7 @@ public class InquiryServiceImpl implements InquiryService {
         log.debug("Searching inquiries with filters - clientId: {}, status: {}, startDate: {}, endDate: {}",
                 clientId, status, startDate, endDate);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
 
         // Build specification for filtering
         Specification<Inquiry> spec = (root, query, cb) -> cb.conjunction();
@@ -215,7 +219,7 @@ public class InquiryServiceImpl implements InquiryService {
     public PageResponse<InquiryResponse> getInquiriesByStatus(InquiryStatus status, int page, int size) {
         log.debug("Fetching inquiries by status: {}", status);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         Page<Inquiry> inquiriesPage = inquiryRepository.findByStatus(status, pageable);
 
         return buildPageResponse(inquiriesPage);
@@ -230,7 +234,7 @@ public class InquiryServiceImpl implements InquiryService {
             throw new ResourceNotFoundException("Client", "id", clientId);
         }
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         Page<Inquiry> inquiriesPage = inquiryRepository.findByClientId(clientId, pageable);
 
         return buildPageResponse(inquiriesPage);
@@ -264,7 +268,8 @@ public class InquiryServiceImpl implements InquiryService {
     }
 
     @Override
-    public Object convertToReservation(Long inquiryId, Long carId, Double depositAmount) {
+    public ReservationResponse convertToReservation(Long inquiryId, BigDecimal depositAmount,
+                                                    LocalDateTime expiryDate, String notes) {
         log.debug("Converting inquiry ID: {} to reservation", inquiryId);
 
         Inquiry inquiry = inquiryRepository.findById(inquiryId)
@@ -276,7 +281,7 @@ public class InquiryServiceImpl implements InquiryService {
         }
 
         // Deposit amount is required
-        if (depositAmount == null || depositAmount <= 0) {
+        if (depositAmount == null || depositAmount.signum() <= 0) {
             throw new BusinessException("Valid deposit amount is required", "INVALID_DEPOSIT_AMOUNT");
         }
 
@@ -314,10 +319,10 @@ public class InquiryServiceImpl implements InquiryService {
                 .motorcycleId(vehicleType == VehicleType.MOTORCYCLE ? vehicleId : null)
                 .clientId(inquiry.getClient().getId())
                 .reservationDate(LocalDateTime.now())
-                .expiryDate(LocalDateTime.now().plusDays(7)) // Default 7 days expiry
-                .depositAmount(BigDecimal.valueOf(depositAmount))
+                .expiryDate(expiryDate != null ? expiryDate : LocalDateTime.now().plusDays(DEFAULT_RESERVATION_DAYS))
+                .depositAmount(depositAmount)
                 .depositPaid(false)
-                .notes("Converted from inquiry ID: " + inquiryId)
+                .notes(notes != null && !notes.isBlank() ? notes : "Converted from inquiry ID: " + inquiryId)
                 .build();
 
         // Create the reservation
@@ -361,21 +366,21 @@ public class InquiryServiceImpl implements InquiryService {
 
     @Override
     @Transactional(readOnly = true)
-    public Object getInquiryStatistics() {
+    public InquiryStatisticsResponse getInquiryStatistics() {
         log.debug("Fetching inquiry statistics");
 
-        Map<String, Object> statistics = new HashMap<>();
-
         // Get counts by status
-        Map<String, Long> statusCounts = new HashMap<>();
+        Map<String, Long> statusCounts = new LinkedHashMap<>();
         for (InquiryStatus status : InquiryStatus.values()) {
             Specification<Inquiry> spec = (root, query, cb) -> cb.equal(root.get("status"), status);
             long count = inquiryRepository.count(spec);
             statusCounts.put(status.name(), count);
         }
 
-        statistics.put("statusCounts", statusCounts);
-        statistics.put("totalInquiries", inquiryRepository.count());
+        InquiryStatisticsResponse statistics = InquiryStatisticsResponse.builder()
+                .totalInquiries(inquiryRepository.count())
+                .statusCounts(statusCounts)
+                .build();
 
         log.info("Retrieved inquiry statistics");
         return statistics;

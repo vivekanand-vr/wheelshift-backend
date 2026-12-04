@@ -1,32 +1,36 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.dto.request.ChangePasswordRequest;
 import com.wheelshiftpro.dto.request.LoginRequest;
+import com.wheelshiftpro.dto.request.UpdateMyProfileRequest;
+import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.AuthResponse;
 import com.wheelshiftpro.dto.response.SessionValidationResponse;
-import com.wheelshiftpro.entity.Employee;
-import com.wheelshiftpro.enums.rbac.RoleType;
 import com.wheelshiftpro.exception.SessionExpiredException;
-import com.wheelshiftpro.security.JwtTokenProvider;
-import com.wheelshiftpro.service.EmployeeService;
+import com.wheelshiftpro.security.EmployeeUserDetails;
+import com.wheelshiftpro.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.Set;
-import java.util.stream.Collectors;
-
 /**
- * Controller for authentication endpoints
+ * Controller for authentication endpoints.
+ *
+ * <p>All responses use the standard {@link ApiResponse} envelope. Failures are returned
+ * by {@code GlobalExceptionHandler} as {@code ErrorResponse}:
+ * <ul>
+ *   <li>401 {@code AUTHENTICATION_FAILED} — unknown email or wrong password (same message for both)</li>
+ *   <li>403 {@code ACCOUNT_INACTIVE} — valid credentials, but the account is INACTIVE / SUSPENDED</li>
+ *   <li>401 {@code SESSION_EXPIRED} — {@code /me} called without a valid token</li>
+ * </ul>
  */
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -35,157 +39,98 @@ import java.util.stream.Collectors;
 @Tag(name = "Authentication", description = "JWT-based authentication and authorization endpoints")
 public class AuthController {
 
-    private final AuthenticationManager authenticationManager;
-    private final EmployeeService employeeService;
-    private final JwtTokenProvider jwtTokenProvider;
+    private static final String BEARER_PREFIX = "Bearer ";
+
+    private final AuthService authService;
 
     @PostMapping("/login")
-    @Operation(summary = "Login", description = "Authenticate an employee and return JWT token with user details, roles and permissions")
-    public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
-        try {
-            log.info("Login attempt for email: {}", request.getEmail());
-
-            // First check if employee exists
-            Employee employee = employeeService.findByEmail(request.getEmail())
-                    .orElse(null);
-            
-            if (employee == null) {
-                log.warn("Login failed - User not found: {}", request.getEmail());
-                return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                        .body(AuthResponse.builder()
-                                .message("User not registered or not found")
-                                .build());
-            }
-
-            // Authenticate the user
-            Authentication authentication = authenticationManager.authenticate(
-                    new UsernamePasswordAuthenticationToken(
-                            request.getEmail(),
-                            request.getPassword()
-                    )
-            );
-            
-            // Set authentication in security context
-            SecurityContextHolder.getContext().setAuthentication(authentication);
-            
-            // Generate JWT token
-            String jwt = jwtTokenProvider.generateToken(authentication);
-            
-            log.info("Authentication successful and JWT token generated for: {}", request.getEmail());
-
-            // Extract roles and permissions
-            Set<RoleType> roles = employee.getRoles().stream()
-                    .map(role -> role.getName())
-                    .collect(Collectors.toSet());
-
-            Set<String> permissions = employee.getRoles().stream()
-                    .flatMap(role -> role.getPermissions().stream())
-                    .map(permission -> permission.getName())
-                    .collect(Collectors.toSet());
-
-            AuthResponse response = AuthResponse.builder()
-                    .employeeId(employee.getId())
-                    .email(employee.getEmail())
-                    .name(employee.getName())
-                    .roles(roles)
-                    .permissions(permissions)
-                    .accessToken(jwt)
-                    .message("Login successful")
-                    .tokenType("Bearer")
-                    .build();
-
-            log.info("Login successful for employee: {}", employee.getId());
-            return ResponseEntity.ok(response);
-
-        } catch (AuthenticationException e) {
-            log.warn("Login failed for email: {} - Invalid password", request.getEmail());
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(AuthResponse.builder()
-                            .message("Invalid password")
-                            .build());
-        }
+    @Operation(summary = "Login",
+               description = "Authenticate an employee and return a JWT with profile, roles, effective permissions, data scopes and token expiry")
+    public ResponseEntity<ApiResponse<AuthResponse>> login(@Valid @RequestBody LoginRequest request) {
+        AuthResponse response = authService.login(request);
+        return ResponseEntity.ok(ApiResponse.success("Login successful", response));
     }
 
     @GetMapping("/me")
-    @Operation(summary = "Get current user", description = "Get current authenticated user details")
-    public ResponseEntity<AuthResponse> getCurrentUser(Authentication authentication) {
-        if (authentication == null || !authentication.isAuthenticated()) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
+    @Operation(summary = "Get current session",
+               description = "Profile, roles, effective permissions (role + custom), data scopes and token expiry of the authenticated employee")
+    public ResponseEntity<ApiResponse<AuthResponse>> getCurrentUser(
+            Authentication authentication,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        EmployeeUserDetails principal = requireEmployee(authentication);
+        AuthResponse response = authService.getSession(principal.getEmail(), extractToken(authorization));
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
 
-        String email = authentication.getName();
-        Employee employee = employeeService.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("Employee not found"));
+    @PutMapping("/me/password")
+    @Operation(summary = "Change my password",
+               description = "Requires the current password. 409 INVALID_CURRENT_PASSWORD / PASSWORD_UNCHANGED. "
+                       + "Existing tokens stay valid until they expire (stateless JWT).")
+    public ResponseEntity<ApiResponse<Void>> changePassword(
+            Authentication authentication,
+            @Valid @RequestBody ChangePasswordRequest request) {
+        EmployeeUserDetails principal = requireEmployee(authentication);
+        authService.changePassword(principal.getId(), request);
+        return ResponseEntity.ok(ApiResponse.<Void>success("Password changed successfully", null));
+    }
 
-        Set<RoleType> roles = employee.getRoles().stream()
-                .map(role -> role.getName())
-                .collect(Collectors.toSet());
-
-        Set<String> permissions = employee.getRoles().stream()
-                .flatMap(role -> role.getPermissions().stream())
-                .map(permission -> permission.getName())
-                .collect(Collectors.toSet());
-
-        AuthResponse response = AuthResponse.builder()
-                .employeeId(employee.getId())
-                .email(employee.getEmail())
-                .name(employee.getName())
-                .roles(roles)
-                .permissions(permissions)
-                .build();
-
-        return ResponseEntity.ok(response);
+    @PutMapping("/me/profile")
+    @Operation(summary = "Update my profile",
+               description = "Updates name, phone and profile image of the authenticated employee; returns the refreshed session")
+    public ResponseEntity<ApiResponse<AuthResponse>> updateProfile(
+            Authentication authentication,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @Valid @RequestBody UpdateMyProfileRequest request) {
+        EmployeeUserDetails principal = requireEmployee(authentication);
+        AuthResponse response = authService.updateProfile(principal.getId(), request, extractToken(authorization));
+        return ResponseEntity.ok(ApiResponse.success("Profile updated successfully", response));
     }
 
     @GetMapping("/validate-session")
     @Operation(summary = "Validate token", description = "Check if current JWT token is valid and active")
-    public ResponseEntity<SessionValidationResponse> validateSession(Authentication authentication) {
-        
-        // Check if authentication is valid
-        if (authentication == null || !authentication.isAuthenticated()) {
-            log.warn("Token validation failed: No valid authentication");
-            return ResponseEntity.ok(SessionValidationResponse.builder()
+    public ResponseEntity<ApiResponse<SessionValidationResponse>> validateSession(Authentication authentication) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof EmployeeUserDetails principal)) {
+            log.debug("Token validation failed: no valid authentication");
+            return ResponseEntity.ok(ApiResponse.success(SessionValidationResponse.builder()
                     .valid(false)
                     .expired(true)
                     .message("Token expired or invalid")
                     .errorCode("TOKEN_EXPIRED")
-                    .build());
+                    .build()));
         }
-        
-        try {
-            String email = authentication.getName();
-            Employee employee = employeeService.findByEmail(email)
-                    .orElseThrow(() -> new SessionExpiredException("Employee not found for authenticated user"));
-            
-            log.debug("Token validation successful for employee: {}", employee.getId());
-            return ResponseEntity.ok(SessionValidationResponse.builder()
-                    .valid(true)
-                    .expired(false)
-                    .message("Token is valid")
-                    .employeeId(employee.getId())
-                    .email(employee.getEmail())
-                    .build());
-                    
-        } catch (Exception e) {
-            log.error("Token validation error: {}", e.getMessage());
-            return ResponseEntity.ok(SessionValidationResponse.builder()
-                    .valid(false)
-                    .expired(true)
-                    .message("Token validation failed")
-                    .errorCode("VALIDATION_ERROR")
-                    .build());
-        }
+
+        return ResponseEntity.ok(ApiResponse.success(SessionValidationResponse.builder()
+                .valid(true)
+                .expired(false)
+                .message("Token is valid")
+                .employeeId(principal.getId())
+                .email(principal.getEmail())
+                .build()));
     }
 
     @PostMapping("/logout")
     @Operation(summary = "Logout", description = "Logout current user (client should discard JWT token)")
-    public ResponseEntity<AuthResponse> logout() {
-        // Clear security context
+    public ResponseEntity<ApiResponse<Void>> logout() {
         SecurityContextHolder.clearContext();
-        
-        log.info("Logout successful");
-        return ResponseEntity.ok(AuthResponse.builder()
-                .message("Logout successful. Please discard the JWT token on client side.")
-                .build());
+        return ResponseEntity.ok(ApiResponse.<Void>success(
+                "Logout successful. Please discard the JWT token on client side.", null));
+    }
+
+    /**
+     * /api/v1/auth/** is permitAll, so an unauthenticated call arrives here with an
+     * anonymous principal rather than being rejected by the filter chain.
+     */
+    private EmployeeUserDetails requireEmployee(Authentication authentication) {
+        if (authentication != null && authentication.getPrincipal() instanceof EmployeeUserDetails principal) {
+            return principal;
+        }
+        throw new SessionExpiredException("No authenticated employee for this request");
+    }
+
+    private String extractToken(String authorization) {
+        if (StringUtils.hasText(authorization) && authorization.startsWith(BEARER_PREFIX)) {
+            return authorization.substring(BEARER_PREFIX.length());
+        }
+        return null;
     }
 }

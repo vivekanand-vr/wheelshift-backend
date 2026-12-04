@@ -21,7 +21,7 @@ import com.wheelshiftpro.service.MotorcycleModelService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
+import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.core.Authentication;
@@ -104,7 +104,7 @@ public class MotorcycleModelServiceImpl implements MotorcycleModelService {
     public PageResponse<MotorcycleModelResponse> getAllMotorcycleModels(int page, int size) {
         log.debug("Fetching all motorcycle models - page: {}, size: {}", page, size);
         
-        Pageable pageable = PageRequest.of(page, size, Sort.by("make", "model", "variant"));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("make", "model", "variant"));
         Page<MotorcycleModel> motorcycleModelsPage = motorcycleModelRepository.findAll(pageable);
         
         return buildPageResponse(motorcycleModelsPage);
@@ -138,7 +138,7 @@ public class MotorcycleModelServiceImpl implements MotorcycleModelService {
                                                                          int page, int size) {
         log.debug("Searching motorcycle models with filters");
         
-        Pageable pageable = PageRequest.of(page, size, Sort.by("make", "model"));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("make", "model"));
         Page<MotorcycleModel> motorcycleModelsPage = motorcycleModelRepository.searchMotorcycleModels(
                 make, model, fuelType, vehicleType, pageable);
         
