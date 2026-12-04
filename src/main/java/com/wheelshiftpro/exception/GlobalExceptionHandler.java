@@ -5,6 +5,7 @@ import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.InvalidDataAccessApiUsageException;
+import org.springframework.data.core.PropertyReferenceException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
@@ -516,13 +517,59 @@ public class GlobalExceptionHandler {
                 .type("about:blank")
                 .title("Authentication Failed")
                 .status(HttpStatus.UNAUTHORIZED.value())
-                .detail("Authentication failed. Please check your credentials and try again.")
+                .detail("Invalid email or password.")
                 .instance(request.getRequestURI())
                 .code("AUTHENTICATION_FAILED")
                 .timestamp(LocalDateTime.now())
                 .build();
-        
+
         return new ResponseEntity<>(errorResponse, HttpStatus.UNAUTHORIZED);
+    }
+
+    /**
+     * Handle an unknown property in the {@code sort} request parameter (400 Bad Request)
+     */
+    @ExceptionHandler(PropertyReferenceException.class)
+    public ResponseEntity<ErrorResponse> handlePropertyReferenceException(
+            PropertyReferenceException ex,
+            HttpServletRequest request) {
+
+        log.warn("Invalid sort property for {}: {}", request.getRequestURI(), ex.getMessage());
+
+        ErrorResponse errorResponse = ErrorResponse.builder()
+                .type("about:blank")
+                .title("Invalid Sort Field")
+                .status(HttpStatus.BAD_REQUEST.value())
+                .detail("Cannot sort by '" + ex.getPropertyName() + "': no such field.")
+                .instance(request.getRequestURI())
+                .code("INVALID_SORT_FIELD")
+                .timestamp(LocalDateTime.now())
+                .build();
+
+        return new ResponseEntity<>(errorResponse, HttpStatus.BAD_REQUEST);
+    }
+
+    /**
+     * Handle login with valid credentials on an INACTIVE / SUSPENDED account (403 Forbidden)
+     */
+    @ExceptionHandler(AccountInactiveException.class)
+    public ResponseEntity<ErrorResponse> handleAccountInactiveException(
+            AccountInactiveException ex,
+            HttpServletRequest request) {
+
+        log.warn("Inactive account login attempt at {}", request.getRequestURI());
+
+        ErrorResponse errorResponse = ErrorResponse.builder()
+                .type("about:blank")
+                .title("Account Inactive")
+                .status(HttpStatus.FORBIDDEN.value())
+                .detail(ex.getMessage())
+                .instance(request.getRequestURI())
+                .code("ACCOUNT_INACTIVE")
+                .timestamp(LocalDateTime.now())
+                .build();
+
+        return new ResponseEntity<>(errorResponse, HttpStatus.FORBIDDEN);
     }
 
     /**

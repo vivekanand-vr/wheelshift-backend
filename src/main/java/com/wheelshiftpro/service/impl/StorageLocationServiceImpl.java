@@ -5,7 +5,9 @@ import com.wheelshiftpro.dto.response.CarResponse;
 import com.wheelshiftpro.dto.response.MotorcycleResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
 import com.wheelshiftpro.dto.response.StorageLocationResponse;
+import com.wheelshiftpro.entity.Car;
 import com.wheelshiftpro.entity.Employee;
+import com.wheelshiftpro.entity.Motorcycle;
 import com.wheelshiftpro.entity.StorageLocation;
 import com.wheelshiftpro.enums.AuditCategory;
 import com.wheelshiftpro.enums.AuditLevel;
@@ -15,7 +17,9 @@ import com.wheelshiftpro.exception.ResourceNotFoundException;
 import com.wheelshiftpro.mapper.CarMapper;
 import com.wheelshiftpro.mapper.MotorcycleMapper;
 import com.wheelshiftpro.mapper.StorageLocationMapper;
+import com.wheelshiftpro.repository.CarRepository;
 import com.wheelshiftpro.repository.EmployeeRepository;
+import com.wheelshiftpro.repository.MotorcycleRepository;
 import com.wheelshiftpro.repository.StorageLocationRepository;
 import com.wheelshiftpro.security.EmployeeUserDetails;
 import com.wheelshiftpro.service.AuditService;
@@ -25,7 +29,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
+import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -44,6 +48,8 @@ public class StorageLocationServiceImpl implements StorageLocationService {
     private final CarMapper carMapper;
     private final MotorcycleMapper motorcycleMapper;
     private final EmployeeRepository employeeRepository;
+    private final CarRepository carRepository;
+    private final MotorcycleRepository motorcycleRepository;
     private final AuditService auditService;
 
     @Override
@@ -107,7 +113,7 @@ public class StorageLocationServiceImpl implements StorageLocationService {
     public PageResponse<StorageLocationResponse> getAllStorageLocations(int page, int size) {
         log.debug("Fetching all storage locations - page: {}, size: {}", page, size);
         
-        Pageable pageable = PageRequest.of(page, size, Sort.by("name"));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
         Page<StorageLocation> locationsPage = storageLocationRepository.findAll(pageable);
         
         return buildPageResponse(locationsPage);
@@ -146,22 +152,21 @@ public class StorageLocationServiceImpl implements StorageLocationService {
     public PageResponse<CarResponse> getCarsAtLocation(Long locationId, int page, int size) {
         log.debug("Fetching cars at location ID: {}", locationId);
 
-        StorageLocation location = storageLocationRepository.findById(locationId)
-                .orElseThrow(() -> new ResourceNotFoundException("StorageLocation", "id", locationId));
+        if (!storageLocationRepository.existsById(locationId)) {
+            throw new ResourceNotFoundException("StorageLocation", "id", locationId);
+        }
 
-        var cars = location.getCars();
-        int start = Math.min(page * size, cars.size());
-        int end = Math.min(start + size, cars.size());
-        var pageContent = carMapper.toResponseList(cars.subList(start, end));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
+        Page<Car> carPage = carRepository.findByStorageLocationId(locationId, pageable);
 
         return PageResponse.<CarResponse>builder()
-                .content(pageContent)
-                .pageNumber(page)
-                .pageSize(size)
-                .totalElements((long) cars.size())
-                .totalPages((int) Math.ceil((double) cars.size() / size))
-                .first(page == 0)
-                .last(end >= cars.size())
+                .content(carMapper.toResponseList(carPage.getContent()))
+                .pageNumber(carPage.getNumber())
+                .pageSize(carPage.getSize())
+                .totalElements(carPage.getTotalElements())
+                .totalPages(carPage.getTotalPages())
+                .first(carPage.isFirst())
+                .last(carPage.isLast())
                 .build();
     }
 
@@ -170,22 +175,21 @@ public class StorageLocationServiceImpl implements StorageLocationService {
     public PageResponse<MotorcycleResponse> getMotorcyclesAtLocation(Long locationId, int page, int size) {
         log.debug("Fetching motorcycles at location ID: {}", locationId);
 
-        StorageLocation location = storageLocationRepository.findById(locationId)
-                .orElseThrow(() -> new ResourceNotFoundException("StorageLocation", "id", locationId));
+        if (!storageLocationRepository.existsById(locationId)) {
+            throw new ResourceNotFoundException("StorageLocation", "id", locationId);
+        }
 
-        var motorcycles = location.getMotorcycles();
-        int start = Math.min(page * size, motorcycles.size());
-        int end = Math.min(start + size, motorcycles.size());
-        var pageContent = motorcycleMapper.toResponseList(motorcycles.subList(start, end));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
+        Page<Motorcycle> motorcyclePage = motorcycleRepository.findByStorageLocationId(locationId, pageable);
 
         return PageResponse.<MotorcycleResponse>builder()
-                .content(pageContent)
-                .pageNumber(page)
-                .pageSize(size)
-                .totalElements((long) motorcycles.size())
-                .totalPages((int) Math.ceil((double) motorcycles.size() / size))
-                .first(page == 0)
-                .last(end >= motorcycles.size())
+                .content(motorcycleMapper.toResponseList(motorcyclePage.getContent()))
+                .pageNumber(motorcyclePage.getNumber())
+                .pageSize(motorcyclePage.getSize())
+                .totalElements(motorcyclePage.getTotalElements())
+                .totalPages(motorcyclePage.getTotalPages())
+                .first(motorcyclePage.isFirst())
+                .last(motorcyclePage.isLast())
                 .build();
     }
 

@@ -23,7 +23,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
-import org.springframework.data.domain.PageRequest;
+import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -116,7 +116,7 @@ public class EmployeeServiceImpl implements EmployeeService {
     public PageResponse<EmployeeResponse> getAllEmployees(String search, int page, int size) {
         log.debug("Fetching all employees - search: {}, page: {}, size: {}", search, page, size);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("name"));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
         Page<Employee> employeesPage;
         
         if (search != null && !search.trim().isEmpty()) {
@@ -163,7 +163,7 @@ public class EmployeeServiceImpl implements EmployeeService {
                                                           int page, int size) {
         log.debug("Searching employees");
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("name"));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
         Page<Employee> employeesPage = employeeRepository.searchEmployees(name, pageable);
 
         return buildPageResponse(employeesPage);
@@ -174,7 +174,7 @@ public class EmployeeServiceImpl implements EmployeeService {
     public PageResponse<EmployeeResponse> getEmployeesByRole(String role, int page, int size) {
         log.debug("Fetching employees by role: {}", role);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("name"));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
         List<Employee> employeesList = employeeRepository.findByPosition(role);
         Page<Employee> employeesPage = new PageImpl<>(employeesList, pageable, employeesList.size());
 
@@ -186,7 +186,7 @@ public class EmployeeServiceImpl implements EmployeeService {
     public PageResponse<EmployeeResponse> getActiveEmployees(int page, int size) {
         log.debug("Fetching active employees");
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("name"));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
         Page<Employee> employeesPage = employeeRepository.findByStatus(EmployeeStatus.ACTIVE, pageable);
 
         return buildPageResponse(employeesPage);

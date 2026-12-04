@@ -1,5 +1,7 @@
 package com.wheelshiftpro.controller.notifications;
 
+import com.wheelshiftpro.dto.response.PageResponse;
+import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.request.notifications.NotificationTemplateRequest;
 import com.wheelshiftpro.dto.response.notifications.NotificationTemplateResponse;
 import com.wheelshiftpro.enums.notifications.NotificationChannel;
@@ -30,68 +32,68 @@ public class NotificationTemplateController {
     @PostMapping
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
     @Operation(summary = "Create template", description = "Creates a new notification template")
-    public ResponseEntity<NotificationTemplateResponse> createTemplate(
+    public ResponseEntity<ApiResponse<NotificationTemplateResponse>> createTemplate(
             @Valid @RequestBody NotificationTemplateRequest request,
             Authentication authentication) {
         EmployeeUserDetails userDetails = (EmployeeUserDetails) authentication.getPrincipal();
         Long employeeId = userDetails.getId();
         NotificationTemplateResponse response = templateService.createTemplate(request, employeeId);
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success("Created successfully", response));
     }
     
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'EMPLOYEE')")
     @Operation(summary = "Get template by ID", description = "Retrieves a notification template by ID")
-    public ResponseEntity<NotificationTemplateResponse> getTemplateById(@PathVariable Long id) {
+    public ResponseEntity<ApiResponse<NotificationTemplateResponse>> getTemplateById(@PathVariable Long id) {
         NotificationTemplateResponse template = templateService.getTemplateById(id);
-        return ResponseEntity.ok(template);
+        return ResponseEntity.ok(ApiResponse.success(template));
     }
     
     @GetMapping("/latest")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'EMPLOYEE')")
     @Operation(summary = "Get latest template", description = "Retrieves the latest version of a template")
-    public ResponseEntity<NotificationTemplateResponse> getLatestTemplate(
+    public ResponseEntity<ApiResponse<NotificationTemplateResponse>> getLatestTemplate(
             @RequestParam String name,
             @RequestParam NotificationChannel channel,
             @RequestParam(defaultValue = "en") String locale) {
         NotificationTemplateResponse template = templateService.getLatestTemplate(name, channel, locale);
-        return ResponseEntity.ok(template);
+        return ResponseEntity.ok(ApiResponse.success(template));
     }
     
     @GetMapping
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'EMPLOYEE')")
     @Operation(summary = "Get all templates", description = "Retrieves all notification templates")
-    public ResponseEntity<Page<NotificationTemplateResponse>> getAllTemplates(
+    public ResponseEntity<ApiResponse<PageResponse<NotificationTemplateResponse>>> getAllTemplates(
             @PageableDefault(size = 20) Pageable pageable) {
         Page<NotificationTemplateResponse> templates = templateService.getAllTemplates(pageable);
-        return ResponseEntity.ok(templates);
+        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(templates)));
     }
     
     @GetMapping("/channel/{channel}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'EMPLOYEE')")
     @Operation(summary = "Get templates by channel", description = "Retrieves templates for a specific channel")
-    public ResponseEntity<Page<NotificationTemplateResponse>> getTemplatesByChannel(
+    public ResponseEntity<ApiResponse<PageResponse<NotificationTemplateResponse>>> getTemplatesByChannel(
             @PathVariable NotificationChannel channel,
             @PageableDefault(size = 20) Pageable pageable) {
         Page<NotificationTemplateResponse> templates = templateService.getTemplatesByChannel(channel, pageable);
-        return ResponseEntity.ok(templates);
+        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(templates)));
     }
     
     @PutMapping("/{id}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
     @Operation(summary = "Update template", description = "Updates a notification template")
-    public ResponseEntity<NotificationTemplateResponse> updateTemplate(
+    public ResponseEntity<ApiResponse<NotificationTemplateResponse>> updateTemplate(
             @PathVariable Long id,
             @Valid @RequestBody NotificationTemplateRequest request) {
         NotificationTemplateResponse template = templateService.updateTemplate(id, request);
-        return ResponseEntity.ok(template);
+        return ResponseEntity.ok(ApiResponse.success(template));
     }
     
     @DeleteMapping("/{id}")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Delete template", description = "Deletes a notification template")
-    public ResponseEntity<Void> deleteTemplate(@PathVariable Long id) {
+    public ResponseEntity<ApiResponse<Void>> deleteTemplate(@PathVariable Long id) {
         templateService.deleteTemplate(id);
-        return ResponseEntity.noContent().build();
+        return ResponseEntity.ok(ApiResponse.<Void>success("Deleted successfully", null));
     }
 }

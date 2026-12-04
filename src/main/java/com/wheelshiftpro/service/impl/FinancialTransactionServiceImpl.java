@@ -23,7 +23,7 @@ import com.wheelshiftpro.service.FinancialTransactionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
+import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -124,7 +124,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
     public PageResponse<FinancialTransactionResponse> getAllTransactions(int page, int size) {
         log.debug("Fetching all transactions - page: {}, size: {}", page, size);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("transactionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("transactionDate").descending());
         Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findAll(pageable);
 
         return buildPageResponse(transactionsPage);
@@ -153,7 +153,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
         log.debug("Searching transactions with filters - saleId: {}, type: {}, method: {}, startDate: {}, endDate: {}",
                 saleId, transactionType, paymentMethod, startDate, endDate);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("transactionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("transactionDate").descending());
 
         // Build specification for filtering
         Specification<FinancialTransaction> spec = (root, query, cb) -> cb.conjunction();
@@ -194,7 +194,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
             throw new ResourceNotFoundException("Sale", "id", saleId);
         }
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("transactionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("transactionDate").descending());
         Specification<FinancialTransaction> spec = (root, query, cb) -> cb.equal(root.get("sale").get("id"), saleId);
         Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findAll(spec, pageable);
 
@@ -206,7 +206,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
     public PageResponse<FinancialTransactionResponse> getTransactionsByType(TransactionType transactionType, int page, int size) {
         log.debug("Fetching transactions by type: {}", transactionType);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("transactionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("transactionDate").descending());
         Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findByTransactionType(
                 transactionType, pageable);
 
@@ -218,7 +218,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
     public PageResponse<FinancialTransactionResponse> getTransactionsByPaymentMethod(PaymentMethod paymentMethod, int page, int size) {
         log.debug("Fetching transactions by payment method: {}", paymentMethod);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("transactionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("transactionDate").descending());
         Specification<FinancialTransaction> spec = (root, query, cb) -> cb.equal(root.get("paymentMethod"), paymentMethod);
         Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findAll(spec, pageable);
 
@@ -231,7 +231,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
                                                                                   int page, int size) {
         log.debug("Fetching transactions between {} and {}", startDate, endDate);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("transactionDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("transactionDate").descending());
         LocalDateTime startDateTime = startDate.atStartOfDay();
         LocalDateTime endDateTime = endDate.plusDays(1).atStartOfDay();
 

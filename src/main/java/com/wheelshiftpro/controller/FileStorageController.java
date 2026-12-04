@@ -6,6 +6,7 @@ import com.wheelshiftpro.dto.response.FileMetadataResponse;
 import com.wheelshiftpro.enums.FileType;
 import com.wheelshiftpro.service.FileStorageService;
 import com.wheelshiftpro.dto.response.ApiResponse;
+import com.wheelshiftpro.dto.response.PageResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -16,6 +17,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.Resource;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -188,12 +191,12 @@ public class FileStorageController {
     @Operation(
             description = "Retrieve all files with pagination"
     )
-    public ResponseEntity<ApiResponse<Page<FileMetadataResponse>>> getAllFiles(
-            @Parameter(description = "Pagination parameters")
+    public ResponseEntity<ApiResponse<PageResponse<FileMetadataResponse>>> getAllFiles(
+            @ParameterObject @PageableDefault(size = 20)
             Pageable pageable) {
 
         Page<FileMetadataResponse> response = fileStorageService.getAllFiles(pageable);
-        return ResponseEntity.ok(ApiResponse.success("Files retrieved successfully", response));
+        return ResponseEntity.ok(ApiResponse.success("Files retrieved successfully", PageResponse.from(response)));
     }
 
     @GetMapping("/type/{fileType}")
@@ -201,16 +204,16 @@ public class FileStorageController {
     @Operation(
             description = "Retrieve files of a specific type (IMAGE, PDF, EXCEL, CSV, DOCUMENT, OTHER)"
     )
-    public ResponseEntity<ApiResponse<Page<FileMetadataResponse>>> getFilesByType(
+    public ResponseEntity<ApiResponse<PageResponse<FileMetadataResponse>>> getFilesByType(
             @Parameter(description = "Type of files to retrieve", required = true)
             @PathVariable FileType fileType,
             
-            @Parameter(description = "Pagination parameters")
+            @ParameterObject @PageableDefault(size = 20)
             Pageable pageable) {
 
         Page<FileMetadataResponse> response = fileStorageService.getFilesByType(fileType, pageable);
         return ResponseEntity.ok(ApiResponse.success(
-                "Files of type " + fileType + " retrieved successfully", response));
+                "Files of type " + fileType + " retrieved successfully", PageResponse.from(response)));
     }
 
     @GetMapping("/source/{uploadSource}")
@@ -218,16 +221,16 @@ public class FileStorageController {
     @Operation(
             description = "Retrieve files from a specific upload source"
     )
-    public ResponseEntity<ApiResponse<Page<FileMetadataResponse>>> getFilesByUploadSource(
+    public ResponseEntity<ApiResponse<PageResponse<FileMetadataResponse>>> getFilesByUploadSource(
             @Parameter(description = "Upload source identifier", required = true)
             @PathVariable String uploadSource,
             
-            @Parameter(description = "Pagination parameters")
+            @ParameterObject @PageableDefault(size = 20)
             Pageable pageable) {
 
         Page<FileMetadataResponse> response = fileStorageService.getFilesByUploadSource(uploadSource, pageable);
         return ResponseEntity.ok(ApiResponse.success(
-                "Files from source " + uploadSource + " retrieved successfully", response));
+                "Files from source " + uploadSource + " retrieved successfully", PageResponse.from(response)));
     }
 
     @GetMapping("/user/{uploadedBy}")
@@ -235,16 +238,16 @@ public class FileStorageController {
     @Operation(
             description = "Retrieve files uploaded by a specific user"
     )
-    public ResponseEntity<ApiResponse<Page<FileMetadataResponse>>> getFilesByUploadedBy(
+    public ResponseEntity<ApiResponse<PageResponse<FileMetadataResponse>>> getFilesByUploadedBy(
             @Parameter(description = "Username or user identifier", required = true)
             @PathVariable String uploadedBy,
             
-            @Parameter(description = "Pagination parameters")
+            @ParameterObject @PageableDefault(size = 20)
             Pageable pageable) {
 
         Page<FileMetadataResponse> response = fileStorageService.getFilesByUploadedBy(uploadedBy, pageable);
         return ResponseEntity.ok(ApiResponse.success(
-                "Files uploaded by " + uploadedBy + " retrieved successfully", response));
+                "Files uploaded by " + uploadedBy + " retrieved successfully", PageResponse.from(response)));
     }
 
     @PostMapping("/batch-metadata")

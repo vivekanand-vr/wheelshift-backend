@@ -1,5 +1,7 @@
 package com.wheelshiftpro.controller.notifications;
 
+import com.wheelshiftpro.dto.response.PageResponse;
+import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.request.notifications.NotificationPreferenceRequest;
 import com.wheelshiftpro.dto.response.notifications.NotificationPreferenceResponse;
 import com.wheelshiftpro.enums.PrincipalType;
@@ -30,45 +32,45 @@ public class NotificationPreferenceController {
     @PostMapping
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'EMPLOYEE')")
     @Operation(summary = "Create or update preference", description = "Creates or updates a notification preference")
-    public ResponseEntity<NotificationPreferenceResponse> createOrUpdatePreference(
+    public ResponseEntity<ApiResponse<NotificationPreferenceResponse>> createOrUpdatePreference(
             @Valid @RequestBody NotificationPreferenceRequest request) {
         NotificationPreferenceResponse response = preferenceService.createOrUpdatePreference(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success("Created successfully", response));
     }
     
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'EMPLOYEE')")
     @Operation(summary = "Get preference by ID", description = "Retrieves a notification preference by ID")
-    public ResponseEntity<NotificationPreferenceResponse> getPreferenceById(@PathVariable Long id) {
+    public ResponseEntity<ApiResponse<NotificationPreferenceResponse>> getPreferenceById(@PathVariable Long id) {
         NotificationPreferenceResponse preference = preferenceService.getPreferenceById(id);
-        return ResponseEntity.ok(preference);
+        return ResponseEntity.ok(ApiResponse.success(preference));
     }
     
     @GetMapping("/principal/{principalType}/{principalId}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'EMPLOYEE')")
     @Operation(summary = "Get preferences for principal", description = "Retrieves all notification preferences for a principal")
-    public ResponseEntity<List<NotificationPreferenceResponse>> getPreferencesForPrincipal(
+    public ResponseEntity<ApiResponse<List<NotificationPreferenceResponse>>> getPreferencesForPrincipal(
             @PathVariable PrincipalType principalType,
             @PathVariable Long principalId) {
         List<NotificationPreferenceResponse> preferences = preferenceService.getPreferencesForPrincipal(
                 principalType, principalId);
-        return ResponseEntity.ok(preferences);
+        return ResponseEntity.ok(ApiResponse.success(preferences));
     }
     
     @GetMapping
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
     @Operation(summary = "Get all preferences", description = "Retrieves all notification preferences")
-    public ResponseEntity<Page<NotificationPreferenceResponse>> getAllPreferences(
+    public ResponseEntity<ApiResponse<PageResponse<NotificationPreferenceResponse>>> getAllPreferences(
             @PageableDefault(size = 20) Pageable pageable) {
         Page<NotificationPreferenceResponse> preferences = preferenceService.getAllPreferences(pageable);
-        return ResponseEntity.ok(preferences);
+        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(preferences)));
     }
     
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
     @Operation(summary = "Delete preference", description = "Deletes a notification preference")
-    public ResponseEntity<Void> deletePreference(@PathVariable Long id) {
+    public ResponseEntity<ApiResponse<Void>> deletePreference(@PathVariable Long id) {
         preferenceService.deletePreference(id);
-        return ResponseEntity.noContent().build();
+        return ResponseEntity.ok(ApiResponse.<Void>success("Deleted successfully", null));
     }
 }

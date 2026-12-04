@@ -21,7 +21,7 @@ import com.wheelshiftpro.service.TaskService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
+import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -150,7 +150,7 @@ public class TaskServiceImpl implements TaskService {
     public PageResponse<TaskResponse> getAllTasks(String search, int page, int size) {
         log.debug("Fetching all tasks - search: {}, page: {}, size: {}", search, page, size);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         Page<Task> tasksPage;
         
         if (search != null && !search.trim().isEmpty()) {
@@ -197,7 +197,7 @@ public class TaskServiceImpl implements TaskService {
         log.debug("Searching tasks with filters - search: {}, assignedTo: {}, status: {}, priority: {}, startDate: {}, endDate: {}",
                 search, assignedToId, status, priority, startDate, endDate);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
 
         // Build specification for filtering
         Specification<Task> spec = (root, query, cb) -> cb.conjunction();
@@ -246,7 +246,7 @@ public class TaskServiceImpl implements TaskService {
             throw new ResourceNotFoundException("Employee", "id", employeeId);
         }
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         
         // Build specification with employee filter and optional text search
         Specification<Task> spec = (root, query, cb) -> cb.equal(root.get("assignee").get("id"), employeeId);
@@ -269,7 +269,7 @@ public class TaskServiceImpl implements TaskService {
     public PageResponse<TaskResponse> getTasksByStatus(TaskStatus status, int page, int size) {
         log.debug("Fetching tasks by status: {}", status);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         Page<Task> tasksPage = taskRepository.findByStatus(status, pageable);
 
         return buildPageResponse(tasksPage);
@@ -280,7 +280,7 @@ public class TaskServiceImpl implements TaskService {
     public PageResponse<TaskResponse> getTasksByPriority(TaskPriority priority, int page, int size) {
         log.debug("Fetching tasks by priority: {}", priority);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         Page<Task> tasksPage = taskRepository.findByPriority(priority, pageable);
 
         return buildPageResponse(tasksPage);
@@ -291,7 +291,7 @@ public class TaskServiceImpl implements TaskService {
     public PageResponse<TaskResponse> getOverdueTasks(int page, int size) {
         log.debug("Fetching overdue tasks");
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("dueDate"));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("dueDate"));
         Specification<Task> spec = (root, query, cb) -> cb.and(
                 cb.lessThan(root.get("dueDate"), LocalDateTime.now()),
                 cb.notEqual(root.get("status"), TaskStatus.DONE)

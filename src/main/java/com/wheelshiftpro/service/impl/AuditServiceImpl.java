@@ -11,7 +11,7 @@ import com.wheelshiftpro.service.AuditService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
+import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -53,7 +53,7 @@ public class AuditServiceImpl implements AuditService {
     public PageResponse<AuditLogResponse> getAuditLogs(AuditCategory category, AuditLevel level,
                                                        String action, Long entityId,
                                                        Long performedById, int page, int size) {
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         Specification<AuditLog> spec = buildSpec(category, level, action, entityId, performedById);
         Page<AuditLog> resultsPage = auditLogRepository.findAll(spec, pageable);
 

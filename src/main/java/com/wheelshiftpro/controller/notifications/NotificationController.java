@@ -1,5 +1,7 @@
 package com.wheelshiftpro.controller.notifications;
 
+import com.wheelshiftpro.dto.response.PageResponse;
+import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.request.notifications.CreateNotificationEventRequest;
 import com.wheelshiftpro.dto.request.notifications.CreateNotificationJobRequest;
 import com.wheelshiftpro.dto.response.notifications.NotificationEventResponse;
@@ -36,89 +38,89 @@ public class NotificationController {
     @PostMapping("/events")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
     @Operation(summary = "Create a notification event", description = "Creates a new notification event and generates jobs for recipients")
-    public ResponseEntity<NotificationEventResponse> createEvent(
+    public ResponseEntity<ApiResponse<NotificationEventResponse>> createEvent(
             @Valid @RequestBody CreateNotificationEventRequest request) {
         NotificationEventResponse response = notificationService.createNotificationEvent(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success("Created successfully", response));
     }
     
     @PostMapping("/jobs")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
     @Operation(summary = "Create a notification job", description = "Creates a specific notification job for a recipient")
-    public ResponseEntity<NotificationJobResponse> createJob(
+    public ResponseEntity<ApiResponse<NotificationJobResponse>> createJob(
             @Valid @RequestBody CreateNotificationJobRequest request) {
         NotificationJobResponse response = notificationService.createNotificationJob(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success("Created successfully", response));
     }
     
     @GetMapping("/recipient/{recipientType}/{recipientId}")
     @PreAuthorize("isAuthenticated()")
     @Operation(summary = "Get notifications for recipient", description = "Retrieves notifications for a specific recipient")
-    public ResponseEntity<Page<NotificationJobResponse>> getNotificationsForRecipient(
+    public ResponseEntity<ApiResponse<PageResponse<NotificationJobResponse>>> getNotificationsForRecipient(
             @PathVariable RecipientType recipientType,
             @PathVariable Long recipientId,
             @RequestParam(defaultValue = "IN_APP") NotificationChannel channel,
             @PageableDefault(size = 20) Pageable pageable) {
         Page<NotificationJobResponse> notifications = notificationService.getNotificationsForRecipient(
                 recipientType, recipientId, channel, pageable);
-        return ResponseEntity.ok(notifications);
+        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(notifications)));
     }
     
     @GetMapping("/{id}")
     @PreAuthorize("isAuthenticated()")
     @Operation(summary = "Get notification by ID", description = "Retrieves a specific notification by ID")
-    public ResponseEntity<NotificationJobResponse> getNotificationById(@PathVariable Long id) {
+    public ResponseEntity<ApiResponse<NotificationJobResponse>> getNotificationById(@PathVariable Long id) {
         NotificationJobResponse notification = notificationService.getNotificationById(id);
-        return ResponseEntity.ok(notification);
+        return ResponseEntity.ok(ApiResponse.success(notification));
     }
     
     @PutMapping("/{id}/read")
     @PreAuthorize("isAuthenticated()")
     @Operation(summary = "Mark notification as read", description = "Marks a notification as read")
-    public ResponseEntity<NotificationJobResponse> markAsRead(@PathVariable Long id) {
+    public ResponseEntity<ApiResponse<NotificationJobResponse>> markAsRead(@PathVariable Long id) {
         NotificationJobResponse notification = notificationService.markNotificationAsRead(id);
-        return ResponseEntity.ok(notification);
+        return ResponseEntity.ok(ApiResponse.success(notification));
     }
     
     @PutMapping("/recipient/{recipientType}/{recipientId}/read-all")
     @PreAuthorize("isAuthenticated()")
     @Operation(summary = "Mark all notifications as read", description = "Marks all notifications as read for a recipient")
-    public ResponseEntity<Void> markAllAsRead(
+    public ResponseEntity<ApiResponse<Void>> markAllAsRead(
             @PathVariable RecipientType recipientType,
             @PathVariable Long recipientId,
             @RequestParam(defaultValue = "IN_APP") NotificationChannel channel) {
         notificationService.markAllNotificationsAsRead(recipientType, recipientId, channel);
-        return ResponseEntity.noContent().build();
+        return ResponseEntity.ok(ApiResponse.<Void>success("Success", null));
     }
     
     @GetMapping("/recipient/{recipientType}/{recipientId}/stats")
     @PreAuthorize("isAuthenticated()")
     @Operation(summary = "Get notification statistics", description = "Retrieves notification statistics for a recipient")
-    public ResponseEntity<NotificationStatsResponse> getStats(
+    public ResponseEntity<ApiResponse<NotificationStatsResponse>> getStats(
             @PathVariable RecipientType recipientType,
             @PathVariable Long recipientId) {
         NotificationStatsResponse stats = notificationService.getNotificationStats(recipientType, recipientId);
-        return ResponseEntity.ok(stats);
+        return ResponseEntity.ok(ApiResponse.success(stats));
     }
     
     @GetMapping("/recipient/{recipientType}/{recipientId}/unread-count")
     @PreAuthorize("isAuthenticated()")
     @Operation(summary = "Get unread notification count", description = "Retrieves unread notification count for a recipient")
-    public ResponseEntity<Long> getUnreadCount(
+    public ResponseEntity<ApiResponse<Long>> getUnreadCount(
             @PathVariable RecipientType recipientType,
             @PathVariable Long recipientId,
             @RequestParam(defaultValue = "IN_APP") NotificationChannel channel) {
         Long count = notificationService.getUnreadCount(recipientType, recipientId, channel);
-        return ResponseEntity.ok(count);
+        return ResponseEntity.ok(ApiResponse.success(count));
     }
     
     @GetMapping("/events")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
     @Operation(summary = "Get all notification events", description = "Retrieves all notification events")
-    public ResponseEntity<Page<NotificationEventResponse>> getAllEvents(
+    public ResponseEntity<ApiResponse<PageResponse<NotificationEventResponse>>> getAllEvents(
             @PageableDefault(size = 20) Pageable pageable) {
         Page<NotificationEventResponse> events = notificationService.getAllEvents(pageable);
-        return ResponseEntity.ok(events);
+        return ResponseEntity.ok(ApiResponse.success(PageResponse.from(events)));
     }
 
     /**

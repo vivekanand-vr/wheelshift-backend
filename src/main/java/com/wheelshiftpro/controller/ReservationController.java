@@ -13,6 +13,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -25,6 +26,7 @@ public class ReservationController {
 
     @PostMapping
     @Operation(summary = "Create a new reservation", description = "Creates a new vehicle reservation")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
     public ResponseEntity<ApiResponse<ReservationResponse>> createReservation(
             @Valid @RequestBody ReservationRequest request) {
         ReservationResponse response = reservationService.createReservation(request);
@@ -34,6 +36,7 @@ public class ReservationController {
 
     @PutMapping("/{id}")
     @Operation(summary = "Update a reservation", description = "Updates an existing reservation by ID")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
     public ResponseEntity<ApiResponse<ReservationResponse>> updateReservation(
             @Parameter(description = "Reservation ID") @PathVariable Long id,
             @Valid @RequestBody ReservationRequest request) {
@@ -43,6 +46,7 @@ public class ReservationController {
 
     @GetMapping("/{id}")
     @Operation(summary = "Get reservation by ID", description = "Retrieves a specific reservation by its ID")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','FINANCE')")
     public ResponseEntity<ApiResponse<ReservationResponse>> getReservationById(
             @Parameter(description = "Reservation ID") @PathVariable Long id) {
         ReservationResponse response = reservationService.getReservationById(id);
@@ -51,6 +55,7 @@ public class ReservationController {
 
     @GetMapping
     @Operation(summary = "Get all reservations", description = "Retrieves all reservations with pagination")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','FINANCE')")
     public ResponseEntity<ApiResponse<PageResponse<ReservationResponse>>> getAllReservations(
             @Parameter(description = "Page number (0-indexed)") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Page size") @RequestParam(defaultValue = "20") int size) {
@@ -60,6 +65,7 @@ public class ReservationController {
 
     @GetMapping("/status/{status}")
     @Operation(summary = "Get reservations by status", description = "Retrieves all reservations with a specific status")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','FINANCE')")
     public ResponseEntity<ApiResponse<PageResponse<ReservationResponse>>> getReservationsByStatus(
             @Parameter(description = "Reservation status") @PathVariable ReservationStatus status,
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
@@ -70,6 +76,7 @@ public class ReservationController {
 
     @GetMapping("/client/{clientId}")
     @Operation(summary = "Get reservations by client", description = "Retrieves all reservations for a specific client")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','FINANCE')")
     public ResponseEntity<ApiResponse<PageResponse<ReservationResponse>>> getReservationsByClient(
             @Parameter(description = "Client ID") @PathVariable Long clientId,
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
@@ -80,6 +87,7 @@ public class ReservationController {
 
     @GetMapping("/active")
     @Operation(summary = "Get active reservations", description = "Retrieves all active reservations")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','FINANCE')")
     public ResponseEntity<ApiResponse<PageResponse<ReservationResponse>>> getActiveReservations(
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Page size") @RequestParam(defaultValue = "20") int size) {
@@ -89,6 +97,7 @@ public class ReservationController {
 
     @GetMapping("/expiring")
     @Operation(summary = "Get expiring reservations", description = "Retrieves reservations expiring within the next N days")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','FINANCE')")
     public ResponseEntity<ApiResponse<PageResponse<ReservationResponse>>> getExpiringReservations(
             @Parameter(description = "Number of days") @RequestParam(defaultValue = "7") int days,
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
@@ -101,6 +110,7 @@ public class ReservationController {
 
     @PostMapping("/{id}/convert-to-sale")
     @Operation(summary = "Convert to sale", description = "Converts a reservation to a completed sale")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
     public ResponseEntity<ApiResponse<Object>> convertToSale(
             @Parameter(description = "Reservation ID") @PathVariable Long id,
             @Parameter(description = "Employee ID") @RequestParam Long employeeId) {
@@ -110,6 +120,7 @@ public class ReservationController {
 
     @PostMapping("/{id}/cancel")
     @Operation(summary = "Cancel reservation", description = "Cancels a reservation")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
     public ResponseEntity<ApiResponse<Void>> cancelReservation(
             @Parameter(description = "Reservation ID") @PathVariable Long id) {
         reservationService.cancelReservation(id);
@@ -118,6 +129,7 @@ public class ReservationController {
 
     @PutMapping("/{id}/deposit-status")
     @Operation(summary = "Update deposit status", description = "Updates the deposit status of a reservation")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','FINANCE')")
     public ResponseEntity<ApiResponse<Void>> updateDepositStatus(
             @Parameter(description = "Reservation ID") @PathVariable Long id,
             @Parameter(description = "Deposit received status") @RequestParam Boolean depositReceived) {

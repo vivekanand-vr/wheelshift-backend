@@ -24,6 +24,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -110,7 +111,7 @@ public class ClientServiceImpl implements ClientService {
     public PageResponse<ClientResponse> getAllClients(int page, int size) {
         log.debug("Fetching all clients - page: {}, size: {}", page, size);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("name"));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
         Page<Client> clientsPage = clientRepository.findAll(pageable);
 
         return buildPageResponse(clientsPage);
@@ -150,7 +151,7 @@ public class ClientServiceImpl implements ClientService {
     public PageResponse<ClientResponse> searchClients(String searchTerm, int page, int size) {
         log.debug("Searching clients with term: {}", searchTerm);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("name"));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
         Page<Client> clientsPage = clientRepository.searchClients(searchTerm, pageable);
 
         return buildPageResponse(clientsPage);
@@ -161,7 +162,7 @@ public class ClientServiceImpl implements ClientService {
     public PageResponse<ClientResponse> getClientsByStatus(ClientStatus status, int page, int size) {
         log.debug("Fetching clients by status: {}", status);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("name"));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
         Page<Client> clientsPage = clientRepository.findByStatus(status, pageable);
 
         return buildPageResponse(clientsPage);

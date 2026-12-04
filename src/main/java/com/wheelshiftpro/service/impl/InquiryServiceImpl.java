@@ -35,7 +35,7 @@ import java.math.BigDecimal;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
+import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -147,7 +147,7 @@ public class InquiryServiceImpl implements InquiryService {
     public PageResponse<InquiryResponse> getAllInquiries(int page, int size) {
         log.debug("Fetching all inquiries - page: {}, size: {}", page, size);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         Page<Inquiry> inquiriesPage = inquiryRepository.findAll(pageable);
 
         return buildPageResponse(inquiriesPage);
@@ -182,7 +182,7 @@ public class InquiryServiceImpl implements InquiryService {
         log.debug("Searching inquiries with filters - clientId: {}, status: {}, startDate: {}, endDate: {}",
                 clientId, status, startDate, endDate);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
 
         // Build specification for filtering
         Specification<Inquiry> spec = (root, query, cb) -> cb.conjunction();
@@ -215,7 +215,7 @@ public class InquiryServiceImpl implements InquiryService {
     public PageResponse<InquiryResponse> getInquiriesByStatus(InquiryStatus status, int page, int size) {
         log.debug("Fetching inquiries by status: {}", status);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         Page<Inquiry> inquiriesPage = inquiryRepository.findByStatus(status, pageable);
 
         return buildPageResponse(inquiriesPage);
@@ -230,7 +230,7 @@ public class InquiryServiceImpl implements InquiryService {
             throw new ResourceNotFoundException("Client", "id", clientId);
         }
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         Page<Inquiry> inquiriesPage = inquiryRepository.findByClientId(clientId, pageable);
 
         return buildPageResponse(inquiriesPage);

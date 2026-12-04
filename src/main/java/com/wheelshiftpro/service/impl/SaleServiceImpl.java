@@ -25,7 +25,7 @@ import com.wheelshiftpro.service.SaleService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
+import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.Pageable;
 import java.time.LocalDateTime;
 import java.math.BigDecimal;
@@ -186,7 +186,7 @@ public class SaleServiceImpl implements SaleService {
     public PageResponse<SaleResponse> getAllSales(int page, int size) {
         log.debug("Fetching all sales - page: {}, size: {}", page, size);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("saleDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("saleDate").descending());
         Page<Sale> salesPage = saleRepository.findAll(pageable);
 
         return buildPageResponse(salesPage);
@@ -232,7 +232,7 @@ public class SaleServiceImpl implements SaleService {
             throw new ResourceNotFoundException("Client", "id", clientId);
         }
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("saleDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("saleDate").descending());
         Page<Sale> salesPage = saleRepository.findByClientId(clientId, pageable);
 
         return buildPageResponse(salesPage);
@@ -247,7 +247,7 @@ public class SaleServiceImpl implements SaleService {
             throw new ResourceNotFoundException("Employee", "id", employeeId);
         }
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("saleDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("saleDate").descending());
         Page<Sale> salesPage = saleRepository.findByEmployeeId(employeeId, pageable);
 
         return buildPageResponse(salesPage);
@@ -258,7 +258,7 @@ public class SaleServiceImpl implements SaleService {
     public PageResponse<SaleResponse> getSalesByDateRange(LocalDateTime startDate, LocalDateTime endDate, int page, int size) {
         log.debug("Fetching sales between {} and {}", startDate, endDate);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("saleDate").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("saleDate").descending());
         Page<Sale> salesPage = saleRepository.findBySaleDateBetween(startDate, endDate, pageable);
 
         return buildPageResponse(salesPage);

@@ -49,6 +49,11 @@ public interface MotorcycleRepository extends JpaRepository<Motorcycle, Long>,
     List<Motorcycle> findByStorageLocationId(Long storageLocationId);
 
     /**
+     * Find motorcycles at a storage location with pagination
+     */
+    Page<Motorcycle> findByStorageLocationId(Long storageLocationId, Pageable pageable);
+
+    /**
      * Find motorcycles by model
      */
     List<Motorcycle> findByMotorcycleModelId(Long motorcycleModelId);

@@ -29,6 +29,7 @@ public class InquiryController {
 
     @PostMapping
     @Operation(summary = "Create a new inquiry", description = "Creates a new customer inquiry")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
     public ResponseEntity<ApiResponse<InquiryResponse>> createInquiry(
             @Valid @RequestBody InquiryRequest request) {
         InquiryResponse response = inquiryService.createInquiry(request);
@@ -38,6 +39,7 @@ public class InquiryController {
 
     @PutMapping("/{id}")
     @Operation(summary = "Update an inquiry", description = "Updates an existing inquiry by ID")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
     public ResponseEntity<ApiResponse<InquiryResponse>> updateInquiry(
             @Parameter(description = "Inquiry ID") @PathVariable Long id,
             @Valid @RequestBody InquiryRequest request) {
@@ -47,6 +49,7 @@ public class InquiryController {
 
     @GetMapping("/{id}")
     @Operation(summary = "Get inquiry by ID", description = "Retrieves a specific inquiry by its ID")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','STORE_MANAGER')")
     public ResponseEntity<ApiResponse<InquiryResponse>> getInquiryById(
             @Parameter(description = "Inquiry ID") @PathVariable Long id) {
         InquiryResponse response = inquiryService.getInquiryById(id);
@@ -55,6 +58,7 @@ public class InquiryController {
 
     @GetMapping
     @Operation(summary = "Get all inquiries", description = "Retrieves all inquiries with pagination")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','STORE_MANAGER')")
     public ResponseEntity<ApiResponse<PageResponse<InquiryResponse>>> getAllInquiries(
             @Parameter(description = "Page number (0-indexed)") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Page size") @RequestParam(defaultValue = "20") int size) {
@@ -64,6 +68,7 @@ public class InquiryController {
 
     @DeleteMapping("/{id}")
     @Operation(summary = "Delete an inquiry", description = "Deletes an inquiry by ID")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public ResponseEntity<ApiResponse<Void>> deleteInquiry(
             @Parameter(description = "Inquiry ID") @PathVariable Long id) {
         inquiryService.deleteInquiry(id);
@@ -72,6 +77,7 @@ public class InquiryController {
 
     @GetMapping("/search")
     @Operation(summary = "Search inquiries", description = "Search inquiries with multiple filter criteria")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','STORE_MANAGER')")
     public ResponseEntity<ApiResponse<PageResponse<InquiryResponse>>> searchInquiries(
             @Parameter(description = "Client ID filter") @RequestParam(required = false) Long clientId,
             @Parameter(description = "Inquiry status filter") @RequestParam(required = false) InquiryStatus status,
@@ -85,6 +91,7 @@ public class InquiryController {
 
     @GetMapping("/status/{status}")
     @Operation(summary = "Get inquiries by status", description = "Retrieves all inquiries with a specific status")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','STORE_MANAGER')")
     public ResponseEntity<ApiResponse<PageResponse<InquiryResponse>>> getInquiriesByStatus(
             @Parameter(description = "Inquiry status") @PathVariable InquiryStatus status,
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
@@ -95,6 +102,7 @@ public class InquiryController {
 
     @GetMapping("/client/{clientId}")
     @Operation(summary = "Get inquiries by client", description = "Retrieves all inquiries for a specific client")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','STORE_MANAGER')")
     public ResponseEntity<ApiResponse<PageResponse<InquiryResponse>>> getInquiriesByClient(
             @Parameter(description = "Client ID") @PathVariable Long clientId,
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
@@ -105,6 +113,7 @@ public class InquiryController {
 
     @PutMapping("/{id}/status")
     @Operation(summary = "Update inquiry status", description = "Updates the status of an inquiry")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
     public ResponseEntity<ApiResponse<Void>> updateInquiryStatus(
             @Parameter(description = "Inquiry ID") @PathVariable Long id,
             @Parameter(description = "New inquiry status") @RequestParam InquiryStatus status) {
@@ -114,6 +123,7 @@ public class InquiryController {
 
     @PostMapping("/{id}/convert-to-reservation")
     @Operation(summary = "Convert to reservation", description = "Converts an inquiry to a reservation")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
     public ResponseEntity<ApiResponse<Object>> convertToReservation(
             @Parameter(description = "Inquiry ID") @PathVariable Long id,
             @Parameter(description = "Car ID") @RequestParam Long carId,
@@ -124,6 +134,7 @@ public class InquiryController {
 
     @GetMapping("/statistics")
     @Operation(summary = "Get inquiry statistics", description = "Retrieves inquiry statistics by status")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','STORE_MANAGER')")
     public ResponseEntity<ApiResponse<Object>> getInquiryStatistics() {
         Object statistics = inquiryService.getInquiryStatistics();
         return ResponseEntity.ok(ApiResponse.success(statistics));

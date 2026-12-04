@@ -27,6 +27,7 @@ import com.wheelshiftpro.service.MotorcycleService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -138,7 +139,7 @@ public class MotorcycleServiceImpl implements MotorcycleService {
         log.debug("Fetching all motorcycles - page: {}, size: {}, sortBy: {}, sortDir: {}", page, size, sortBy, sortDir);
 
         Sort.Direction direction = sortDir.equalsIgnoreCase("desc") ? Sort.Direction.DESC : Sort.Direction.ASC;
-        Pageable pageable = PageRequest.of(page, size, Sort.by(direction, sortBy != null ? sortBy : "createdAt"));
+        Pageable pageable = PageRequests.of(page, size, Sort.by(direction, sortBy != null ? sortBy : "createdAt"));
         Page<Motorcycle> motorcyclesPage = motorcycleRepository.findAll(pageable);
 
         return buildPageResponse(motorcyclesPage);
@@ -176,7 +177,7 @@ public class MotorcycleServiceImpl implements MotorcycleService {
     public PageResponse<MotorcycleResponse> searchMotorcycles(String searchTerm, int page, int size) {
         log.debug("Searching motorcycles with term: {}", searchTerm);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         Page<Motorcycle> motorcyclesPage = motorcycleRepository.searchMotorcycles(searchTerm, pageable);
 
         return buildPageResponse(motorcyclesPage);
@@ -188,7 +189,7 @@ public class MotorcycleServiceImpl implements MotorcycleService {
             BigDecimal minPrice, BigDecimal maxPrice, int page, int size) {
         log.debug("Fetching motorcycles in price range: {} - {}", minPrice, maxPrice);
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by("sellingPrice").ascending());
+        Pageable pageable = PageRequests.of(page, size, Sort.by("sellingPrice").ascending());
         Page<Motorcycle> motorcyclesPage = motorcycleRepository.findByPriceRange(minPrice, maxPrice, pageable);
 
         return buildPageResponse(motorcyclesPage);
