@@ -346,7 +346,7 @@ Layered access control that ensures each person sees and does only what they sho
 - Override role permissions for an individual car, client, inquiry, or sale
 - Grant READ, WRITE, or ADMIN access per record per employee or role
 
-📖 See [RBAC Guide](rbac/RBAC_USAGE_GUIDE.md) for full details.
+📖 See [RBAC guide](rbac/README.md) for full details.
 
 ### 5.3 Notification System
 

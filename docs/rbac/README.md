@@ -1,581 +1,340 @@
 # Role-Based Access Control (RBAC)
 
-## Overview
+**Last updated:** December 4, 2026 · **Applies to:** `master` (Flyway V1–V26)
 
-Comprehensive RBAC system with hierarchical roles, fine-grained permissions, data scopes, and resource-level ACLs.
+This is the single reference for how access control works in WheelShift: what is enforced today, the building blocks (roles, permissions, custom permissions, data scopes, resource ACLs), the helper services you can call, the admin API, and how to secure data in new code. It replaces the former `RBAC_COMPLETE_GUIDE`, `RBAC_USAGE_GUIDE`, `RBAC_IMPLEMENTATION_SUMMARY` and `RBAC_HELPER_METHODS` documents.
 
-Endpoint access is enforced by Spring Security: URL rules in `SecurityConfig` plus `@PreAuthorize` role checks on every controller method. Permissions, data scopes and ACLs are managed through the `/api/v1/rbac/**` endpoints and evaluated by `AuthorizationService` / `AuthorizationHelperService` for programmatic checks. All RBAC endpoints return the standard `ApiResponse` envelope (`{ success, message, data, timestamp }`).
+---
 
-## Core Components
+## Contents
 
-1. **Roles** - User roles in the system (SUPER_ADMIN, ADMIN, SALES, INSPECTOR, FINANCE, STORE_MANAGER)
-2. **Permissions** - Fine-grained access controls (`resource:action` format)
-3. **Custom Employee Permissions** - Direct permission assignment to individual employees
-4. **Data Scopes** - Filter data by location, department, or assignment
-5. **Resource ACLs** - Individual resource-level access control
+1. [The short version](#1-the-short-version)
+2. [How a request is authorized](#2-how-a-request-is-authorized)
+3. [Building blocks](#3-building-blocks)
+4. [Roles and seeded permissions](#4-roles-and-seeded-permissions)
+5. [Who can call what (endpoint roles)](#5-who-can-call-what-endpoint-roles)
+6. [Helper services and methods](#6-helper-services-and-methods)
+7. [Securing data in new code](#7-securing-data-in-new-code)
+8. [Administration API](#8-administration-api)
+9. [Data model](#9-data-model)
+10. [Known limitations](#10-known-limitations)
+11. [Code map](#11-code-map)
 
-## Authorization Precedence
+---
 
-![RBAC authorization precedence: SUPER_ADMIN bypass, resource ACL, role + custom permissions, data scope](../images/rbac-authorization.png)
+## 1. The short version
 
-```
-SUPER_ADMIN bypass > Resource ACL > Role + Custom Employee Permissions > Data Scope > Deny
-```
+| Layer | Enforced today? | Where |
+|-------|:---------------:|-------|
+| Authentication (JWT) | ✅ | `JwtAuthenticationFilter` — every endpoint except `/auth/**`, Swagger/OpenAPI, `/actuator/health`, `GET /files/public/**` (signed URLs) |
+| URL rules for RBAC admin | ✅ | `SecurityConfig` — `/rbac/roles/**`, `/rbac/permissions/**`, `/rbac/acl/**`, role and scope writes require SA/AD |
+| **Role checks per endpoint** | ✅ | `@PreAuthorize("hasAnyRole(...)")` on every controller method |
+| Ownership (self-or-admin) | ✅ | Notifications, notification preferences, own profile/password (`CurrentEmployee.assertSelfOrAdmin`) |
+| Business guards | ✅ | Services (e.g. can't delete the last SUPER_ADMIN, can't change your own status) |
+| Permissions (`cars:write` …) | ⚠️ Partly | Loaded as authorities (role permissions only) and returned to the UI, but **no endpoint checks them** |
+| Custom employee permissions | ⚠️ Partly | Stored, returned in `/auth/me`, counted by `PermissionService.hasPermission`; **not** Spring authorities |
+| Data scopes (location/department/assignment) | ❌ | Stored and manageable; **no query applies them** |
+| Resource ACLs (per-record grants) | ❌ | Stored and manageable; **no service checks them** |
 
-**Explanation:**
-- **SUPER_ADMIN** (highest): Always allowed
-- **Resource ACL**: Explicit grant for a specific resource (e.g. one car), regardless of role permissions
-- **Role + Custom Employee Permissions**: Effective permissions = permissions of the employee's roles plus custom permissions granted directly by a super admin
-- **Data Scope**: Restricts which records (location, department, assignment) the employee can see
-- **Deny**: Otherwise
+> **In practice:** what a user can do is decided by their **role** on each endpoint (Section 5). Permissions, data scopes and ACLs are fully manageable through the API and the helper services exist (Section 6), but business services don't call them yet. Section 7 shows how to wire them in.
 
-> **Current enforcement:** HTTP endpoints are guarded by role checks (`SecurityConfig` URL rules + `@PreAuthorize`, see [Endpoint Role Matrix](#endpoint-role-matrix-business-modules)). The ACL and data-scope steps are implemented in `AuthorizationService` / `AuthorizationHelperService` for programmatic checks and are exposed to the frontend via the session's `permissions` and `dataScopes`, but business controllers and list queries do not call them yet.
+---
 
-## Built-in Roles & Permissions
+## 2. How a request is authorized
 
-Seeded by `V5__Seed_RBAC_Data.sql`:
+![RBAC authorization flow — dashed steps are modelled but not yet applied](../images/rbac-authorization.png)
 
-| Role | ID | Permissions | Use Case |
-|------|-------|------------|----------|
-| **SUPER_ADMIN** | 1 | All permissions (incl. `settings:manage`, `acl:manage`, `audit:read`) | Full system access |
-| **ADMIN** | 2 | `cars:*`, `car_models:read/write`, `inspections:read/write`, `clients:read/write`, `inquiries:*`, `reservations:*`, `sales:*`, `transactions:read/write`, `storage:*`, `employees:read/write/manage`, `tasks:*`, `events:*`, `reports:view/export`, `settings:read`, `acl:read` | Administrative access |
-| **SALES** | 3 | `cars:read`, `clients:read/write`, `inquiries:read/write`, `reservations:read/write/convert`, `sales:read/write`, `tasks:read/write`, `events:read/write`, `reports:view` | Sales operations |
-| **INSPECTOR** | 4 | `cars:read`, `inspections:read/write`, `tasks:read/write`, `events:read` | Vehicle inspections |
-| **FINANCE** | 5 | `cars:read`, `sales:read`, `transactions:read/write`, `reports:view/export`, `events:read` | Financial operations |
-| **STORE_MANAGER** | 6 | `cars:read/write`, `storage:read/write/manage`, `tasks:read/write`, `events:read/write`, `reports:view` | Location management |
+1. **Authenticate.** `JwtAuthenticationFilter` validates `Authorization: Bearer <jwt>`, loads the employee by the ID in the token and builds `EmployeeUserDetails` with authorities `ROLE_<ROLE>` plus that role's permission names. (The SSE stream `GET /notifications/stream/me` may instead use a one-time `?ticket=`.) Missing, expired or invalid token → **401 `AUTHENTICATION_REQUIRED`**.
+2. **URL rules.** `SecurityConfig` checks the path patterns listed above; anything else just needs authentication.
+3. **Method security.** `@PreAuthorize` on the controller method checks roles (`hasAnyRole`) or `isAuthenticated()`. Failure → **403 `ACCESS_DENIED`**.
+4. **Ownership.** Personal endpoints call `CurrentEmployee.assertSelfOrAdmin(...)`; non-owners get 403.
+5. **Business rules** in the service (409 with a specific `code`).
+6. *(Planned)* ACL, permission and data-scope checks — see Section 7.
 
-(`x:*` above is shorthand for every seeded action of that resource; permissions are stored individually, there is no wildcard permission.)
+The frontend reads the same picture from `GET /auth/me` (`roles`, effective `permissions`, `dataScopes`) and from `allowedActions` on detail responses. That is UI gating only; the server always re-checks.
 
-### Default Credentials
+**SUPER_ADMIN** is listed in every `@PreAuthorize`, so in practice it can call every endpoint. The helper services also treat it as a bypass (`isSuperAdmin` → `true`).
 
-Seeded by `V2__Seed_Data.sql`, `V7__Assign_Employee_Roles.sql` and `V8__Fix_Employee_Roles_And_Add_SuperAdmin.sql`. All use the password `admin123` (change in production):
+---
+
+## 3. Building blocks
+
+| Concept | What it is | Values / format |
+|---------|-----------|-----------------|
+| **Role** | Fixed set of six job roles; an employee can hold several | `SUPER_ADMIN`, `ADMIN`, `SALES`, `INSPECTOR`, `FINANCE`, `STORE_MANAGER` (`RoleType` enum — roles cannot be invented; all six are seeded as system roles) |
+| **Permission** | Named capability `resource:action`, attached to roles | 48 seeded (Section 4); new ones can be created by SA |
+| **Custom employee permission** | A permission granted to one employee directly, with an optional reason | Adds to the role permissions in the *effective* set |
+| **Data scope** | Restriction of which records an employee should see | `scopeType` `LOCATION` · `DEPARTMENT` · `ASSIGNMENT`; `scopeValue` e.g. a location ID or department name; `effect` `INCLUDE` · `EXCLUDE` |
+| **Resource ACL** | Per-record grant | `resourceType` `CAR` · `CLIENT` · `INQUIRY` · `RESERVATION` · `SALE` · `TRANSACTION`; `subjectType` `EMPLOYEE` · `ROLE` + `subjectId`; `access` `READ` · `WRITE` · `ADMIN` |
+
+**Effective permissions** = permissions of all the employee's roles ∪ their custom permissions. This is what `GET /auth/me` returns and what `PermissionService.hasPermission` checks. Spring's `hasAuthority(...)` sees role permissions only.
+
+---
+
+## 4. Roles and seeded permissions
+
+Seeded by `V5__Seed_RBAC_Data.sql`.
+
+| Role | Permissions |
+|------|-------------|
+| **SUPER_ADMIN** | All 48 |
+| **ADMIN** | `cars:read/write/delete/manage`, `car_models:read/write`, `inspections:read/write`, `clients:read/write`, `inquiries:read/write/assign/delete`, `reservations:read/write/convert/delete`, `sales:read/write/delete`, `transactions:read/write`, `storage:read/write/manage`, `employees:read/write/manage`, `tasks:read/write/assign/delete`, `events:read/write/delete`, `reports:view/export`, `settings:read`, `acl:read` |
+| **SALES** | `cars:read`, `clients:read/write`, `inquiries:read/write`, `reservations:read/write/convert`, `sales:read/write`, `tasks:read/write`, `events:read/write`, `reports:view` |
+| **INSPECTOR** | `cars:read`, `inspections:read/write`, `tasks:read/write`, `events:read` |
+| **FINANCE** | `cars:read`, `sales:read`, `transactions:read/write`, `reports:view/export`, `events:read` |
+| **STORE_MANAGER** | `cars:read/write`, `storage:read/write/manage`, `tasks:read/write`, `events:read/write`, `reports:view` |
+
+All 48 permission names: `acl:manage acl:read audit:read car_models:delete car_models:read car_models:write cars:delete cars:manage cars:read cars:write clients:delete clients:read clients:write employees:delete employees:manage employees:read employees:write events:delete events:read events:write inquiries:assign inquiries:delete inquiries:read inquiries:write inspections:delete inspections:read inspections:write reports:export reports:view reservations:convert reservations:delete reservations:read reservations:write sales:delete sales:read sales:write settings:manage settings:read storage:manage storage:read storage:write tasks:assign tasks:delete tasks:read tasks:write transactions:delete transactions:read transactions:write`. Resource names are plural (`cars`, not `car`).
+
+### Seed accounts (development)
+
+All use the password `admin123` (V2, V7, V8). Change them before any shared deployment.
 
 | Email | Role |
 |-------|------|
-| `superadmin@wheelshift.com` | SUPER_ADMIN |
+| `superadmin@wheelshift.com` (employee 100) | SUPER_ADMIN |
 | `admin@wheelshift.com` | ADMIN |
 | `sales.manager@wheelshift.com` | SALES |
 | `inspector@wheelshift.com` | INSPECTOR |
 | `finance@wheelshift.com` | FINANCE |
 | `store@wheelshift.com` | STORE_MANAGER |
 
-## Quick Start
-
-### 1. Login & Get Token
-
-```bash
-POST /api/v1/auth/login
-Content-Type: application/json
-
-{
-  "email": "admin@wheelshift.com",
-  "password": "admin123"
-}
-
-Response:
-{
-  "success": true,
-  "message": "Login successful",
-  "data": {
-    "employeeId": 1,
-    "email": "admin@wheelshift.com",
-    "name": "Admin User",
-    "position": "System Administrator",
-    "status": "ACTIVE",
-    "roles": ["ADMIN"],
-    "permissions": ["cars:read", "cars:write", ...],
-    "dataScopes": [],
-    "tokenExpiresAt": "2026-12-05T10:15:30Z",
-    "accessToken": "eyJhbGc...",
-    "tokenType": "Bearer",
-    "message": "Login successful"
-  },
-  "timestamp": "2026-12-04T10:15:30Z"
-}
-```
-
-`permissions` are the effective permissions (role + custom). See [Authentication](../auth/README.md) for error codes.
-
-### 2. Check Permissions in Code
-
-```java
-@Autowired
-private AuthorizationHelperService authHelper;
-
-// Basic permission check (role + custom permissions; SUPER_ADMIN always true)
-boolean canEdit = authHelper.hasPermission(employeeId, "cars:write");
-
-// Resource-level access check (SUPER_ADMIN or explicit ACL)
-boolean canAccessCar = authHelper.canAccessResource(
-    employeeId, 
-    ResourceType.CAR, 
-    123L, 
-    AccessLevel.WRITE
-);
-
-// Data scopes
-Set<String> allowedLocations = authHelper.getLocationScopes(employeeId);
-boolean inScope = authHelper.hasLocationAccess(employeeId, "3");
-```
-
-For the authenticated employee of the current request use `security/CurrentEmployee`:
-
-```java
-Long me = CurrentEmployee.requireId();          // 401 SESSION_EXPIRED if anonymous
-boolean admin = CurrentEmployee.isAdmin();      // SUPER_ADMIN or ADMIN
-CurrentEmployee.assertSelfOrAdmin(true, employeeId); // 403 unless self or admin
-```
-
-### 3. Protect Endpoints
-
-Controllers use role-based `@PreAuthorize` expressions:
-
-```java
-@RestController
-@RequestMapping("/api/v1/sales")
-public class SaleController {
-
-    @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','FINANCE')")
-    public ResponseEntity<ApiResponse<SaleResponse>> getSale(@PathVariable Long id) {
-        // Method implementation
-    }
-
-    @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN')")
-    public ResponseEntity<ApiResponse<Void>> deleteSale(@PathVariable Long id) {
-        // Method implementation
-    }
-}
-```
-
-## Permissions
-
-Format: `resource:action`, e.g. `cars:read`, `inquiries:assign`.
-
-### Available Resources
-
-- `cars`, `car_models`, `clients`, `employees`, `inquiries`, `reservations`
-- `sales`, `transactions`, `inspections`, `storage`, `tasks`, `events`
-- `reports`, `settings`, `acl`, `audit`
-
-### Available Actions
-
-- `read` - View operations
-- `write` - Create/update operations
-- `delete` - Delete operations
-- `manage` - Full management (`cars`, `storage`, `employees`, `settings`, `acl`)
-- `assign` - Assign to employees (`inquiries`, `tasks`)
-- `convert` - Convert reservations to sales
-- `view` / `export` - Reports
-
-## Data Scopes
-
-Filter data access based on organizational boundaries:
-
-### Scope Types
-
-1. **LOCATION** - Access limited to specific storage locations
-2. **DEPARTMENT** - Access limited to department resources
-3. **ASSIGNMENT** - Access only to assigned resources
-
-### Scope Effects
-
-- **INCLUDE** - Grant access to specified scope
-- **EXCLUDE** - Deny access to specified scope
-
-### Example
-
-```bash
-POST /api/v1/rbac/employees/5/scopes
-{
-  "scopeType": "LOCATION",
-  "scopeValue": "3",
-  "effect": "INCLUDE",
-  "description": "Main showroom only"
-}
-```
-
-Employee 5 can only see resources in storage location 3. An employee without scopes of a type is not restricted by that type. The employee's scopes are also returned in the login / `GET /auth/me` session (`dataScopes`).
-
-## Custom Employee Permissions
-
-Assign permissions **directly to individual employees**, independent of their roles.
-
-### Use Case
-
-**Example:** A SALES employee needs temporary access to export reports (normally only ADMIN and FINANCE have this).
-
-**Solution:** Super admin assigns `reports:export` directly to the employee:
-
-```bash
-POST /api/v1/rbac/employee-permissions/employees/5
-{
-  "permissionId": 43,
-  "reason": "Temporary access for Q4 sales campaign"
-}
-```
-
-Only SUPER_ADMIN may assign or remove custom permissions; SUPER_ADMIN and ADMIN may read them.
-
-### How It Works
-
-```
-Employee's Final Permissions = Role Permissions + Custom Permissions
-```
-
-The system automatically merges both when checking permissions (`PermissionService.hasPermission` / `getEmployeePermissions`) and in the `permissions` array of the login / `/auth/me` session:
-- **Role gives:** `["cars:read", "reservations:write"]`
-- **Custom adds:** `["cars:write", "transactions:read"]`
-- **Total access:** All 4 permissions
-
-### Benefits
-
-✅ **Flexible** - Grant any permission to any employee  
-✅ **Temporary** - Easy to add/remove when needed  
-✅ **Auditable** - Tracks who granted it and why  
-✅ **Independent** - Doesn't affect role definitions  
-
-## Resource ACLs
-
-Override role permissions for specific resources:
-
-### Access Levels
-
-- **READ** - View only
-- **WRITE** - View and edit
-- **ADMIN** - Full control
-
-### Subject Types
-
-- **EMPLOYEE** - Grant to one employee
-- **ROLE** - Grant to everyone with a role
-
-### Resource Types
-
-`CAR`, `CLIENT`, `INQUIRY`, `RESERVATION`, `SALE`, `TRANSACTION`
-
-### Example
-
-```bash
-POST /api/v1/rbac/acl/CAR/123
-{
-  "subjectType": "EMPLOYEE",
-  "subjectId": 5,
-  "access": "ADMIN",
-  "reason": "Handles this consignment"
-}
-```
-Employee 5 has admin access to car 123, regardless of role permissions.
-
-**Check in Code:**
-```java
-boolean canEdit = authHelper.canAccessResource(
-    employeeId, 
-    ResourceType.CAR, 
-    carId, 
-    AccessLevel.WRITE
-);
-```
-
-## API Endpoints
-
-All endpoints are under `/api/v1`, return `ApiResponse`, and require a JWT. Creates return `201`; updates, assignments and deletes return `200` with `ApiResponse<Void>` (no `204`).
-
-### Authentication
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/auth/login` | Login and get JWT token + session |
-| GET | `/auth/me` | Current session (roles, effective permissions, data scopes) |
-| GET | `/auth/validate-session` | Check whether the token is valid |
-| PUT | `/auth/me/password` | Change own password |
-| PUT | `/auth/me/profile` | Update own name / phone / profile image |
-| POST | `/auth/logout` | Logout |
-
-### Roles
-| Method | Endpoint | Access | Description |
-|--------|----------|--------|-------------|
-| GET | `/rbac/roles` | SA, AD | Get all roles |
-| GET | `/rbac/roles/{roleId}` | SA, AD | Get role by ID |
-| GET | `/rbac/roles/name/{name}` | SA, AD | Get role by name |
-| POST | `/rbac/roles` | SA | Create role |
-| PUT | `/rbac/roles/{roleId}` | SA | Update role |
-| DELETE | `/rbac/roles/{roleId}` | SA | Delete role |
-| POST | `/rbac/roles/{roleId}/permissions/{permissionId}` | SA | Add permission to role |
-| DELETE | `/rbac/roles/{roleId}/permissions/{permissionId}` | SA | Remove permission from role |
-
-### Employee Roles
-| Method | Endpoint | Access | Description |
-|--------|----------|--------|-------------|
-| GET | `/rbac/employees/{employeeId}/roles` | SA, AD | Get employee roles |
-| POST | `/rbac/employees/{employeeId}/roles/{roleId}` | SA, AD | Assign role to employee |
-| DELETE | `/rbac/employees/{employeeId}/roles/{roleId}` | SA, AD | Remove role from employee |
-
-### Permissions
-| Method | Endpoint | Access | Description |
-|--------|----------|--------|-------------|
-| GET | `/rbac/permissions` | SA, AD | Get all permissions |
-| GET | `/rbac/permissions/{permissionId}` | SA, AD | Get permission by ID |
-| GET | `/rbac/permissions/name/{name}` | SA, AD | Get permission by name |
-| GET | `/rbac/permissions/role/{roleId}` | SA, AD | Permissions of a role |
-| GET | `/rbac/permissions/employee/{employeeId}` | SA, AD | Permissions of an employee |
-| POST | `/rbac/permissions` | SA | Create permission |
-| PUT | `/rbac/permissions/{permissionId}` | SA | Update permission |
-| DELETE | `/rbac/permissions/{permissionId}` | SA | Delete permission |
-
-### Data Scopes
-| Method | Endpoint | Access | Description |
-|--------|----------|--------|-------------|
-| GET | `/rbac/employees/{employeeId}/scopes` | SA, AD | Get employee scopes |
-| POST | `/rbac/employees/{employeeId}/scopes` | SA, AD | Create data scope |
-| GET | `/rbac/employees/scopes/{scopeId}` | SA, AD | Get data scope |
-| PUT | `/rbac/employees/scopes/{scopeId}` | SA, AD | Update data scope |
-| DELETE | `/rbac/employees/scopes/{scopeId}` | SA, AD | Delete data scope |
-
-### Resource ACLs
-| Method | Endpoint | Access | Description |
-|--------|----------|--------|-------------|
-| GET | `/rbac/acl/{resourceType}/{resourceId}` | SA, AD | Get resource ACLs |
-| POST | `/rbac/acl/{resourceType}/{resourceId}` | SA, AD | Grant resource access |
-| DELETE | `/rbac/acl/{aclId}` | SA, AD | Revoke one ACL entry |
-| DELETE | `/rbac/acl/{resourceType}/{resourceId}` | SA | Revoke all ACL entries of a resource |
-
-### Custom Employee Permissions
-| Method | Endpoint | Access | Description |
-|--------|----------|--------|-------------|
-| POST | `/rbac/employee-permissions/employees/{employeeId}` | SA | Assign custom permission to employee |
-| DELETE | `/rbac/employee-permissions/employees/{employeeId}/permissions/{permissionId}` | SA | Remove custom permission |
-| DELETE | `/rbac/employee-permissions/employees/{employeeId}` | SA | Remove all custom permissions |
-| GET | `/rbac/employee-permissions/employees/{employeeId}` | SA, AD | Get employee's custom permissions |
-| GET | `/rbac/employee-permissions/employees/{employeeId}/permission-names` | SA, AD | Get custom permission names |
-| GET | `/rbac/employee-permissions/{id}` | SA, AD | Get custom permission entry |
-
-SA = SUPER_ADMIN, AD = ADMIN.
-
-## Endpoint Role Matrix (business modules)
-
-Method security on the main business controllers (SA=SUPER_ADMIN, AD=ADMIN, SL=SALES, IN=INSPECTOR, FI=FINANCE, SM=STORE_MANAGER):
-
-| Module | Rule |
-|--------|------|
-| Inquiries | create/update/status/convert SA, AD, SL; reads SA, AD, SL, SM; delete SA, AD; assign SA, AD, SL |
-| Reservations | create/update/cancel/convert-to-sale SA, AD, SL; deposit-status SA, AD, SL, FI; reads SA, AD, SL, FI |
-| Sales | create SA, AD, SL; update SA, AD; delete SA; reads SA, AD, SL, FI; revenue/commission totals SA, AD, FI |
-| Financial transactions | create SA, AD, FI; update SA, FI; delete SA; reads SA, AD, FI |
-| Tasks | read/create/update/status any authenticated; assign + statistics SA, AD, SM; delete SA, AD, SM |
-| Events | create/update/delete SA, AD, SM, SL; reads any authenticated |
-| Notification preferences | any authenticated, owner-or-admin (`/notifications/preferences/me` for self) |
-| Notification templates | reads/writes SA, AD; delete SA |
-
-Task status transitions are advertised via `allowedActions` but not enforced server-side.
-
-## Database Schema
-
-### Tables
-
-- `roles` - Role definitions
-- `permissions` - Permission definitions
-- `role_permissions` - Role-permission mappings
-- `employee_roles` - Employee-role assignments
-- `employee_permissions` - Custom employee permissions (with `granted_by`, `reason`)
-- `employee_data_scopes` - Employee data scope filters
-- `resource_acl` - Resource-level access control
-
-### Migrations
-
-- `V4__Add_RBAC_Tables.sql` - Creates RBAC tables
-- `V5__Seed_RBAC_Data.sql` - Seeds default roles and permissions
-- `V7__Assign_Employee_Roles.sql`, `V8__Fix_Employee_Roles_And_Add_SuperAdmin.sql` - Seed role assignments and the super admin
-- `V11__Add_Employee_Custom_Permissions.sql` - Creates `employee_permissions`
-
-## Best Practices
-
-1. **Use Resource ACLs Sparingly** - Reserve for exceptional cases
-2. **Prefer Role Permissions** - Use roles for common access patterns
-3. **Document Custom Roles** - When creating custom roles, document their purpose
-4. **Regular Audits** - Review permissions and ACLs periodically
-5. **Least Privilege** - Grant minimum necessary permissions
-6. **Test Authorization** - Verify permissions in integration tests
-7. **Avoid Permission Conflicts** - Don't mix INCLUDE/EXCLUDE for the same scope
-
-## Common Scenarios
-
-### Scenario 1: Sales Person with Assignment Scope
-```
-Role: SALES
-Permissions: inquiries:read/write, reservations:read/write/convert, sales:read/write, clients:read/write
-Data Scope: ASSIGNMENT (only assigned inquiries)
-Result: Can manage own inquiries and reservations
-```
-
-### Scenario 2: Store Manager with Location Scope
-```
-Role: STORE_MANAGER
-Permissions: cars:read/write, storage:read/write/manage, tasks:read/write
-Data Scope: LOCATION (3)
-Result: Car and storage management for their store only
-```
-
-### Scenario 3: Finance Officer with Department Scope
-```
-Role: FINANCE
-Permissions: transactions:read/write, sales:read, reports:view/export
-Data Scope: DEPARTMENT (Finance)
-Result: All financial operations, read-only sales
-```
-
-### Scenario 4: Temporary Special Access
-```
-Scenario: Employee needs temporary access to a specific car
-Solution: Create Resource ACL (POST /api/v1/rbac/acl/CAR/123)
-Subject: EMPLOYEE 5
-Access Level: WRITE
-Duration: Remove the ACL entry when no longer needed
-```
-
-## Implementation Files
-
-### Enums (6)
-- `RoleType`, `ScopeType`, `ScopeEffect`, `ResourceType`, `SubjectType`, `AccessLevel`
-
-### Entities (5)
-- `Role`, `Permission`, `EmployeePermission`, `EmployeeDataScope`, `ResourceACL`
-
-### Services (7)
-- `RoleService`, `PermissionService`, `EmployeePermissionService`, `DataScopeService`, `ResourceACLService`, `AuthorizationService`, `AuthorizationHelperService`
-
-### Controllers (7)
-- `AuthController`, `RoleController`, `PermissionController`, `EmployeeRoleController`, `EmployeePermissionController`, `DataScopeController`, `ResourceACLController`
-
-### Security
-- `EmployeeUserDetails`, `EmployeeUserDetailsService`, `JwtAuthenticationFilter`, `JwtTokenProvider`, `CurrentEmployee`, `CustomAuthenticationEntryPoint`, `CustomAccessDeniedHandler`
+---
+
+## 5. Who can call what (endpoint roles)
+
+This is the access control that is actually enforced. SA = SUPER_ADMIN, AD = ADMIN, SL = SALES, IN = INSPECTOR, FI = FINANCE, SM = STORE_MANAGER, Auth = any signed-in employee. The per-endpoint list is generated in [Frontend plan, Appendix B](../FRONTEND_IMPLEMENTATION_PLAN.md#appendix-b--endpoint-index).
+
+| Module | Read | Create / update | Delete | Special actions |
+|--------|------|-----------------|--------|-----------------|
+| Cars & motorcycles | Auth | SA, AD, SM | SA, AD | move/status SA, AD, SM · statistics SA, AD, SM · inventory value SA, AD |
+| Models | Auth | SA, AD | SA, AD | — |
+| Storage locations | Auth | create SA, AD · update SA, AD, SM | SA, AD | — |
+| Inspections | Auth | create SA, AD, IN, SM · update SA, AD, IN | SA, AD | — |
+| Clients | Auth | SA, AD, SL | SA, AD | status SA, AD, SL · statistics SA, AD |
+| Employees | detail Auth · list/search SA, AD · lookup Auth | SA, AD | SA, AD | status, performance SA, AD |
+| Inquiries | SA, AD, SL, SM | SA, AD, SL | SA, AD | assign, status, convert SA, AD, SL |
+| Reservations | SA, AD, SL, FI | SA, AD, SL | — | cancel, convert-to-sale SA, AD, SL · deposit SA, AD, SL, FI |
+| Sales | SA, AD, SL, FI | create SA, AD, SL · update SA, AD | SA | revenue/commission totals SA, AD, FI |
+| Financial transactions | SA, AD, FI | create SA, AD, FI · update SA, FI | SA | — |
+| Tasks | Auth | Auth | SA, AD, SM | assign, statistics SA, AD, SM |
+| Events | Auth | SA, AD, SM, SL | SA, AD, SM, SL | — |
+| Files | Auth (signed public URLs: none) | upload Auth | soft/hard SA, AD | archive/restore SA, AD, SM · stats/cleanup SA, AD |
+| Notifications | own (`/me`) · others SA, AD | events/jobs SA, AD | — | stream: own only |
+| Notification preferences | own · all SA, AD | own | own or SA, AD | — |
+| Notification templates | SA, AD | SA, AD | SA | — |
+| Dashboards | own role's dashboard (+ AD, SA all) | — | — | — |
+| Audit logs | SA, AD | — | — | — |
+| Lead scoring | SA, AD, SL, SM | — | — | — |
+| RBAC admin | SA, AD | roles/permissions SA · scopes/ACL/role assignment SA, AD · custom permissions SA | as create | — |
 
 ---
 
-## 📚 Documentation
+## 6. Helper services and methods
 
-### Complete Guides
-- **[RBAC Complete Beginner's Guide](./RBAC_COMPLETE_GUIDE.md)** - Comprehensive guide with diagrams
-- **[Helper Methods Guide](./RBAC_HELPER_METHODS.md)** - Authorization helper methods documentation
-- **[Authentication](../auth/README.md)** - Login, session and error codes
+All take an `employeeId`. Use `CurrentEmployee.requireId()` for the signed-in employee.
 
-### Technical Documentation
-- **[Implementation Summary](./RBAC_IMPLEMENTATION_SUMMARY.md)** - Detailed implementation overview
-- **[Usage Guide](./RBAC_USAGE_GUIDE.md)** - How to use the RBAC system
+### 6.1 `CurrentEmployee` (`security/CurrentEmployee`) — static, used in production code
+
+| Method | Returns | Notes |
+|--------|---------|-------|
+| `get()` | `Optional<EmployeeUserDetails>` | Empty when unauthenticated |
+| `require()` / `requireId()` | principal / its ID | Throws `SessionExpiredException` → 401 |
+| `isAdmin()` | `boolean` | SUPER_ADMIN or ADMIN |
+| `assertSelfOrAdmin(boolean targetIsEmployee, Long targetId)` | — | Throws `AccessDeniedException` → 403 unless admin or the target is this employee |
+
+### 6.2 `AuthorizationService` (`service/AuthorizationService`, bean `authorizationServiceImpl`)
+
+| Method | Logic |
+|--------|-------|
+| `hasPermission(id, "cars:write")` | SUPER_ADMIN → true; else effective permissions (roles + custom) |
+| `hasRole(id, role)` / `hasAnyRole(id, roles...)` | From the employee's roles |
+| `isSuperAdmin(id)` / `isAdmin(id)` | — |
+| `hasLocationAccess(id, locationId)` | SUPER_ADMIN → true; **no LOCATION scopes → true**; else `locationId` must be in the INCLUDE scopes |
+| `hasDepartmentAccess(id, department)` | Same, for DEPARTMENT scopes |
+| `hasResourceAccess(id, type, resourceId, minAccess)` | SUPER_ADMIN → true; else an ACL for the employee or one of their roles with `access ≥ minAccess` |
+| `canAccessCar(id, carId, op)` · `canAccessInquiry` · `canAccessReservation` · `canAccessTransaction` | SUPER_ADMIN → true; else **ACL grant OR permission** `cars:<op>` / `inquiries:<op>` / `reservations:<op>` / `transactions:<op>`. `write`/`delete` (and `assign`, `convert`) need ACL `WRITE`, others `READ` |
+
+### 6.3 `AuthorizationHelperService` (`service/rbac/AuthorizationHelperService`)
+
+Convenience layer over the above.
+
+| Group | Methods |
+|-------|---------|
+| Permissions | `hasPermission`, `hasAnyPermission`, `hasAllPermissions`, `getEmployeePermissions` (effective set) |
+| Roles | `hasRole`, `hasAnyRole`, `hasAllRoles`, `isSuperAdmin`, `isAdmin`, `getEmployeeRoles` |
+| Records | `canAccessResource(id, type, resourceId, minAccess)` (= ACL check), `canReadResource`, `canWriteResource`, `canDeleteResource`, `hasResourceACL` |
+| Scopes | `hasLocationAccess`, `hasDepartmentAccess`, `hasAssignmentAccess`, `getLocationScopes`, `getDepartmentScopes`, `hasDataScopes(id, scopeType)` |
+
+> ⚠️ `canRead/Write/DeleteResource` require **both** a permission and an ACL, and build the permission name from the enum in singular form (`car:read`). Seeded names are plural (`cars:read`), so these three currently return `false` for everyone except SUPER_ADMIN. Prefer `AuthorizationService.canAccess*` until fixed. `hasAssignmentAccess` currently just checks for an ASSIGNMENT scope plus an ACL.
+
+### 6.4 Domain services
+
+| Service | Useful methods |
+|---------|----------------|
+| `PermissionService` | `hasPermission(id, name)`, `getEmployeePermissions(id)` (effective), CRUD, `getPermissionsByRoleId`, `getPermissionsByEmployeeId` |
+| `RoleService` | CRUD (system roles protected), `assignRoleToEmployee`, `removeRoleFromEmployee`, `addPermissionToRole`, `removePermissionFromRole`, `getRolesByEmployeeId` |
+| `EmployeePermissionService` | `assignPermissionToEmployee(id, {permissionId, reason}, grantedBy)`, `removePermissionFromEmployee`, `removeAllCustomPermissions`, `getEmployeeCustomPermissions`, `getEmployeeCustomPermissionNames`, `hasCustomPermission` |
+| `DataScopeService` | `addScopeToEmployee`, `updateScope`, `removeScopeFromEmployee`, `getScopesByEmployeeId`, `getScopesByEmployeeIdAndType`, `hasScope` (INCLUDE only), `getLocationScopes`, `getDepartmentScopes` (INCLUDE only) |
+| `ResourceACLService` | `addACL(type, resourceId, {subjectType, subjectId, access, reason}, grantedBy)`, `removeACL`, `removeAllACLForResource`, `getACLByResource`, `hasACLAccess(type, resourceId, employeeId, minAccess)` |
+
+All RBAC writes are audited at **CRITICAL** level. Adding a data scope also sends a `DATA_SCOPE_CHANGED` notification to the employee.
 
 ---
 
-## Troubleshooting
+## 7. Securing data in new code
 
-### Access Denied (403)
-
-1. Check employee has required role: `GET /api/v1/rbac/employees/{id}/roles`
-2. Verify role has permission: `GET /api/v1/rbac/permissions/role/{roleId}`
-3. Check data scopes: `GET /api/v1/rbac/employees/{id}/scopes`
-4. Review resource ACLs: `GET /api/v1/rbac/acl/{resourceType}/{resourceId}`
-5. Verify JWT token is valid and not expired (`GET /api/v1/auth/validate-session`)
-
-### Permission Not Working
-1. Confirm permission exists: `GET /api/v1/rbac/permissions`
-2. Check role-permission mapping in database
-3. Ensure employee-role assignment is active
-4. Re-login: role changes are read when the token is used, but the frontend's cached session (`permissions`) must be refreshed via `GET /auth/me`
-5. Check `@PreAuthorize` annotation syntax
-
-### Data Scope Issues
-1. Verify scope type and value are correct
-2. Check effect (INCLUDE vs EXCLUDE)
-3. Ensure resource entity has the scope field (location, department)
-4. An employee with no scopes of a type is unrestricted for that type
-
-## API Documentation
-
-- Swagger UI: `http://localhost:8080/swagger-ui.html`
-- OpenAPI JSON: `http://localhost:8080/api-docs`
-
-### Enums
-- `RoleType`: `SUPER_ADMIN`, `ADMIN`, `SALES`, `INSPECTOR`, `FINANCE`, `STORE_MANAGER`
-- `ScopeType`: `LOCATION`, `DEPARTMENT`, `ASSIGNMENT`
-- `ScopeEffect`: `INCLUDE`, `EXCLUDE`
-- `ResourceType`: `CAR`, `CLIENT`, `INQUIRY`, `RESERVATION`, `SALE`, `TRANSACTION`
-- `SubjectType`: `ROLE`, `EMPLOYEE`
-- `AccessLevel`: `READ`, `WRITE`, `ADMIN`
-
-## Security Configuration
+### 7.1 Always (enforced pattern used across the codebase)
 
 ```java
-@EnableWebSecurity
-@EnableMethodSecurity(prePostEnabled = true, securedEnabled = true)
-public class SecurityConfig {
-
-    @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-        http
-            .cors(cors -> cors.configurationSource(corsConfigurationSource))
-            .csrf(AbstractHttpConfigurer::disable)
-            .sessionManagement(session ->
-                session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .authorizeHttpRequests(auth -> auth
-                .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
-                .requestMatchers("/api/v1/auth/**").permitAll()
-                .requestMatchers(HttpMethod.GET, "/api/v1/files/public/**").permitAll()
-                .requestMatchers("/api/v1/rbac/roles/**", "/api/v1/rbac/permissions/**",
-                                 "/api/v1/rbac/employees/*/scopes/**", "/api/v1/rbac/acl/**")
-                    .hasAnyRole("SUPER_ADMIN", "ADMIN")
-                .anyRequest().authenticated()
-            )
-            .addFilterBefore(jwtAuthenticationFilter,
-                UsernamePasswordAuthenticationFilter.class);
-        return http.build();
-    }
+@PutMapping("/{id}/status")
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")   // 1. role gate on every endpoint
+public ResponseEntity<ApiResponse<Void>> updateStatus(@PathVariable Long id,
+        @Valid @RequestBody StatusUpdateRequest<CarStatus> body) {     // 2. validated JSON body
+    carService.updateCarStatus(id, body.getStatus());                 // 3. business rules + audit in the service
+    return ResponseEntity.ok(ApiResponse.<Void>success("Car status updated", null));
 }
 ```
 
-**Features:**
-- JWT token authentication (HS256, 24 h, no refresh token)
-- BCrypt password encoding
-- Stateless session management
-- Method-level security with `@PreAuthorize` (finer rules, e.g. SUPER_ADMIN-only writes, are on the controller methods)
-- One-time ticket authentication for the notification SSE stream (`/api/v1/notifications/stream/me?ticket=...`)
+Checklist:
+- Every new controller method has `@PreAuthorize` (`isAuthenticated()` at minimum). Add the path to `SecurityConfig` only if it must be public.
+- Personal data: derive the employee from the token (`CurrentEmployee.requireId()`) or call `assertSelfOrAdmin(...)`; never trust an ID from the request alone.
+- Return DTOs, never entities; lookup endpoints (`/employees/lookup`) deliberately omit contact data.
+- Files: hand out signed `*Url` values only; never make `/files/{id}` public.
+- Log writes through `AuditService` (CRITICAL for security- and money-related changes).
+- Mirror the role rules in `AllowedActionsService` so the UI shows the right buttons.
 
-## Testing Examples
+### 7.2 Per-record checks with ACLs (when you need them)
+
+In the service, after loading the record:
 
 ```java
-@Test
-public void testRolePermission() {
-    // Employee with SALES role
-    boolean hasAccess = authHelper.hasPermission(salesEmployeeId, "inquiries:write");
-    assertTrue(hasAccess);
-}
-
-@Test
-public void testCustomPermission() {
-    // Grant reports:export directly to a SALES employee
-    employeePermissionService.assignPermissionToEmployee(
-        salesEmployeeId,
-        new EmployeePermissionRequest(reportsExportPermissionId, "Q4 campaign"),
-        superAdminId);
-
-    assertTrue(permissionService.getEmployeePermissions(salesEmployeeId).contains("reports:export"));
-}
-
-@Test
-public void testResourceACL() {
-    // Grant employee access to car 123
-    ResourceACLRequest request = new ResourceACLRequest();
-    request.setSubjectType(SubjectType.EMPLOYEE);
-    request.setSubjectId(employeeId);
-    request.setAccess(AccessLevel.WRITE);
-    aclService.addACL(ResourceType.CAR, 123L, request, superAdminId);
-
-    // Check access
-    boolean canEdit = authHelper.canAccessResource(
-        employeeId, ResourceType.CAR, 123L, AccessLevel.WRITE
-    );
-
-    assertTrue(canEdit);
+Long me = CurrentEmployee.requireId();
+if (!authorizationService.canAccessCar(me, carId, "write")) {      // ACL grant OR cars:write permission
+    throw new AccessDeniedException("No access to car " + carId);    // → 403 ACCESS_DENIED
 }
 ```
 
-## Additional Resources
-- API Documentation: http://localhost:8080/swagger-ui.html
+or declaratively on the controller (the bean name is `authorizationServiceImpl`):
+
+```java
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER') and "
+            + "@authorizationServiceImpl.canAccessCar(principal.id, #id, 'write')")
+```
+
+Keep the role gate too: `canAccess*` returns `true` for anyone holding the permission, so on its own it is broader than the current role rules.
+
+### 7.3 Row filtering with data scopes (when you need it)
+
+Scopes must be applied in the **query**, not after loading:
+
+```java
+Set<String> locations = authorizationHelperService.getLocationScopes(me);   // INCLUDE values only
+Specification<Car> spec = baseSpec;
+if (!authorizationService.isSuperAdmin(me) && !locations.isEmpty()) {
+    Set<Long> ids = locations.stream().map(Long::valueOf).collect(toSet());
+    spec = spec.and((root, q, cb) -> root.get("storageLocation").get("id").in(ids));
+}
+Page<Car> page = carRepository.findAll(spec, PageRequests.of(page, size, defaultSort));
+```
+
+Rules to keep consistent with the helpers: no scopes of a type means no restriction; SUPER_ADMIN is never restricted. If you start honouring `EXCLUDE`, update `getLocationScopes`/`hasScope` too — they currently ignore EXCLUDE entries. Apply the same filter to counts and dashboard widgets, or totals will leak scoped-out data.
+
+### 7.4 Permission-based gating (when you need it)
+
+`hasAuthority('cars:write')` only sees **role** permissions. To include custom employee permissions, use the service:
+
+```java
+@PreAuthorize("@authorizationServiceImpl.hasPermission(principal.id, 'reports:export')")
+```
+
+---
+
+## 8. Administration API
+
+All under `/api/v1`, all responses use the `ApiResponse` envelope; creates return 201, deletes 200.
+
+| Purpose | Method & path | Body | Roles |
+|---------|---------------|------|-------|
+| List / get roles | `GET /rbac/roles`, `/rbac/roles/{roleId}`, `/rbac/roles/name/{name}` | — | SA, AD |
+| Create / update / delete role | `POST /rbac/roles`, `PUT/DELETE /rbac/roles/{roleId}` | `{name: RoleType, description, isSystem}` | SA (system roles: 409 `SYSTEM_ROLE_MODIFY` / `SYSTEM_ROLE_DELETE`; in use: `ROLE_HAS_EMPLOYEES`) |
+| Add / remove permission on role | `POST/DELETE /rbac/roles/{roleId}/permissions/{permissionId}` | — | SA |
+| List / get permissions | `GET /rbac/permissions`, `/{id}`, `/name/{name}`, `/role/{roleId}`, `/employee/{employeeId}` (effective) | — | SA, AD |
+| Create / update / delete permission | `POST /rbac/permissions`, `PUT/DELETE /rbac/permissions/{id}` | `{resource, action, description}` | SA (in use: `PERMISSION_HAS_ROLES`) |
+| Employee roles | `GET /rbac/employees/{employeeId}/roles`, `POST/DELETE /rbac/employees/{employeeId}/roles/{roleId}` | — | SA, AD |
+| Custom permissions | `GET /rbac/employee-permissions/employees/{employeeId}`, `/permission-names`, `GET /rbac/employee-permissions/{id}` | — | SA, AD |
+| | `POST /rbac/employee-permissions/employees/{employeeId}` | `{permissionId, reason}` | SA |
+| | `DELETE /rbac/employee-permissions/employees/{employeeId}/permissions/{permissionId}`, `DELETE /rbac/employee-permissions/employees/{employeeId}` (all) | — | SA |
+| Data scopes | `GET/POST /rbac/employees/{employeeId}/scopes` | `{scopeType, scopeValue, effect, description}` | SA, AD |
+| | `GET/PUT/DELETE /rbac/employees/scopes/{scopeId}` | same | SA, AD |
+| Resource ACLs | `GET/POST /rbac/acl/{resourceType}/{resourceId}` | `{subjectType, subjectId, access, reason}` | SA, AD |
+| | `DELETE /rbac/acl/{aclId}` | — | SA, AD |
+| | `DELETE /rbac/acl/{resourceType}/{resourceId}` (all for a record) | — | SA |
+| Session view | `GET /auth/me` | — | the employee |
+
+Example — give a sales employee read access to one car and limit them to location 3:
+
+```bash
+TOKEN=...   # SUPER_ADMIN or ADMIN
+curl -X POST localhost:8080/api/v1/rbac/acl/CAR/42 -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"subjectType":"EMPLOYEE","subjectId":2,"access":"READ","reason":"Handling trade-in"}'
+
+curl -X POST localhost:8080/api/v1/rbac/employees/2/scopes -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"scopeType":"LOCATION","scopeValue":"3","effect":"INCLUDE","description":"Main yard only"}'
+```
+
+Both are stored and visible via the API and `/auth/me`, but neither restricts the employee until code applies them (Section 7).
+
+---
+
+## 9. Data model
+
+| Table | Columns (key) | Notes |
+|-------|---------------|-------|
+| `roles` | `id`, `name` (RoleType), `description`, `is_system` | Six rows, all system |
+| `permissions` | `id`, `name` (unique, `resource:action`), `resource`, `action`, `description` | 48 seeded |
+| `role_permissions` | `role_id`, `permission_id` | Role → permissions |
+| `employee_roles` | `employee_id`, `role_id` | Employee → roles (many-to-many) |
+| `employee_permissions` | `employee_id`, `permission_id`, `granted_by`, `reason` | Custom grants (V11) |
+| `employee_data_scopes` | `employee_id`, `scope_type`, `scope_value`, `effect`, `description` | Data scopes |
+| `resource_acl` | `resource_type`, `resource_id`, `subject_type`, `subject_id`, `access` (`ENUM('READ','WRITE','ADMIN')`), `reason`, `granted_by` | Per-record grants |
+
+Tables come from V4 (RBAC), V5 (seed), V7/V8 (role assignment, super admin) and V11 (custom permissions).
+
+---
+
+## 10. Known limitations
+
+| # | Limitation | Impact |
+|---|-----------|--------|
+| 1 | Data scopes and ACLs are not applied by any business service | Scoped employees still see all records their role allows |
+| 2 | Permissions are not checked by any endpoint | Granting a permission (role or custom) changes `/auth/me` but not server behaviour |
+| 3 | Custom permissions are not Spring authorities | `hasAuthority(...)` ignores them; use `@authorizationServiceImpl.hasPermission(...)` |
+| 4 | `AuthorizationHelperService.canRead/Write/DeleteResource` build singular names (`car:read`) | Always false for non-SUPER_ADMIN |
+| 5 | ACL query compares `access >= :minAccess` on a string column | Likely alphabetical, so an `ADMIN` grant may not satisfy `READ`/`WRITE`; confirm with an integration test before relying on ACLs |
+| 6 | Data-scope `EXCLUDE` entries are ignored by the helpers | Only INCLUDE lists are honoured |
+| 7 | JWTs are not revoked on deactivation, role change or password change | Old token keeps its access for up to 24 h (role changes apply on the next request because authorities are reloaded per request; deactivation does not block an existing token) |
+| 8 | Roles are a fixed enum | New roles need a code change and migration |
+
+---
+
+## 11. Code map
+
+| Area | Location |
+|------|----------|
+| Security config & URL rules | `config/SecurityConfig.java` |
+| JWT filter, token provider, principal | `security/JwtAuthenticationFilter.java`, `JwtTokenProvider.java`, `EmployeeUserDetails.java`, `EmployeeUserDetailsService.java` |
+| 401 / 403 bodies | `security/CustomAuthenticationEntryPoint.java`, `CustomAccessDeniedHandler.java` |
+| Current-user helper | `security/CurrentEmployee.java` |
+| Authorization helpers | `service/AuthorizationService.java` (+ `impl/AuthorizationServiceImpl`), `service/rbac/AuthorizationHelperService.java` (+ `impl/rbac/AuthorizationHelperServiceImpl`) |
+| RBAC services | `service/rbac/*Service.java`, `service/impl/rbac/*ServiceImpl.java` |
+| UI action hints | `service/AllowedActionsService.java` (+ impl) |
+| Controllers | `controller/rbac/RoleController`, `PermissionController`, `EmployeeRoleController`, `EmployeePermissionController`, `DataScopeController`, `ResourceACLController` |
+| Entities & repositories | `entity/rbac/*`, `repository/rbac/*` |
+| Enums | `enums/rbac/RoleType`, `ResourceType`, `SubjectType`, `AccessLevel`, `ScopeType`, `ScopeEffect` |
+| Migrations | `db/migration/V4`, `V5`, `V7`, `V8`, `V11` |
+| Tests | `RoleServiceImplTest`, `PermissionServiceImplTest`, `DataScopeServiceImplTest`, `ResourceACLServiceImplTest`, `AuthServiceImplTest`, `CurrentEmployeeTest`, `AllowedActionsServiceImplTest` |
+
+Related: [Authentication](../auth/README.md) · [Business rules](../BUSINESS_LOGIC.md) · [Frontend plan](../FRONTEND_IMPLEMENTATION_PLAN.md)

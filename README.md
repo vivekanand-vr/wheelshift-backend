@@ -332,7 +332,7 @@ Known gaps (data-scope/ACL enforcement, motorcycle reservations/sales, task tran
 | [docs/PRODUCT_DOCUMENTATION.md](docs/PRODUCT_DOCUMENTATION.md) | Product overview |
 | [docs/AI_SERVICE_OVERVIEW.md](docs/AI_SERVICE_OVERVIEW.md) | AI service architecture and roadmap |
 | [docs/auth/README.md](docs/auth/README.md) | Authentication, session and error codes |
-| [docs/rbac/README.md](docs/rbac/README.md) | RBAC overview (complete guide, usage guide, helpers in the same folder) |
+| [docs/rbac/README.md](docs/rbac/README.md) | RBAC: what is enforced, roles and permissions, helper services, securing data, admin API |
 | [docs/caching/REDIS_CACHING_GUIDE.md](docs/caching/REDIS_CACHING_GUIDE.md) | Redis caching and other Redis uses |
 | [docs/file-handling/README.md](docs/file-handling/README.md) | File storage, signed URLs and S3 migration |
 | [docs/features/notifications/README.md](docs/features/notifications/README.md) | Notification system and SSE |

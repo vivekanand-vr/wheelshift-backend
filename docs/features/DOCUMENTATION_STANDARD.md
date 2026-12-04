@@ -617,7 +617,7 @@ Before finalizing documentation, verify:
 See these feature docs for reference:
 - [Dashboard](./dashboard/README.md) - ~170 lines
 - [Notifications](./notifications/README.md) - ~900 lines  
-- [RBAC](./rbac/README.md) - ~350 lines
+- [RBAC](../rbac/README.md) - ~400 lines
 - [Tasks](./tasks/README.md) - ~500 lines
 
 ---
