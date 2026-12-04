@@ -375,4 +375,71 @@
 		</plugins>
 	</build>
 
+	<profiles>
+		<!--
+		  OpenAPI export (G17). Opt-in; does not affect the normal build.
+		  Boots the application, downloads /api-docs and writes docs/api/openapi.json,
+		  which frontend tooling (openapi-typescript) consumes.
+
+		    docker-compose -f docker-compose-dev.yml up -d mysql redis kafka
+		    mvn -Popenapi -DskipTests verify
+
+		  Requires the same environment as a local run (DB_*, REDIS_*, KAFKA_*, JWT_SECRET).
+		  Without infrastructure, use scripts/export-openapi.sh against any running instance.
+		-->
+		<profile>
+			<id>openapi</id>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.springframework.boot</groupId>
+						<artifactId>spring-boot-maven-plugin</artifactId>
+						<configuration>
+							<profiles>
+								<profile>dev</profile>
+							</profiles>
+							<wait>2000</wait>
+							<maxAttempts>90</maxAttempts>
+						</configuration>
+						<executions>
+							<execution>
+								<id>openapi-app-start</id>
+								<phase>pre-integration-test</phase>
+								<goals>
+									<goal>start</goal>
+								</goals>
+							</execution>
+							<execution>
+								<id>openapi-app-stop</id>
+								<phase>post-integration-test</phase>
+								<goals>
+									<goal>stop</goal>
+								</goals>
+							</execution>
+						</executions>
+					</plugin>
+					<plugin>
+						<groupId>org.springdoc</groupId>
+						<artifactId>springdoc-openapi-maven-plugin</artifactId>
+						<version>1.5</version>
+						<executions>
+							<execution>
+								<id>openapi-generate</id>
+								<phase>integration-test</phase>
+								<goals>
+									<goal>generate</goal>
+								</goals>
+							</execution>
+						</executions>
+						<configuration>
+							<apiDocsUrl>http://localhost:8080/api-docs</apiDocsUrl>
+							<outputFileName>openapi.json</outputFileName>
+							<outputDir>${project.basedir}/docs/api</outputDir>
+						</configuration>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+	</profiles>
+
 </project>

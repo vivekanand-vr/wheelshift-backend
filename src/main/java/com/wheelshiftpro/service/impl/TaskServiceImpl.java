@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service.impl;
 
+import org.springframework.data.domain.PageRequest;
+import com.wheelshiftpro.dto.response.TaskBoardResponse;
 import java.util.LinkedHashMap;
 import com.wheelshiftpro.dto.response.TaskStatisticsResponse;
 import com.wheelshiftpro.dto.request.TaskRequest;
@@ -43,6 +45,9 @@ import java.util.Map;
 @Slf4j
 @Transactional(rollbackFor = Exception.class)
 public class TaskServiceImpl implements TaskService {
+
+    private static final int MAX_BOARD_COLUMN = 200;
+    private static final int MAX_BOARD_DONE = 100;
 
     private final TaskRepository taskRepository;
     private final TaskMapper taskMapper;
@@ -386,6 +391,46 @@ public class TaskServiceImpl implements TaskService {
             return employeeRepository.getReferenceById(u.getId());
         }
         return null;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public TaskBoardResponse getTaskBoard(Long assigneeId, TaskPriority priority, int columnLimit, int doneLimit) {
+        int openLimit = Math.min(Math.max(columnLimit, 1), MAX_BOARD_COLUMN);
+        int finishedLimit = Math.min(Math.max(doneLimit, 0), MAX_BOARD_DONE);
+
+        Map<String, List<TaskResponse>> columns = new LinkedHashMap<>();
+        Map<String, Long> totals = new LinkedHashMap<>();
+        for (TaskStatus status : TaskStatus.values()) {
+            Specification<Task> spec = (root, query, cb) -> cb.equal(root.get("status"), status);
+            if (assigneeId != null) {
+                spec = spec.and((root, query, cb) -> cb.equal(root.get("assignee").get("id"), assigneeId));
+            }
+            if (priority != null) {
+                spec = spec.and((root, query, cb) -> cb.equal(root.get("priority"), priority));
+            }
+
+            boolean done = status == TaskStatus.DONE;
+            int limit = done ? finishedLimit : openLimit;
+            if (limit == 0) {
+                columns.put(status.name(), List.of());
+                totals.put(status.name(), taskRepository.count(spec));
+                continue;
+            }
+            Sort sort = done
+                    ? Sort.by(Sort.Order.desc("updatedAt"))
+                    : Sort.by(Sort.Order.asc("dueDate").nullsLast(), Sort.Order.asc("id"));
+            Page<Task> page = taskRepository.findAll(spec, PageRequest.of(0, limit, sort));
+            columns.put(status.name(), taskMapper.toResponseList(page.getContent()));
+            totals.put(status.name(), page.getTotalElements());
+        }
+
+        return TaskBoardResponse.builder()
+                .columns(columns)
+                .totals(totals)
+                .columnLimit(openLimit)
+                .doneLimit(finishedLimit)
+                .build();
     }
 
     private PageResponse<TaskResponse> buildPageResponse(Page<Task> page) {

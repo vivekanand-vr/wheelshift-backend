@@ -1,6 +1,14 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.dto.request.ChangePasswordRequest;
 import com.wheelshiftpro.dto.request.LoginRequest;
+import com.wheelshiftpro.dto.request.UpdateMyProfileRequest;
+import com.wheelshiftpro.enums.AuditCategory;
+import com.wheelshiftpro.enums.AuditLevel;
+import com.wheelshiftpro.exception.BusinessException;
+import com.wheelshiftpro.exception.ResourceNotFoundException;
+import com.wheelshiftpro.repository.EmployeeRepository;
+import com.wheelshiftpro.service.AuditService;
 import com.wheelshiftpro.dto.response.AuthResponse;
 import com.wheelshiftpro.dto.response.rbac.DataScopeResponse;
 import com.wheelshiftpro.entity.Employee;
@@ -47,6 +55,8 @@ public class AuthServiceImpl implements AuthService {
     private final PermissionService permissionService;
     private final DataScopeService dataScopeService;
     private final PasswordEncoder passwordEncoder;
+    private final EmployeeRepository employeeRepository;
+    private final AuditService auditService;
 
     @Override
     @Transactional(readOnly = true)
@@ -94,6 +104,46 @@ public class AuthServiceImpl implements AuthService {
         Employee employee = employeeService.findByEmail(email)
                 .orElseThrow(() -> new SessionExpiredException("Employee not found for authenticated user"));
         return buildSession(employee, accessToken);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void changePassword(Long employeeId, ChangePasswordRequest request) {
+        Employee employee = employeeRepository.findById(employeeId)
+                .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", employeeId));
+
+        if (employee.getPasswordHash() == null
+                || !passwordEncoder.matches(request.getCurrentPassword(), employee.getPasswordHash())) {
+            log.warn("Password change rejected for employee {}: wrong current password", employeeId);
+            throw new BusinessException("Current password is incorrect", "INVALID_CURRENT_PASSWORD");
+        }
+        if (request.getNewPassword().equals(request.getCurrentPassword())) {
+            throw new BusinessException("New password must differ from the current password", "PASSWORD_UNCHANGED");
+        }
+
+        employee.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
+        employeeRepository.save(employee);
+
+        auditService.log(AuditCategory.EMPLOYEE, employeeId, "PASSWORD_CHANGE", AuditLevel.CRITICAL,
+                employee, "Employee changed their own password");
+        log.info("Employee {} changed their password", employeeId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AuthResponse updateProfile(Long employeeId, UpdateMyProfileRequest request, String accessToken) {
+        Employee employee = employeeRepository.findById(employeeId)
+                .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", employeeId));
+
+        employee.setName(request.getName().trim());
+        employee.setPhone(StringUtils.hasText(request.getPhone()) ? request.getPhone().trim() : null);
+        employee.setProfileImageId(StringUtils.hasText(request.getProfileImageId())
+                ? request.getProfileImageId().trim() : null);
+        Employee saved = employeeRepository.save(employee);
+
+        auditService.log(AuditCategory.EMPLOYEE, employeeId, "PROFILE_UPDATE", AuditLevel.REGULAR,
+                saved, "Employee updated their own profile (name/phone/profile image)");
+        return buildSession(saved, accessToken);
     }
 
     private AuthResponse buildSession(Employee employee, String accessToken) {

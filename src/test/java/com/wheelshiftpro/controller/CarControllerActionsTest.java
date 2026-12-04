@@ -107,6 +107,21 @@ class CarControllerActionsTest {
     }
 
     @Test
+    @DisplayName("malformed body / invalid enum → 400 MALFORMED_REQUEST (was 500)")
+    void malformedBody() throws Exception {
+        mockMvc.perform(put("/api/v1/cars/5/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"FLYING\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"));
+
+        mockMvc.perform(put("/api/v1/cars/5/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{not json"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     @DisplayName("move via JSON body")
     void moveViaBody() throws Exception {
         mockMvc.perform(post("/api/v1/cars/5/move")

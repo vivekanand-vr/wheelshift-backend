@@ -1,5 +1,6 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.dto.response.TaskBoardResponse;
 import com.wheelshiftpro.service.AllowedActionsService;
 import com.wheelshiftpro.dto.request.action.AssignEmployeeRequest;
 import com.wheelshiftpro.dto.request.action.StatusUpdateRequest;
@@ -130,6 +131,20 @@ public class TaskController {
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Page size") @RequestParam(defaultValue = "20") int size) {
         PageResponse<TaskResponse> response = taskService.getTasksByPriority(priority, page, size);
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    @GetMapping("/board")
+    @Operation(summary = "Get Kanban board",
+               description = "Tasks grouped by status (TODO, IN_PROGRESS, REVIEW, DONE). Open columns sorted by due date; "
+                       + "DONE holds the most recently updated. 'totals' gives full counts per status.")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<TaskBoardResponse>> getTaskBoard(
+            @Parameter(description = "Assignee filter") @RequestParam(required = false) Long assigneeId,
+            @Parameter(description = "Priority filter") @RequestParam(required = false) TaskPriority priority,
+            @Parameter(description = "Max tasks per open column (1-200)") @RequestParam(defaultValue = "100") int columnLimit,
+            @Parameter(description = "Max tasks in DONE (0-100)") @RequestParam(defaultValue = "20") int doneLimit) {
+        TaskBoardResponse response = taskService.getTaskBoard(assigneeId, priority, columnLimit, doneLimit);
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 

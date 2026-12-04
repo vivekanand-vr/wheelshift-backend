@@ -1,6 +1,8 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.dto.request.ChangePasswordRequest;
 import com.wheelshiftpro.dto.request.LoginRequest;
+import com.wheelshiftpro.dto.request.UpdateMyProfileRequest;
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.AuthResponse;
 import com.wheelshiftpro.dto.response.SessionValidationResponse;
@@ -58,6 +60,30 @@ public class AuthController {
         EmployeeUserDetails principal = requireEmployee(authentication);
         AuthResponse response = authService.getSession(principal.getEmail(), extractToken(authorization));
         return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
+    @PutMapping("/me/password")
+    @Operation(summary = "Change my password",
+               description = "Requires the current password. 409 INVALID_CURRENT_PASSWORD / PASSWORD_UNCHANGED. "
+                       + "Existing tokens stay valid until they expire (stateless JWT).")
+    public ResponseEntity<ApiResponse<Void>> changePassword(
+            Authentication authentication,
+            @Valid @RequestBody ChangePasswordRequest request) {
+        EmployeeUserDetails principal = requireEmployee(authentication);
+        authService.changePassword(principal.getId(), request);
+        return ResponseEntity.ok(ApiResponse.<Void>success("Password changed successfully", null));
+    }
+
+    @PutMapping("/me/profile")
+    @Operation(summary = "Update my profile",
+               description = "Updates name, phone and profile image of the authenticated employee; returns the refreshed session")
+    public ResponseEntity<ApiResponse<AuthResponse>> updateProfile(
+            Authentication authentication,
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @Valid @RequestBody UpdateMyProfileRequest request) {
+        EmployeeUserDetails principal = requireEmployee(authentication);
+        AuthResponse response = authService.updateProfile(principal.getId(), request, extractToken(authorization));
+        return ResponseEntity.ok(ApiResponse.success("Profile updated successfully", response));
     }
 
     @GetMapping("/validate-session")

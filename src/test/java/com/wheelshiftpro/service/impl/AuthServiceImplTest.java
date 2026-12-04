@@ -1,5 +1,12 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.exception.BusinessException;
+import com.wheelshiftpro.enums.AuditLevel;
+import com.wheelshiftpro.enums.AuditCategory;
+import com.wheelshiftpro.service.AuditService;
+import com.wheelshiftpro.repository.EmployeeRepository;
+import com.wheelshiftpro.dto.request.UpdateMyProfileRequest;
+import com.wheelshiftpro.dto.request.ChangePasswordRequest;
 import com.wheelshiftpro.dto.request.LoginRequest;
 import com.wheelshiftpro.dto.response.AuthResponse;
 import com.wheelshiftpro.dto.response.rbac.DataScopeResponse;
@@ -37,6 +44,8 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -54,6 +63,8 @@ class AuthServiceImplTest {
     @Mock PermissionService permissionService;
     @Mock DataScopeService dataScopeService;
     @Mock PasswordEncoder passwordEncoder;
+    @Mock EmployeeRepository employeeRepository;
+    @Mock AuditService auditService;
 
     @InjectMocks AuthServiceImpl authService;
 
@@ -170,6 +181,78 @@ class AuthServiceImplTest {
             assertThat(response.getEmployeeId()).isEqualTo(12L);
             assertThat(response.getTokenExpiresAt()).isNull();
             assertThat(response.getAccessToken()).isNull();
+        }
+    }
+
+    @Nested
+    @DisplayName("changePassword")
+    class ChangePassword {
+
+        @Test
+        @DisplayName("correct current password → new hash saved and CRITICAL audit")
+        void success() {
+            Employee emp = employee(EmployeeStatus.ACTIVE);
+            when(employeeRepository.findById(12L)).thenReturn(Optional.of(emp));
+            when(passwordEncoder.matches("old-secret", "hashed")).thenReturn(true);
+            when(passwordEncoder.encode("new-secret-1")).thenReturn("new-hash");
+
+            authService.changePassword(12L, ChangePasswordRequest.builder()
+                    .currentPassword("old-secret").newPassword("new-secret-1").build());
+
+            assertThat(emp.getPasswordHash()).isEqualTo("new-hash");
+            verify(employeeRepository).save(emp);
+            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(12L), eq("PASSWORD_CHANGE"),
+                    eq(AuditLevel.CRITICAL), eq(emp), anyString());
+        }
+
+        @Test
+        @DisplayName("wrong current password → INVALID_CURRENT_PASSWORD, nothing saved")
+        void wrongCurrent() {
+            when(employeeRepository.findById(12L)).thenReturn(Optional.of(employee(EmployeeStatus.ACTIVE)));
+            when(passwordEncoder.matches("nope", "hashed")).thenReturn(false);
+
+            assertThatThrownBy(() -> authService.changePassword(12L, ChangePasswordRequest.builder()
+                    .currentPassword("nope").newPassword("new-secret-1").build()))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "INVALID_CURRENT_PASSWORD");
+            verify(employeeRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("new password equal to current → PASSWORD_UNCHANGED")
+        void unchanged() {
+            when(employeeRepository.findById(12L)).thenReturn(Optional.of(employee(EmployeeStatus.ACTIVE)));
+            when(passwordEncoder.matches("same-secret", "hashed")).thenReturn(true);
+
+            assertThatThrownBy(() -> authService.changePassword(12L, ChangePasswordRequest.builder()
+                    .currentPassword("same-secret").newPassword("same-secret").build()))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "PASSWORD_UNCHANGED");
+        }
+    }
+
+    @Nested
+    @DisplayName("updateProfile")
+    class UpdateProfile {
+
+        @Test
+        @DisplayName("updates name/phone/image only and returns the refreshed session")
+        void success() {
+            Employee emp = employee(EmployeeStatus.ACTIVE);
+            when(employeeRepository.findById(12L)).thenReturn(Optional.of(emp));
+            when(employeeRepository.save(emp)).thenReturn(emp);
+            when(permissionService.getEmployeePermissions(12L)).thenReturn(Set.of());
+            when(dataScopeService.getScopesByEmployeeId(12L)).thenReturn(Set.of());
+
+            AuthResponse response = authService.updateProfile(12L, UpdateMyProfileRequest.builder()
+                    .name("  Priya N.  ").phone(" ").profileImageId("img-1").build(), null);
+
+            assertThat(emp.getName()).isEqualTo("Priya N.");
+            assertThat(emp.getPhone()).isNull();
+            assertThat(emp.getProfileImageId()).isEqualTo("img-1");
+            assertThat(emp.getEmail()).isEqualTo(EMAIL);
+            assertThat(emp.getPosition()).isEqualTo("Sales Executive");
+            assertThat(response.getName()).isEqualTo("Priya N.");
         }
     }
 }

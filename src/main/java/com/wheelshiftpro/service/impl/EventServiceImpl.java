@@ -1,5 +1,9 @@
 package com.wheelshiftpro.service.impl;
 
+import java.util.stream.Collectors;
+import java.util.Set;
+import java.util.LinkedHashSet;
+import com.wheelshiftpro.entity.Client;
 import com.wheelshiftpro.dto.request.EventRequest;
 import com.wheelshiftpro.dto.response.EventResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -75,6 +79,7 @@ public class EventServiceImpl implements EventService {
         }
 
         Event event = eventMapper.toEntity(request);
+        applyClientAndAttendees(event, request);
         if (car != null) {
             event.setCar(car);
         }
@@ -110,6 +115,7 @@ public class EventServiceImpl implements EventService {
         }
 
         eventMapper.updateEntityFromRequest(request, event);
+        applyClientAndAttendees(event, request);
         Event updated = eventRepository.save(event);
 
         auditService.log(AuditCategory.SYSTEM, id, "UPDATE", AuditLevel.REGULAR,
@@ -164,10 +170,8 @@ public class EventServiceImpl implements EventService {
             throw new ResourceNotFoundException("Employee", "id", employeeId);
         }
 
-        // Note: Event entity doesn't have employee relationship
-        // This method should return empty results or be redesigned
         Pageable pageable = PageRequests.of(page, size, Sort.by("startTime"));
-        Page<Event> eventsPage = Page.empty(pageable);
+        Page<Event> eventsPage = eventRepository.findByAttendeeId(employeeId, pageable);
 
         return buildPageResponse(eventsPage);
     }
@@ -181,10 +185,8 @@ public class EventServiceImpl implements EventService {
             throw new ResourceNotFoundException("Client", "id", clientId);
         }
 
-        // Note: Event entity doesn't have client relationship
-        // This method should return empty results or be redesigned
         Pageable pageable = PageRequests.of(page, size, Sort.by("startTime"));
-        Page<Event> eventsPage = Page.empty(pageable);
+        Page<Event> eventsPage = eventRepository.findByClientId(clientId, pageable);
 
         return buildPageResponse(eventsPage);
     }
@@ -253,6 +255,30 @@ public class EventServiceImpl implements EventService {
                 .last(page.isLast())
                 .first(page.isFirst())
                 .build();
+    }
+
+    /**
+     * Wires the client and attendees from the request. On update, null fields leave the current
+     * values unchanged; an empty attendee list clears the attendees.
+     */
+    private void applyClientAndAttendees(Event event, EventRequest request) {
+        if (request.getClientId() != null) {
+            Client client = clientRepository.findById(request.getClientId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Client", "id", request.getClientId()));
+            event.setClient(client);
+        }
+        if (request.getAttendeeIds() != null) {
+            Set<Long> ids = new LinkedHashSet<>(request.getAttendeeIds());
+            ids.remove(null);
+            List<Employee> attendees = employeeRepository.findAllById(ids);
+            if (attendees.size() != ids.size()) {
+                Set<Long> found = attendees.stream().map(Employee::getId).collect(Collectors.toSet());
+                List<Long> missing = ids.stream().filter(id -> !found.contains(id)).toList();
+                throw new ResourceNotFoundException("Employee(s) not found: " + missing);
+            }
+            event.getAttendees().clear();
+            event.getAttendees().addAll(attendees);
+        }
     }
 
     private Employee resolveCurrentEmployee() {

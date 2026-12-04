@@ -41,4 +41,17 @@ public class EventRequest {
     private LocalDateTime endTime;
 
     private List<String> attachmentFileIds;
+
+    /** Client the appointment is with (optional). On update, null leaves it unchanged. */
+    private Long clientId;
+
+    /** Attending employees. On update, null leaves attendees unchanged; an empty list clears them. */
+    @Size(max = 50, message = "An event can have at most 50 attendees")
+    private List<Long> attendeeIds;
+
+    @Size(max = 255, message = "Location must not exceed 255 characters")
+    private String location;
+
+    @Size(max = 2000, message = "Notes must not exceed 2000 characters")
+    private String notes;
 }

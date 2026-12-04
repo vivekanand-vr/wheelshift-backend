@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service;
 
+import com.wheelshiftpro.dto.response.TaskBoardResponse;
 import com.wheelshiftpro.dto.response.TaskStatisticsResponse;
 import com.wheelshiftpro.dto.request.TaskRequest;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -143,4 +144,16 @@ public interface TaskService {
      * @return task statistics
      */
     TaskStatisticsResponse getTaskStatistics();
+
+    /**
+     * Kanban board: tasks grouped by status in workflow order (TODO, IN_PROGRESS, REVIEW, DONE).
+     * Open columns are ordered by due date (soonest first, undated last); DONE holds the most
+     * recently updated tasks.
+     *
+     * @param assigneeId  optional assignee filter
+     * @param priority    optional priority filter
+     * @param columnLimit max tasks per open column (1..200)
+     * @param doneLimit   max tasks in the DONE column (0..100)
+     */
+    TaskBoardResponse getTaskBoard(Long assigneeId, TaskPriority priority, int columnLimit, int doneLimit);
 }

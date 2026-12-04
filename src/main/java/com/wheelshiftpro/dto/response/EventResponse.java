@@ -29,6 +29,11 @@ public class EventResponse {
     private LocalDateTime endTime;
     private List<String> attachmentFileIds;
     private List<String> attachmentFileUrls;
+    private Long clientId;
+    private String clientName;
+    private List<EventAttendeeResponse> attendees;
+    private String location;
+    private String notes;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }
