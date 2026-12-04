@@ -1,6 +1,6 @@
 # WheelShift Pro — Implementation & Test Status
 
-**Last Updated:** March 29, 2026 (BL 10.5 Convert Reservation to Sale + BL 13.4 Delete Task — fully implemented)  
+**Last Updated:** December 4, 2026 (API contract hardening merged in PR #15 — authorization, envelope, sorting, SSE, signed file URLs, typed DTOs, JSON action bodies, allowedActions, UTC dates, V26 events)  
 **Spec Reference:** [`BUSINESS_LOGIC.md`](./BUSINESS_LOGIC.md)
 
 Track progress for every business logic operation defined in the spec.  
@@ -114,7 +114,7 @@ The **WheelShift Developer** agent reads this file to know which areas need atte
 | 9.1 | Create inquiry | `POST /api/v1/inquiries` | ✅ | Client ACTIVE check, single-vehicle discriminator (car XOR motorcycle), default OPEN, relationship wiring, audit `REGULAR`, `@Transactional(rollbackFor)` | ✅ | `InquiryServiceImplTest` — happy path, client not found, client not ACTIVE, car not found, both vehicles provided throws, relationship wired |
 | 9.2 | Assign inquiry | `PUT /api/v1/inquiries/{id}/assign` | ✅ | Employee existence check, previous assignee tracking, audit `HIGH`, `@PreAuthorize(SA,AD,SALES)`, implemented in `InquiryServiceImpl.assignInquiry`; employee validation added to `updateInquiry` | ✅ | `InquiryServiceImplTest.AssignInquiry` — happy path, inquiry not found, employee not found, previous assignee captured in audit, audit level HIGH; `UpdateInquiry` — employee validation tests |
 | 9.3 | Update inquiry status | `PUT /api/v1/inquiries/{id}/status` | ✅ | Status transition validation (OPEN→IN_PROGRESS→RESPONDED→CLOSED, OPEN→CLOSED), RESPONDED requires response text check, audit `HIGH` | ✅ | valid transitions, invalid transitions throw, RESPONDED without response text throws, audit HIGH |
-| 9.4 | Convert inquiry to reservation | `POST /api/v1/inquiries/{id}/reserve` | ✅ | Vehicle AVAILABLE check, status validation (OPEN/IN_PROGRESS), deposit > 0 check, creates reservation via `ReservationService`, updates inquiry status to IN_PROGRESS, audit `HIGH`, handles both cars and motorcycles, `@PreAuthorize(SA,AD,SL)` | ✅ | `InquiryServiceImplTest.ConvertToReservation` — 10 tests: happy path (car & motorcycle), inquiry not found, invalid status (CLOSED), zero/negative deposit, vehicle not AVAILABLE, no vehicle associated, audit level HIGH |
+| 9.4 | Convert inquiry to reservation | `POST /api/v1/inquiries/{id}/convert-to-reservation` `{depositAmount, expiryDate?, notes?}` | ⚠️ | Vehicle AVAILABLE check, status validation (OPEN/IN_PROGRESS), deposit > 0 check, creates reservation via `ReservationService`, updates inquiry status to IN_PROGRESS, audit `HIGH`, handles both cars and motorcycles, `@PreAuthorize(SA,AD,SL)` — **motorcycle path fails downstream**: `ReservationServiceImpl.createReservation` / `SaleServiceImpl.createSale` resolve only `carId` (see Known gaps) | ✅ | `InquiryServiceImplTest.ConvertToReservation` — 10 tests: happy path (car & motorcycle), inquiry not found, invalid status (CLOSED), zero/negative deposit, vehicle not AVAILABLE, no vehicle associated, audit level HIGH |
 | 9.5 | Delete inquiry | `DELETE /api/v1/inquiries/{id}` | ✅ | CLOSED inquiry with associated sale guard (`saleRepository.existsByCarId`), audit `HIGH` | ✅ | happy path, not found, closed inquiry with sale throws |
 
 ---
@@ -126,8 +126,8 @@ The **WheelShift Developer** agent reads this file to know which areas need atte
 | 10.1 | Create reservation | `POST /api/v1/reservations` | ✅ | Vehicle AVAILABLE check, unique-active-reservation, expiry future validation, depositAmount ≥ 0, vehicle status → RESERVED, relationship wiring, audit `REGULAR`, `@Transactional(rollbackFor)` | ✅ | `ReservationServiceImplTest` — happy path, validations (expiry date, deposit amount), car not available, duplicate reservation, relationships wired, audit logged |
 | 10.2 | Cancel reservation | `POST /api/v1/reservations/{id}/cancel` | ✅ | CONFIRMED/PENDING status required, vehicle status revert to AVAILABLE, audit `HIGH` | ✅ | happy path (confirmed & pending), expired/cancelled throw, not found, audit HIGH |
 | 10.3 | Expire reservations (scheduler) | (automated) | ✅ | Status → EXPIRED, vehicle status revert (only if RESERVED), audit `HIGH` with null performedBy | ✅ | batch expiry, car status guard (only saves if RESERVED) |
-| 10.4 | Update deposit status | `PUT /api/v1/reservations/{id}/deposit` | ✅ | Updates `depositPaid` boolean, audit `REGULAR` | ✅ | happy path, not found |
-| 10.5 | Convert reservation to sale | `POST /api/v1/reservations/{id}/convert-to-sale` | ✅ | CONFIRMED status + depositPaid validation, employeeId existence check; full sale creation via `SaleService.createSale()` with all BL 11.1 side effects (vehicle→SOLD, storage count decrement, client purchase increment, financial transaction), handles both Car and Motorcycle via `VehicleType` discriminator, reservation status updated to CONFIRMED (fulfilled), audit `CRITICAL`, `@PreAuthorize(SA,AD,SL)` | ✅ | 7 tests: happy path for car, happy path for motorcycle, no vehicle associated, invalid status (non-CONFIRMED), deposit not paid, employee not found, reservation not found |
+| 10.4 | Update deposit status | `PUT /api/v1/reservations/{id}/deposit-status` `{depositPaid}` | ✅ | Updates `depositPaid` boolean, audit `REGULAR` | ✅ | happy path, not found |
+| 10.5 | Convert reservation to sale | `POST /api/v1/reservations/{id}/convert-to-sale` | ⚠️ | CONFIRMED status + depositPaid validation, employeeId existence check; full sale creation via `SaleService.createSale()` with all BL 11.1 side effects (vehicle→SOLD, storage count decrement, client purchase increment, financial transaction), handles both Car and Motorcycle via `VehicleType` discriminator, reservation status updated to CONFIRMED (fulfilled), audit `CRITICAL`, `@PreAuthorize(SA,AD,SL)` — **motorcycle path fails downstream**: `ReservationServiceImpl.createReservation` / `SaleServiceImpl.createSale` resolve only `carId` (see Known gaps) | ✅ | 7 tests: happy path for car, happy path for motorcycle, no vehicle associated, invalid status (non-CONFIRMED), deposit not paid, employee not found, reservation not found |
 
 ---
 
@@ -156,7 +156,7 @@ The **WheelShift Developer** agent reads this file to know which areas need atte
 | BL Ref | Operation | Endpoint | Impl Status | Impl Notes | Test Status | Test Notes |
 |--------|-----------|----------|:-----------:|------------|:-----------:|------------|
 | 13.1 | Create task | `POST /api/v1/tasks` | ✅ | Assignee ACTIVE check, default status=TODO/priority=MEDIUM, future dueDate validation, relationship wiring, audit `REGULAR`, `@Transactional(rollbackFor)` | ✅ | `TaskServiceImplTest` — happy path, without assignee, due date in past throws, assignee not found, assignee not ACTIVE throws, audit REGULAR |
-| 13.2 | Update task status | `PUT /api/v1/tasks/{id}/status` | ✅ | Status update with previous status tracking, audit `REGULAR` with transition details | ✅ | happy path with transition details, not found |
+| 13.2 | Update task status | `PUT /api/v1/tasks/{id}/status` `{status}` | ⚠️ | Role/assignee transition rules (BL 13.2) are advertised via `allowedActions` but **not enforced server-side**; status update with previous status tracking, audit `REGULAR` with transition details | ✅ | happy path with transition details, not found |
 | 13.3 | Overdue task detection (scheduler) | (automated) | ✅ | `OverdueTaskScheduler` — daily at 08:00 (configurable via `task.overdue.cron`); finds tasks via `TaskRepository.findOverdueTasks(now)`; notifies assignee (if set) and all AD/SA/SM employees with `TASK_OVERDUE`; skips duplicate notification when manager equals assignee; deduplicates recipients across roles; ShedLock (1 h / 5 m) | ✅ | `OverdueTaskSchedulerTest` — noOverdueTasks_noNotifications, assigneeNotified, noAssignee_onlyManagersNotified, managerIsAssignee_notifiedOnce, payloadContainsRequiredFields, multipleOverdueTasks_allNotified, deduplicatedRecipient_notifiedOncePerTask |
 | 13.4 | Delete task | `DELETE /api/v1/tasks/{id}` | ✅ | Existence check, audit `HIGH`; DONE status guard blocks deletion (`TASK_DONE_CANNOT_DELETE` — preserves audit trail; future enhancement: check for linked Inspection/Sale records when Task entity relationships are added), `@PreAuthorize(SA,AD,SM)` | ✅ | 3 tests: happy path (TODO task), not found, DONE task deletion blocked with error code verification |
 
@@ -166,7 +166,7 @@ The **WheelShift Developer** agent reads this file to know which areas need atte
 
 | BL Ref | Operation | Endpoint | Impl Status | Impl Notes | Test Status | Test Notes |
 |--------|-----------|----------|:-----------:|------------|:-----------:|------------|
-| 14.1 | Create event | `POST /api/v1/events` | ✅ | endTime > startTime validation, single-vehicle discriminator (car XOR motorcycle), TEST_DRIVE events auto-update vehicle status to RESERVED (if AVAILABLE), relationship wiring, audit `REGULAR`, `@Transactional(rollbackFor)` | ✅ | `EventServiceImplTest` — happy path, endTime before startTime throws, both vehicles throws, car not found, motorcycle not found, TEST_DRIVE reserves car (AVAILABLE→RESERVED), TEST_DRIVE skips RESERVED/SOLD cars, non-TEST_DRIVE doesn't reserve, relationship wired, audit REGULAR |
+| 14.1 | Create event | `POST /api/v1/events` | ✅ | Optional `clientId`, `attendeeIds[]` (≤ 50), `location`, `notes` (V26); `/events/client/{id}` and `/events/employee/{id}` return real data; endTime > startTime validation, single-vehicle discriminator (car XOR motorcycle), TEST_DRIVE events auto-update vehicle status to RESERVED (if AVAILABLE), relationship wiring, audit `REGULAR`, `@Transactional(rollbackFor)` | ✅ | `EventServiceImplTest` — happy path, endTime before startTime throws, both vehicles throws, car not found, motorcycle not found, TEST_DRIVE reserves car (AVAILABLE→RESERVED), TEST_DRIVE skips RESERVED/SOLD cars, non-TEST_DRIVE doesn't reserve, relationship wired, audit REGULAR |
 | 14.2 | Event reminders (scheduler) | (automated) | ✅ | `EventReminderScheduler` — hourly (configurable via `event.reminder.check-interval-ms`); 24 h window [now+23h, now+25h] and 1 h window [now+30m, now+90m] via `EventRepository.findEventsBetween`; dispatches `EVENT_REMINDER` to all SM, AD, SA employees (Event entity has no creator/linked-employee relationship — best-effort broadcast to authorised roles per BL 14.1); title falls back to `name` field; deduplicates recipients across roles; ShedLock (55 m / 5 m) | ✅ | `EventReminderSchedulerTest` — noEvents_noNotifications, eventIn24hWindow_notifiesManagement, eventIn1hWindow_notifiesManagement, noManagementEmployees_noNotifications, payloadContainsRequiredFields, eventWithNullTitle_fallsBackToName, deduplicatedRecipient_notifiedOncePerEvent, eventsInBothWindows_bothWindowsNotified |
 
 ---
@@ -175,7 +175,7 @@ The **WheelShift Developer** agent reads this file to know which areas need atte
 
 | BL Ref | Operation | Endpoint | Impl Status | Impl Notes | Test Status | Test Notes |
 |--------|-----------|----------|:-----------:|------------|:-----------:|------------|
-| 15.1 | Upload file | `POST /api/v1/files` | ✅ | Type/size validation, UUID generation, ACTIVE status set, REGULAR audit log; `@PreAuthorize("isAuthenticated()")` on controller; `FileAccessLog` entity not yet created (pending migration) | ✅ | happyPath, emptyFile, fileTooLarge, statusActive, auditLogged, authenticated/unauthenticated movedBy |
+| 15.1 | Upload file | `POST /api/v1/files/upload` | ✅ | Type/size validation, UUID generation, ACTIVE status set, REGULAR audit log; `@PreAuthorize("isAuthenticated()")` on controller; `FileAccessLog` entity not yet created (pending migration) | ✅ | happyPath, emptyFile, fileTooLarge, statusActive, auditLogged, authenticated/unauthenticated movedBy |
 | 15.2 | Delete file | `DELETE /api/v1/files/{id}` | ✅ | Soft-delete sets DELETED status (HIGH audit); hard-delete removes physical file + DB record (HIGH audit, audited before delete); `@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")` on controller | ✅ | softDelete happyPath/notFound/auditLevel; hardDelete happyPath/auditOrder/notFound |
 | 15.3 | Access file | `GET /api/v1/files/{id}` | ⚠️ | File served via Resource; `@PreAuthorize("isAuthenticated()")` on controller; `FileAccessLog` entity does not exist — access log entry per BL 15.3 not implemented (pending entity + migration) | ✅ | notFoundInDb, physicalFileMissing, happyPath |
 
@@ -191,7 +191,7 @@ The **WheelShift Developer** agent reads this file to know which areas need atte
 | 16.2 | Assign/remove role to employee | `POST/DELETE /api/v1/rbac/employees/{id}/roles/{roleId}` | ✅ | Employee + role existence checks, audit `CRITICAL`, cache eviction on permission change | ✅ | assignRole happyPath/employeeNotFound/roleNotFound; removeRole happyPath/employeeNotFound |
 | 16.3 | Add/remove permission | `POST/DELETE /api/v1/rbac/roles/{id}/permissions/{permId}` | ✅ | Role + permission existence, cache evict per assigned employee (`cacheInvalidationService`), audit `CRITICAL`, `@PreAuthorize(SA,AD)` | ✅ | addPermission happyPath/permissionNotFound; removePermission happyPath/roleNotFound/permissionNotFound |
 | 16.3 | Create/delete permission | `POST/DELETE /api/v1/rbac/permissions` | ✅ | Name uniqueness (`existsByName`), has-roles guard (`PERMISSION_HAS_ROLES`) on delete, audit `CRITICAL` | ✅ | `PermissionServiceImplTest` — createPermission: happyPath/duplicate/auditLevel; deletePermission: happyPath/hasRoles throws/notFound/auditLevel |
-| 16.4 | Create data scope | `POST /api/v1/rbac/data-scopes` | ✅ | Employee existence check, duplicate scope guard, audit `CRITICAL`, `DATA_SCOPE_CHANGED` notification dispatched, `@PreAuthorize(SA,AD)` | ✅ | `DataScopeServiceImplTest` — addScope: happyPath/employeeNotFound/duplicateScope/auditLevel/auth/no-auth; updateScope: happyPath/notFound; removeScope: happyPath/notFound/auditLevel; hasScope: include/exclude/missing; getLocationScopes |
+| 16.4 | Create data scope | `POST /api/v1/rbac/employees/{employeeId}/scopes` | ✅ | Employee existence check, duplicate scope guard, audit `CRITICAL`, `DATA_SCOPE_CHANGED` notification dispatched, `@PreAuthorize(SA,AD)` | ✅ | `DataScopeServiceImplTest` — addScope: happyPath/employeeNotFound/duplicateScope/auditLevel/auth/no-auth; updateScope: happyPath/notFound; removeScope: happyPath/notFound/auditLevel; hasScope: include/exclude/missing; getLocationScopes |
 | 16.5 | Grant resource ACL | `POST /api/v1/rbac/acl` | ✅ | Duplicate ACL guard, audit `CRITICAL` (`AuditCategory.SYSTEM`), `@PreAuthorize(SA,AD)` | ✅ | `ResourceACLServiceImplTest` — addACL: happyPath/duplicate/auditLevel/auth/no-auth; removeACL: happyPath/notFound/auditLevel; getACLByResource; hasACLAccess: access/noAccess/employeeNotFound; removeAllACL: happyPath/auditLevel |
 
 ---
@@ -203,6 +203,51 @@ The **WheelShift Developer** agent reads this file to know which areas need atte
 | 17.1 | Notification generation (triggered by events) | ✅ | `createNotificationEvent` persists event, auto-generates `IN_APP` job from payload `recipientId`/`recipientType`, publishes to Kafka via `kafkaProducer.publishJob`; dedup key prevents duplicate jobs; audit `REGULAR`; `@Transactional(rollbackFor)`; `@PreAuthorize(SA,AD)` on create-event endpoint | ✅ | `NotificationServiceImplTest` — happyPath (event+job+Kafka), noRecipientInPayload (no job), dedupKeyExists (no 2nd job), auditLevelRegular, auth/no-auth audit field |
 | 17.2 | Delivery rules (quiet hours, opt-out, digest) | ✅ | **Opt-out** (job creation): checks `NotificationPreference.enabled=false` and skips job creation; **Severity threshold** (job creation): filters events below `preference.severityThreshold`; **Quiet hours** (consumer): `NotificationKafkaConsumer` checks quiet hours window, reschedules jobs to end of quiet period with `status=SCHEDULED`; **Digest batching** (scheduler): `NotificationDigestScheduler` runs hourly via `@Scheduled`, queries `status=SCHEDULED AND scheduledFor<=now`, groups by recipient+channel, sends single summary message; V23 migration adds compound index `(status, scheduled_for)` | ✅ | Full test coverage planned: opt-out preferences, severity filtering, digest scheduling, quiet hours rescheduling, digest batch processing |
 | 17.3 | Mark notification as read | `PUT /api/v1/notifications/{id}/read` | ✅ | Fetches job, enforces recipient-only ownership (`validateNotificationOwnership` — `NOT_NOTIFICATION_RECIPIENT`); SA/ADMIN bypass; sets `sentAt`+`status=SENT` when unread; audit `REGULAR`; `@PreAuthorize(isAuthenticated())` on controller (was broken `EMPLOYEE` role — fixed) | ✅ | happyPath, alreadyRead_noSave, notFound, ownershipViolation throws, adminCanMarkAny, auditLevelRegular, unauthenticatedSkipsOwnershipCheck |
+
+---
+
+## API Contract & Platform (December 2026)
+
+Merged in PR #15 (`fix/api-contract-g01-g21`). Covered by 566 passing tests. Full contract: [`FRONTEND_IMPLEMENTATION_PLAN.md`](./FRONTEND_IMPLEMENTATION_PLAN.md) §3.
+
+| Area | Status | Notes | Tests |
+|------|:------:|-------|:-----:|
+| Method security on every controller | ✅ | Inquiries, reservations, sales, financial transactions, tasks, events and `/rbac/employee-permissions` were previously unprotected | ✅ `CurrentEmployeeTest` |
+| Login hardening | ✅ | Generic 401 `AUTHENTICATION_FAILED`; 403 `ACCOUNT_INACTIVE` only with a correct password; `AuthService` | ✅ `AuthServiceImplTest` |
+| Session context | ✅ | Effective permissions (role + custom), position, status, dataScopes, tokenExpiresAt | ✅ |
+| Self-service account | ✅ | `PUT /auth/me/password`, `PUT /auth/me/profile` | ✅ |
+| Response envelope | ✅ | `ApiResponse<T>` everywhere (auth, notifications, RBAC); deletes return 200 | ✅ |
+| Pagination & sorting | ✅ | Global `sort=field,dir` (`SortParameterFilter`, `PageRequests`), size ≤ 100, `PageResponse` everywhere, 400 `INVALID_SORT_FIELD` | ✅ `PageRequestsTest` |
+| SSE security | ✅ | `/notifications/me*`, `/stream/me`, single-use stream ticket, heartbeat, self-or-admin on by-recipient endpoints | ✅ `SseTicketServiceImplTest` |
+| Signed file URLs | ✅ | HMAC, time-bucketed expiry; `GET /files/public/{id}` | ✅ `FileUrlSignerTest` |
+| Typed DTOs | ✅ | Statistics, finance summary, employee performance (now scoped to the employee), converts, `/dashboard/me` | ✅ `EmployeePerformanceTest` |
+| Notification preferences access | ✅ | `isAuthenticated()` + ownership; `/preferences/me` | — |
+| Picker lookups | ✅ | `/employees/lookup`, `/clients/lookup` | — |
+| JSON action bodies | ✅ | 12 action endpoints; query params deprecated | ✅ `CarControllerActionsTest` |
+| `allowedActions` | ✅ | Cars, motorcycles, inquiries, reservations, tasks | ✅ `AllowedActionsServiceImplTest` |
+| Movement history | ✅ | `/cars/{id}/movements`, `/motorcycles/{id}/movements` | ✅ `VehicleMovementServiceImplTest` |
+| ID arrays | ✅ | `galleryImageIds`, `documentFileIds` are arrays | — |
+| CORS config | ✅ | `CORS_ALLOWED_ORIGINS`, exposes `X-Request-Id` | ✅ `CorsConfigTest` |
+| UTC dates | ✅ | `…Z` everywhere; JVM + Hibernate UTC; 400 `MALFORMED_REQUEST` | ✅ `UtcDateTimeJsonTest` |
+| OpenAPI export | ✅ | `scripts/export-openapi.sh`, `mvn -Popenapi -DskipTests verify` (profile not yet run in CI) | — |
+| Event client / attendees | ✅ | V26 migration + rollback | ✅ `EventClientAttendeesTest` |
+| Task board | ✅ | `GET /tasks/board` | ✅ `TaskBoardTest` |
+| Metadata | ✅ | `/meta/enums`, `/meta/file-types` | ✅ `MetaServiceImplTest` |
+
+### Known gaps
+
+| Area | Status | Notes |
+|------|:------:|-------|
+| Task status transitions | ⚠️ | Not enforced server-side (BL 13.2) |
+| Car VIN search | ❌ | `GET /cars/search?vin=` ignores `vin` |
+| Ledger payment-method filter | ❌ | `/financial-transactions/payment-method/{m}` and the search filter reference a field transactions don't have |
+| Token revocation | ❌ | Deactivation and password change don't invalidate existing JWTs (≤ 24 h) |
+| Cars requiring inspection | ❌ | `/car-inspections/requiring-inspection` returns an empty page (stub) |
+| Event reminders to attendees | ⚠️ | Reminders still go to SM/AD/SA |
+| File access log (BL 15.3) | ⚠️ | `FileAccessLog` entity not created |
+| Data scope & resource ACL enforcement | ❌ | Stored and manageable (`/rbac/employees/{id}/scopes`, `/rbac/acl`) and returned in `/auth/me`, but no business service calls `AuthorizationService` / `AuthorizationHelperService`; `canRead/Write/DeleteResource` build singular names (`car:read`) that don't match the seeded plural permissions (`cars:read`) |
+| Motorcycle reservations & sales | ❌ | `createReservation` / `createSale` resolve only `carId`; motorcycle reservation, sale and inquiry→reservation conversion fail (the convert endpoints handle motorcycles, the downstream services do not) |
+| Manual car status changes | ⚠️ | Service allows AVAILABLE⇄RESERVED directly; only SOLD and MAINTENANCE→RESERVED are blocked |
 
 ---
 

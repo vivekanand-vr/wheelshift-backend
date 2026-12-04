@@ -1,0 +1,21 @@
+digraph TaskStatus {
+  graph [label="Task (Kanban) state machine   (who may move it: A = assignee, M = manager SA / AD / SM)", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.7, ranksep=0.7, bgcolor=white, rankdir=LR];
+  node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=12, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.25,0.12"];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  start [shape=circle, label="", width=0.22, style=filled, fillcolor="#111827", color="#475569"];
+
+  TODO        [label="TODO\n(default on create)"];
+  IN_PROGRESS [label="IN_PROGRESS", fillcolor="#dbeafe"];
+  REVIEW      [label="REVIEW", fillcolor="#fef3c7"];
+  DONE        [label="DONE\ncannot be deleted", fillcolor="#dcfce7"];
+
+  start -> TODO [label=" POST /tasks\n[assignee ACTIVE,\ndue date in future]"];
+  TODO -> IN_PROGRESS [label=" start  (A, M)"];
+  IN_PROGRESS -> REVIEW [label=" submit  (A, M)"];
+  REVIEW -> DONE [label=" approve  (M only)"];
+  REVIEW -> IN_PROGRESS [label=" send back  (M)", style=dashed];
+  TODO -> DONE [label=" any → any  (M)", style=dotted, constraint=false];
+
+  note [shape=note, fillcolor="#fff7ed", color="#c2410c", fontsize=10, label="Rules are advertised in allowedActions on GET /tasks/{id}.\nPUT /tasks/{id}/status {status} does not yet enforce them server-side.\nOverdue tasks (due < now, not DONE) trigger TASK_OVERDUE daily at 08:00."];
+}

@@ -1,0 +1,29 @@
+digraph SalesPipeline {
+  graph [label="Sales pipeline — inquiry → reservation → sale, with side effects (single DB transaction each)", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.5, ranksep=0.6, bgcolor=white, rankdir=LR, newrank=true];
+  node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=12, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.25,0.12"];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  client  [label="Client\n(ACTIVE)", fillcolor="#e0e7ff"];
+  inquiry [label="Inquiry\nOPEN / IN_PROGRESS\n+ AI lead score (0–100)", fillcolor="#dbeafe"];
+  resv    [label="Reservation\nPENDING → CONFIRMED\ndeposit paid", fillcolor="#fef3c7"];
+  sale    [label="Sale\nprice, commission,\npayment method", fillcolor="#dcfce7"];
+
+  client -> inquiry [label=" POST /inquiries"];
+  inquiry -> resv [label=" POST /inquiries/{id}/convert-to-reservation\n{depositAmount, expiryDate?, notes?}"];
+  resv -> sale [label=" POST /reservations/{id}/convert-to-sale\n{employeeId?}  [CONFIRMED & depositPaid]"];
+  client -> resv [label=" POST /reservations (direct)", style=dashed];
+  client -> sale [label=" POST /sales (direct)", style=dashed, constraint=false];
+
+  subgraph cluster_fx {
+    label="Side effects of a sale"; fontname="Segoe UI"; fontsize=12; style="rounded,dashed"; color="#94a3b8";
+    fx1 [label="Vehicle → SOLD", fillcolor="#ffffff"];
+    fx2 [label="Storage location count − 1", fillcolor="#ffffff"];
+    fx3 [label="Client totalPurchases + 1,\nlastPurchase = now", fillcolor="#ffffff"];
+    fx4 [label="FinancialTransaction (SALE)\nimmutable", fillcolor="#ffffff"];
+    fx5 [label="Audit CRITICAL +\nSALE_COMPLETED notification", fillcolor="#ffffff"];
+  }
+  sale -> fx1; sale -> fx2; sale -> fx3; sale -> fx4; sale -> fx5;
+
+  rfx [label="Vehicle → RESERVED\nInquiry → IN_PROGRESS", fillcolor="#ffffff", style="rounded,dashed"];
+  resv -> rfx [style=dotted, arrowhead=none];
+}

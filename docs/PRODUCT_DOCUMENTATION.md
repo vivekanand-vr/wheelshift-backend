@@ -1,7 +1,7 @@
 ﻿# WheelShift Pro — Product Documentation
 
-**Version:** 1.2.0
-**Last Updated:** March 31, 2026
+**Version:** 1.4.0
+**Last Updated:** December 4, 2026
 **Status:** Production Ready
 
 ---
@@ -79,7 +79,7 @@ The platform is designed for **multi-user dealership teams**, providing each rol
 |---|---------|----------|--------|
 | 25 | Frontend Web Application (React/Next.js) | Product | 🚧 In Progress |
 | 26 | Email Notifications (SMTP) | Platform | 📋 Planned |
-| 27 | Real-Time Updates (WebSocket) | Platform | 📋 Planned |
+| 27 | Real-Time Dashboard Updates (notifications already stream over SSE) | Platform | 📋 Planned |
 | 28 | Export Reports (PDF / Excel) | Platform | 📋 Planned |
 | 29 | Two-Factor Authentication (2FA) | Security | 📋 Planned |
 | 30 | OAuth2 / Social Login | Security | 📋 Planned |
@@ -97,12 +97,18 @@ The platform is designed for **multi-user dealership teams**, providing each rol
 
 ## 4. Core Features
 
+The core sales flow runs from a lead (inquiry) through a reservation to a completed sale, with vehicle status, client purchase count, storage counts and financial records updated along the way:
+
+![Sales pipeline: inquiry to reservation to sale](images/sales-pipeline.png)
+
+Detail screens for cars, motorcycles, inquiries, reservations and tasks receive an `allowedActions` list from the API (for example `EDIT`, `MOVE`, `CHANGE_STATUS:MAINTENANCE`, `CONVERT_TO_SALE`), so the UI only offers actions the current user's role and the record's status allow.
+
 ### 4.1 Car Inventory Management
 
 Track every car from purchase to sale.
 
 - Add cars with full details — VIN, registration, model, year, color, mileage, engine specs
-- Manage status: Available, Reserved, Sold, Under Inspection, In Transit
+- Manage status: Available, Reserved, Sold, Maintenance (staff switch between Available and Maintenance manually; Reserved and Sold are set by the reservation and sale workflows, and sold cars become read-only)
 - Assign cars to storage locations with live capacity validation
 - Track purchase price, selling price, and margin
 - Store extended specifications: doors, seats, cargo capacity, acceleration, top speed
@@ -116,6 +122,7 @@ Track every car from purchase to sale.
 Full inventory management for 2-wheelers with motorcycle-specific attributes.
 
 - All the same lifecycle tracking as cars, tailored for motorcycles
+- Extended status set: Available, Reserved, Sold, Maintenance, Inspection Pending, On Hold, Damaged, Transfer Pending, Exported
 - Motorcycle-specific fields: engine number, chassis number, pollution certificate expiry, insurance expiry
 - Accident history and finance status tracking, previous owners count
 - Vehicle categories: Motorcycle, Scooter, Sport Bike, Cruiser, Off-Road, Touring, Naked, Cafe Racer
@@ -144,8 +151,8 @@ Know where every vehicle is and how it got there.
 
 - Log each time a vehicle moves between storage locations
 - Record the employee who performed the move and the date/time
-- Optional movement notes
-- Full movement history per vehicle
+- Optional movement notes (motorcycles)
+- Full movement history per vehicle, newest first (`GET /cars/{id}/movements`, `GET /motorcycles/{id}/movements`)
 
 ### 4.5 Storage Location Management
 
@@ -168,6 +175,7 @@ Centralized customer database with complete interaction history.
 - Client status management — Active / Inactive
 - Store profile photo and documents (ID proof, address proof)
 - Advanced filtering by name, status, and location
+- Lightweight lookup for pickers and autocomplete (`GET /clients/lookup?q=`)
 - Identify top buyers and segment customers
 
 ### 4.7 Employee Management
@@ -179,6 +187,9 @@ Manage your dealership team and their system access.
 - Assign roles for access control
 - Track last login activity
 - Profile photo storage
+- Employee lookup for assignee pickers (`GET /employees/lookup?q=&role=&status=`) — available to every signed-in user, returns no contact data
+- Self-service: every employee can change their own password and update their name, phone and profile photo; email, position, roles and status stay admin-only
+- Per-employee performance (sales count, revenue, commission, average price) scoped to that employee, with optional date range
 - Prevent accidental deletion of employees with active work assignments
 
 ### 4.8 Lead Management (Inquiries)
@@ -187,8 +198,9 @@ Capture and track every customer inquiry from first contact to sale.
 
 - Record inquiries for cars or motorcycles
 - Categorize by inquiry type and assign to a sales employee
-- Status workflow: Open → In Progress → Responded → Closed
+- Status workflow: Open → In Progress → Responded → Closed (Open or In Progress can also be closed directly; Responded requires a response)
 - Log responses with timestamps
+- Convert an Open / In Progress inquiry into a reservation in one step, with a deposit amount and an optional expiry date (default 7 days)
 - Reassign inquiries between employees
 - Filter by status, employee, vehicle, or client
 - Attach files (brochures, quotes, etc.)
@@ -199,11 +211,11 @@ Hold vehicles for interested customers with deposit management.
 
 - Create reservations with expiry dates
 - Record deposit amount and payment status
-- Status workflow: Pending → Confirmed → Expired → Cancelled
-- Background scheduler automatically detects and expires overdue reservations
+- Statuses: Pending, Confirmed, Expired, Cancelled — new reservations start Confirmed; active reservations can be cancelled or expire
+- Background scheduler (every 5 minutes) automatically detects and expires overdue reservations and releases the vehicle
 - One active reservation per vehicle enforced at all times
 - Vehicle status automatically updates on reservation changes
-- Convert a confirmed reservation directly to a sale
+- Convert a confirmed reservation to a sale once the deposit is marked paid (by Sales or Finance)
 - Attach reservation documents (deposit receipts, agreements)
 
 ### 4.10 Sales Processing
@@ -224,6 +236,7 @@ Track all income and expenses linked to vehicles.
 
 - Log transactions by category: Purchase, Sale, Repair, Insurance, Maintenance, and more
 - Link every transaction to a specific car or motorcycle
+- Financial summary by transaction type, with sales broken down by payment method
 - Attach vendor details and receipt/invoice files
 - Filter by type, date range, or vehicle
 - Per-vehicle profitability view
@@ -235,7 +248,8 @@ Assign and track internal work with a Kanban-style workflow.
 
 - Create tasks with title, description, priority (Low / Medium / High / Critical), and due date
 - Assign tasks to any employee
-- Status workflow: To Do → In Progress → Review → Done
+- Status workflow: To Do → In Progress → Review → Done (assignees move their task forward to Review; managers can set any status)
+- Kanban board endpoint returning all four columns with totals (`GET /tasks/board`)
 - Tags for grouping and filtering
 - Overdue task detection and alerts
 - Attachment support
@@ -246,10 +260,12 @@ Assign and track internal work with a Kanban-style workflow.
 Schedule and manage business events and appointments.
 
 - Create events with type, title, date, and start/end time
-- Optionally link an event to a specific car or motorcycle
+- Link an event to a car or motorcycle
+- Link an event to a client, add up to 50 employee attendees, and record a location and free-text notes
+- View a client's appointments and an employee's calendar (events they attend)
 - Event types: Inspection, Test Drive, Sale, Reservation, Meeting, Servicing, and more
 - Attach files and documents to events
-- Notification integration for event reminders
+- Notification integration for event reminders (reminders currently go to store managers and admins, not yet to attendees)
 
 ### 4.14 AI Similar Vehicle Recommendations
 
@@ -292,6 +308,8 @@ Centralized file management for everything in the system.
 
 - Upload images, PDFs, Word documents, Excel files, and CSVs
 - Each file gets a unique UUID for safe referencing independent of storage location
+- File links in API responses are signed and expire (valid for at least 2 hours), so images can be shown directly in the browser without exposing a login token
+- Allowed file types and size limits are published by the API (`GET /meta/file-types`)
 - File status: Active, Archived, Deleted
 - Track who uploaded a file, when, and from where
 - File access logs — every view, download, or delete is recorded
@@ -336,7 +354,8 @@ Automated, event-driven notifications to keep the team informed.
 
 **Currently Available:**
 - In-app notifications with badge counts and read/unread state
-- Per-employee preferences — opt in or out per event type
+- Real-time delivery over Server-Sent Events (SSE): the client gets a short-lived, single-use stream ticket and opens a native `EventSource`
+- Per-employee preferences — opt in or out per event type (managed by each employee for themselves)
 - Quiet hours support — no notifications outside configured working hours
 - Digest mode — batch notifications into periodic summaries
 
@@ -369,7 +388,7 @@ Every role gets a dashboard showing the metrics most relevant to their work.
 | **Finance** | Revenue and profit summary, expense breakdown, commission summaries |
 | **Store Manager** | Inventory by location, storage utilization, vehicle movements |
 
-All dashboards support date-range filtering and are cached for fast load times.
+All dashboards support date-range filtering and are cached for fast load times. `GET /dashboard/me` picks the right dashboard for the signed-in user (highest-privilege role).
 
 📖 See [Dashboard Guide](features/dashboard/README.md) for full details.
 
@@ -377,7 +396,7 @@ All dashboards support date-range filtering and are cached for fast load times.
 
 A caching layer powered by Redis keeps the platform fast as data grows.
 
-- Dashboards, inventory lists, and reference data are cached with per-region TTLs
+- Dashboards are cached (`@Cacheable`) with per-region TTLs; further cache regions are configured for inventory and reference data
 - Cache is automatically invalidated when related data changes
 - Significantly faster page loads for read-heavy views
 - Supports Redis Cluster for high-availability deployments
@@ -393,16 +412,20 @@ A caching layer powered by Redis keeps the platform fast as data grows.
 WheelShift Pro uses **JSON Web Token (JWT)** based authentication.
 
 1. Employee submits email and password to `/api/v1/auth/login`
-2. Credentials are verified and a signed JWT is returned
+2. Credentials are verified and a signed JWT (HS256) is returned together with the employee's roles, effective permissions and data scopes
 3. The client includes the token via `Authorization: Bearer <token>` on every request
 4. The token carries the employee's identity and roles — no server-side session required
-5. Token expiry is configurable (default: 8 hours)
+5. Token expiry is configurable (default: 24 hours, `JWT_EXPIRATION_MS`); there is no refresh token
 6. On logout, the client discards the token
+
+Wrong email and wrong password produce the same error (no account enumeration). Valid credentials on an inactive or suspended account are refused with a distinct "account inactive" error.
+
+**Known limitation:** a deactivated employee — or one who has just changed their password — keeps access with an already-issued token until it expires.
 
 ### Password Security
 
 - Passwords are stored as BCrypt hashes — never in plain text
-- Password strength requirements enforced at registration
+- Password strength requirements enforced at registration and on self-service password change (8–128 characters; the current password is required)
 
 ### Authorization Layers
 
@@ -419,7 +442,10 @@ Access is evaluated in order, and denied if no rule grants it:
 - Parameterized queries throughout (no SQL injection risk)
 - All inputs validated at the API boundary
 - HTTPS enforced in production
-- All secrets (DB password, JWT key) via environment variables — never hardcoded
+- All secrets (DB password, JWT key, file-URL signing key) via environment variables — never hardcoded
+- Method-level authorization (`@PreAuthorize`) on every write endpoint, including inquiries, reservations, sales, financial transactions, tasks, events and custom employee permissions
+- CORS restricted to configured origins (`CORS_ALLOWED_ORIGINS`; wildcard `*` is rejected)
+- Real-time notification streams are authenticated with single-use 60-second tickets instead of putting the JWT in the URL
 - System roles are immutable and cannot be deleted or downgraded
 - Super admin account is protected from modification by other admins
 
@@ -434,10 +460,14 @@ Access is evaluated in order, and denied if no rule grants it:
 
 ## 7. Technology Stack
 
+![System architecture](images/system-architecture.png)
+
+The backend is a single Spring Boot application. Requests pass through the security filter chain (correlation ID, sorting, JWT / SSE-ticket authentication) to the controllers and services, which use MySQL for persistence, Redis for caching, SSE tickets and pub/sub, Kafka for notification jobs, file storage (local by default; S3 or hybrid configurable) for uploads, and the separate WheelShift AI Service for recommendations and lead scoring.
+
 | Layer | Technology | Version |
 |-------|-----------|---------|
 | **Language** | Java | 17 |
-| **Framework** | Spring Boot | 4.0.1 |
+| **Framework** | Spring Boot | 4.0.3 |
 | **Database** | MySQL | 8.0+ |
 | **Cache** | Redis | 7.x |
 | **Authentication** | JWT (jjwt) | 0.12.x |
@@ -445,19 +475,24 @@ Access is evaluated in order, and denied if no rule grants it:
 | **Schema Migrations** | Flyway | 9.x |
 | **Build tool** | Maven | 3.9+ |
 | **Containerization** | Docker + Docker Compose | — |
-| **API Documentation** | SpringDoc OpenAPI (Swagger UI) | 2.7.0 || **AI Integration** | WheelShift AI Service (WebClient / FastAPI) | — || **Frontend** *(Planned)* | React + Next.js | — |
+| **Messaging** | Apache Kafka (Spring Kafka) | — |
+| **Scheduling** | Spring `@Scheduled` + ShedLock (Redis) | 5.13.0 |
+| **API Documentation** | SpringDoc OpenAPI (Swagger UI) | 2.7.0 |
+| **AI Integration** | WheelShift AI Service (WebClient / FastAPI) | — |
+| **Frontend** *(Planned)* | React + Next.js | — |
 
 ---
 
 ## 8. Database Overview
 
-The database has **30+ tables** managed through Flyway versioned migrations (V1–V16).
+The database has **30+ tables** managed through Flyway versioned migrations (V1–V26).
 
 | Group | Tables |
 |-------|--------|
 | **Cars** | `car_models`, `cars`, `car_inspections`, `car_movements` |
 | **Motorcycles** | `motorcycle_models`, `motorcycles`, `motorcycle_inspections`, `motorcycle_movements` |
-| **Operations** | `storage_locations`, `clients`, `employees`, `inquiries`, `reservations`, `sales`, `financial_transactions`, `tasks`, `events` |
+| **Operations** | `storage_locations`, `clients`, `employees`, `inquiries`, `reservations`, `sales`, `financial_transactions`, `tasks`, `events`, `event_attendees` |
+| **Audit** | `audit_logs` |
 | **RBAC** | `roles`, `permissions`, `role_permissions`, `employee_roles`, `employee_permissions`, `employee_data_scopes`, `resource_acl` |
 | **Notifications** | `notification_events`, `notification_jobs`, `notification_deliveries`, `notification_templates`, `notification_preferences`, `notification_providers`, `notification_digests` |
 | **Files** | `file_metadata`, `file_access_logs` |
@@ -468,34 +503,43 @@ The database has **30+ tables** managed through Flyway versioned migrations (V1�
 
 ## 9. API Overview
 
-All endpoints are under `/api/v1/` and require a `Authorization: Bearer <token>` header (except `/auth/login`).
+All endpoints are under `/api/v1/` and require a `Authorization: Bearer <token>` header (except `/auth/login`, signed file links `/files/public/{fileId}`, and the ticket-authenticated SSE stream).
+
+**Contract at a glance:**
+- Every JSON response uses the envelope `{ success, message, data, timestamp }`; deletes and actions return `200` with `data: null`. Errors use a separate RFC-7807-style body (`type, title, status, detail, instance, code, timestamp, errors[]`) — `400` bad input, `401` not signed in, `403` forbidden / inactive account, `404` not found, `409` business rule, `422` validation.
+- Lists accept `page` (0-based), `size` (max 100) and `sort=field,asc|desc`, and return `PageResponse`.
+- Date-times are UTC ISO-8601 with `Z` (`2026-12-04T10:15:30Z`).
+- Actions (status change, move, assign, deposit, conversions) take a JSON body, e.g. `PUT /cars/{id}/status {"status":"MAINTENANCE"}`.
 
 | Category | Base Path | Description |
 |----------|-----------|-------------|
-| **Authentication** | `/api/v1/auth` | Login, logout, current user |
+| **Authentication** | `/api/v1/auth` | Login, logout, current session (`/me`), session validation, self-service password (`/me/password`) and profile (`/me/profile`) |
 | **Car Models** | `/api/v1/car-models` | Car model catalog |
-| **Cars** | `/api/v1/cars` | Car inventory |
+| **Cars** | `/api/v1/cars` | Car inventory, status, move, movement history (`/{id}/movements`), statistics |
 | **Motorcycle Models** | `/api/v1/motorcycle-models` | Motorcycle model catalog |
-| **Motorcycles** | `/api/v1/motorcycles` | Motorcycle inventory |
+| **Motorcycles** | `/api/v1/motorcycles` | Motorcycle inventory, status, move, movement history (`/{id}/movements`) |
 | **Car Inspections** | `/api/v1/car-inspections` | Car inspection records |
 | **Motorcycle Inspections** | `/api/v1/motorcycle-inspections` | Motorcycle inspection records |
 | **Storage Locations** | `/api/v1/storage-locations` | Facility management |
-| **Clients** | `/api/v1/clients` | Customer profiles |
-| **Employees** | `/api/v1/employees` | Staff management |
-| **Inquiries** | `/api/v1/inquiries` | Lead tracking |
-| **Reservations** | `/api/v1/reservations` | Vehicle holds |
+| **Clients** | `/api/v1/clients` | Customer profiles, lookup (`/lookup`) |
+| **Employees** | `/api/v1/employees` | Staff management, lookup (`/lookup`), performance |
+| **Inquiries** | `/api/v1/inquiries` | Lead tracking, assign, convert to reservation |
+| **Reservations** | `/api/v1/reservations` | Vehicle holds, cancel, deposit status, convert to sale |
 | **Sales** | `/api/v1/sales` | Sale transactions |
 | **Financial Transactions** | `/api/v1/financial-transactions` | Expense and income records |
-| **Tasks** | `/api/v1/tasks` | Task management |
-| **Events** | `/api/v1/events` | Calendar events |
-| **Files** | `/api/v1/files` | File upload and retrieval |
-| **RBAC** | `/api/v1/rbac/*` | Roles, permissions, scopes, ACLs |
-| **Notifications** | `/api/v1/notifications/*` | Notification management and preferences |
-| **Dashboard** | `/api/v1/dashboard/*` | Role-specific dashboard data |
+| **Tasks** | `/api/v1/tasks` | Task management, Kanban board (`/board`) |
+| **Events** | `/api/v1/events` | Calendar events with client, attendees, location and notes |
+| **Files** | `/api/v1/files` | Upload (`/upload`, `/upload/batch`), retrieval, signed public links (`/public/{fileId}`) |
+| **RBAC** | `/api/v1/rbac/*` | Roles, permissions, employee roles, data scopes (`/rbac/employees/{id}/scopes`), ACLs (`/rbac/acl/{type}/{id}`), custom employee permissions |
+| **Notifications** | `/api/v1/notifications/*` | Current-user inbox (`/me`), unread count, mark all read, SSE stream (`/stream-ticket`, `/stream/me`), preferences (`/preferences/me`) |
+| **Dashboard** | `/api/v1/dashboard/*` | Role-specific dashboard data; `/me` picks the dashboard for the signed-in user |
+| **Metadata** | `/api/v1/meta` | Enum values and labels (`/enums`), allowed file types and size limit (`/file-types`) |
 | **Recommendations** | `/api/v1/recommendations/*` | AI-powered similar vehicle recommendations |
 | **Lead Scoring** | `/api/v1/lead-scoring/*` | AI-powered inquiry lead scoring (single + batch) |
 
-Interactive API documentation: `http://localhost:8080/api/v1/swagger-ui.html`
+Interactive API documentation: `http://localhost:8080/swagger-ui.html` (OpenAPI JSON at `/api-docs`; export to `docs/api/openapi.json` with `scripts/export-openapi.sh` or `mvn -Popenapi -DskipTests verify`).
+
+**Known open issues:** `GET /cars/search` ignores the `vin` parameter; the financial-transaction payment-method endpoint and search filter fail because transactions have no payment method; task status transitions are not enforced server-side; event reminders do not yet go to attendees.
 
 ---
 
@@ -516,7 +560,7 @@ Interactive API documentation: `http://localhost:8080/api/v1/swagger-ui.html`
 | Feature | Details |
 |---------|---------|
 | **Email Notifications** | SMTP-based email delivery for all notification events |
-| **Real-Time Updates** | WebSocket-based live updates for dashboards and notifications |
+| **Real-Time Updates** | Live dashboard updates (notifications already stream in real time over SSE) |
 | **Export Reports** | Download dashboards and reports as PDF or Excel |
 | **Two-Factor Authentication** | TOTP-based 2FA for all employee accounts |
 | **OAuth2 / Social Login** | Login with Google or Microsoft work accounts |
@@ -563,6 +607,6 @@ Interactive API documentation: `http://localhost:8080/api/v1/swagger-ui.html`
 
 ---
 
-**Document Version:** 1.3.0
-**Last Updated:** April 4, 2026
-**Next Review:** June 2026
+**Document Version:** 1.4.0
+**Last Updated:** December 4, 2026
+**Next Review:** March 2027

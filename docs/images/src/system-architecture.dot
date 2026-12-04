@@ -1,0 +1,41 @@
+digraph SystemArchitecture {
+  graph [label="WheelShift Pro — system architecture", labelloc=t, fontsize=22, fontname="Segoe UI", pad=0.4, nodesep=0.45, ranksep=0.65, bgcolor=white, compound=true];
+  node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=12, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.22,0.1"];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  browser [label="Web frontend (React / Next.js)\nJWT in Authorization header\nEventSource / fetch-event-source", fillcolor="#e0e7ff"];
+
+  subgraph cluster_app {
+    label="Spring Boot 4 application  (Java 17)"; fontname="Segoe UI"; fontsize=14; style="rounded"; color="#334155"; bgcolor="#f8fafc";
+    filters [label="Security filter chain\nRequestCorrelation (X-Request-Id) · SortParameter\nJwtAuthentication (+ SSE ticket) · CORS", fillcolor="#dbeafe"];
+    ctrl    [label="REST controllers  /api/v1/**\n@PreAuthorize · ApiResponse<T> · PageResponse<T>", fillcolor="#dbeafe"];
+    svc     [label="Services (business rules, audit, RBAC,\nallowedActions, PageRequests)", fillcolor="#dcfce7"];
+    repo    [label="Spring Data JPA repositories\n(Hibernate, UTC)", fillcolor="#dcfce7"];
+    sched   [label="Schedulers (ShedLock)\nreservation expiry · overdue tasks\ncapacity alerts · event reminders · digests", fillcolor="#fef3c7"];
+    notif   [label="Notification pipeline\nKafka producer / consumer\nSSE emitter manager", fillcolor="#fef3c7"];
+    files   [label="File storage service\nsigned URLs (HMAC)", fillcolor="#fef3c7"];
+    ai      [label="AI client (WebClient)\n3 s timeout · graceful fallback", fillcolor="#fef3c7"];
+    geh     [label="GlobalExceptionHandler\nErrorResponse (code, errors[])", fillcolor="#fee2e2", color="#b91c1c"];
+  }
+
+  mysql [label="MySQL 8\nFlyway V1–V26", shape=cylinder, fillcolor="#e2e8f0"];
+  redis [label="Redis 7\ncaches · ShedLock · SSE tickets\nPub/Sub fan-out", shape=cylinder, fillcolor="#fee2e2"];
+  kafka [label="Kafka (KRaft)\nnotification.jobs.*", shape=cylinder, fillcolor="#ffedd5"];
+  store [label="Local disk / AWS S3", shape=folder, fillcolor="#e2e8f0"];
+  aisvc [label="WheelShift AI service (FastAPI)\nsimilar vehicles · lead scoring", fillcolor="#fae8ff"];
+
+  browser -> filters [label=" HTTPS JSON"];
+  filters -> ctrl -> svc -> repo -> mysql;
+  ctrl -> geh [style=dashed, label=" exceptions"];
+  svc -> files -> store;
+  svc -> ai;
+  ai -> aisvc [label=" X-API-Key"];
+  svc -> notif;
+  notif -> kafka [dir=both];
+  notif -> redis [dir=both, label=" pub/sub"];
+  svc -> redis [label=" @Cacheable\n(dashboards)"];
+  sched -> svc;
+  sched -> redis [style=dashed, label=" locks"];
+  notif -> browser [label=" SSE  text/event-stream", style=bold, color="#2563eb", fontcolor="#1d4ed8", constraint=false];
+  browser -> files [label=" GET /files/public/{id}?exp&sig", style=dashed, color="#2563eb", fontcolor="#1d4ed8", constraint=false];
+}

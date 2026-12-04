@@ -1,7 +1,7 @@
 # WheelShift Pro — Business Logic Specification
 
-**Version:** 1.0  
-**Last Updated:** March 26, 2026  
+**Version:** 1.1  
+**Last Updated:** December 4, 2026  
 **Status:** Living Document — update as features are implemented or revised
 
 ---
@@ -60,7 +60,16 @@ This document defines all business rules, workflows, side effects, validations, 
 | `SM` | STORE_MANAGER | Inventory and storage |
 | `SL` | SALES | Sales and inquiries |
 | `IN` | INSPECTOR | Inspections only |
-| `FN` | FINANCE | Financial records |
+| `FI` | FINANCE | Financial records |
+
+**"Who can perform"** lists mirror the `@PreAuthorize` rules on the controllers. Where the code differs from the original specification, the code is documented and the difference is noted.
+
+**API conventions referenced in this document:**
+- All endpoints live under `/api/v1`. Successful responses use the `ApiResponse` envelope `{ success, message, data, timestamp }`; deletes and pure actions return **200** with `ApiResponse<Void>` (never 204). Errors use the RFC-7807-style `ErrorResponse` (`type, title, status, detail, instance, code, timestamp, errors[]`).
+- Business-rule violations (`BusinessException`) return **409** with a `code` (e.g. `INVALID_STATUS_TRANSITION`); `@Valid` body failures return **422**; malformed JSON / bad enum or date values return **400 `MALFORMED_REQUEST`**; missing role returns **403**.
+- Action endpoints (status change, move, assign, deposit, conversions) take a **JSON body**. The old query parameters are still accepted but deprecated; the body wins when both are present.
+- Timestamps are UTC ISO-8601 with `Z` (e.g. `2026-12-04T10:15:30Z`).
+- Detail endpoints for cars, motorcycles, inquiries, reservations and tasks return an `allowedActions` array computed from the record status, the caller's roles and (for tasks) the assignee. The rules below are what that array advertises.
 
 ---
 
@@ -142,31 +151,34 @@ This document defines all business rules, workflows, side effects, validations, 
 
 ### 1.4 Update Car Status
 
-**Triggered by:** `PUT /api/v1/cars/{id}/status`
+**Triggered by:** `PUT /api/v1/cars/{id}/status` with body `{ "status": "MAINTENANCE" }`
 
-**Who can perform:**
+**Who can perform:** `SA`, `AD`, `SM`
 
-| Status Change | Allowed Roles |
-|---------------|---------------|
-| `AVAILABLE` → `UNDER_INSPECTION` | `SA`, `AD`, `SM`, `IN` |
-| `AVAILABLE` → `IN_TRANSIT` | `SA`, `AD`, `SM` |
-| `UNDER_INSPECTION` → `AVAILABLE` | `SA`, `AD`, `SM`, `IN` |
-| `RESERVED` → `AVAILABLE` (cancel reservation) | Handled via Reservation Cancel endpoint |
-| `RESERVED` → `SOLD` | Handled via Sale creation endpoint |
-| Any → `SOLD` | ❌ BLOCKED — only via Sale creation |
+Car statuses are `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE` (there is no `UNDER_INSPECTION` or `IN_TRANSIT`).
+
+| Status Change | How |
+|---------------|-----|
+| `AVAILABLE` ⇄ `MAINTENANCE` | Manual, via this endpoint (the only manual changes advertised in `allowedActions`) |
+| `AVAILABLE` → `RESERVED` | Via Reservation creation (BL 10.1) or inquiry conversion (BL 9.4) |
+| `RESERVED` → `AVAILABLE` | Via Reservation cancel / expiry (BL 10.2, 10.3) |
+| `RESERVED` / `AVAILABLE` → `SOLD` | Via Sale creation (BL 11.1) or reservation conversion (BL 10.5) |
+| Any → `SOLD` | ❌ BLOCKED on this endpoint — `409 INVALID_STATUS_TRANSITION` |
+| `SOLD` → any | ❌ BLOCKED — `409 INVALID_STATUS_TRANSITION` |
+| `MAINTENANCE` → `RESERVED` | ❌ BLOCKED — `409 INVALID_STATUS_TRANSITION` |
+
+> **Implementation note:** the service only blocks the three transitions marked ❌. It does not reject a manual `AVAILABLE` → `RESERVED` or `RESERVED` → `AVAILABLE` sent directly to this endpoint; clients should rely on `allowedActions`, which only offers `AVAILABLE` ⇄ `MAINTENANCE`.
 
 **Side Effects:**
 1. ✅ Car status is updated
-2. 🔔 **Notify Store Manager** if status changes to `UNDER_INSPECTION`
-3. 🔔 **Notify Inspector** when status changes to `UNDER_INSPECTION` — prompt them to schedule inspection
-4. 📝 **Audit Log** — Entry: `{actorId} changed car {carId} status from {old} to {new}`
-5. ⚠️ **Cache Invalidation** — Clear car detail and list caches
+2. 📝 **Audit Log** — Entry: `{actorId} changed car {carId} status from {old} to {new}`
+3. ⚠️ **Cache Invalidation** — Clear car detail and list caches
 
 ---
 
 ### 1.5 Move Car to Location
 
-**Triggered by:** `POST /api/v1/cars/{id}/move?locationId={id}`
+**Triggered by:** `POST /api/v1/cars/{id}/move` with body `{ "locationId": 3 }` (the `?locationId=` query parameter is deprecated)
 
 **Who can perform:** `SA`, `AD`, `SM`
 
@@ -201,6 +213,8 @@ All business logic mirrors the car section (1.1–1.5) with the following differ
 | Extra fields to validate | — | `engineNumber`, `chassisNumber`, `insuranceExpiryDate`, `pollutionCertificateExpiry` |
 | Status blocker on delete | `RESERVED`, `SOLD` | `RESERVED`, `SOLD` |
 | Movement record entity | `CarMovement` | `MotorcycleMovement` |
+| Statuses | `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE` | `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE`, `INSPECTION_PENDING`, `ON_HOLD`, `DAMAGED`, `TRANSFER_PENDING`, `EXPORTED` |
+| Manual status changes (`PUT /motorcycles/{id}/status {status}`) | `AVAILABLE` ⇄ `MAINTENANCE` | Any non-`RESERVED`/`SOLD` status; `RESERVED`/`SOLD` only via workflows |
 
 ### 2.1 Add a New Motorcycle
 
@@ -260,7 +274,7 @@ All business logic mirrors the car section (1.1–1.5) with the following differ
 
 **Side Effects:**
 1. ✅ Inspection record is persisted
-2. ✅ **Vehicle Status Update** — If inspection passes (`passed = false`), update vehicle status to `UNDER_INSPECTION`; if passed (`passed = true`), optionally revert to `AVAILABLE`
+2. ⚠️ **Vehicle Status Update** — If the inspection fails, the vehicle should be moved to `MAINTENANCE` (motorcycles may use `INSPECTION_PENDING` / `DAMAGED`); if it passes, optionally revert to `AVAILABLE`. *Not implemented: the inspection services currently do not change vehicle status.*
 3. ⚠️ **Repair Task Creation** — If `requiresRepair = true`, automatically create a `Task` with title `"Repair required for {vehicle}"`, priority `HIGH`, and assign it to the inspector or store manager
 4. 🔔 **Notify Store Manager** with inspection result (pass/fail, estimated repair cost)
 5. 🔔 **Notify Admin** if inspection fails or accident history is recorded
@@ -300,7 +314,9 @@ All business logic mirrors the car section (1.1–1.5) with the following differ
 
 Movement records are automatically created by the **Move Car** (`BL 1.5`) and **Move Motorcycle** operations. They should not be created manually via API.
 
-**Who can view movement history:** `SA`, `AD`, `SM`, `IN`
+**Movement history:** `GET /api/v1/cars/{id}/movements` and `GET /api/v1/motorcycles/{id}/movements` return a paged list (`PageResponse<VehicleMovementResponse>`, newest first) with from/to location, moved-by employee and, for motorcycles, notes.
+
+**Who can view movement history:** any authenticated employee (the spec originally proposed `SA`, `AD`, `SM`, `IN`; the endpoints use `isAuthenticated()`)
 
 **Validations on auto-creation:**
 - ✅ **MUST** — `fromLocation` can be null (vehicle had no previous location)
@@ -443,7 +459,7 @@ These alerts trigger whenever `currentCarCount` or `currentMotorcycleCount` is u
 
 ### 8.2 Assign Role to Employee
 
-**Triggered by:** `POST /api/v1/employees/{id}/roles`
+**Triggered by:** `POST /api/v1/rbac/employees/{employeeId}/roles/{roleId}` (one role per call; remove with `DELETE` on the same path)
 
 **Who can perform:** `SA`, `AD`
 
@@ -460,6 +476,8 @@ These alerts trigger whenever `currentCarCount` or `currentMotorcycleCount` is u
 
 ### 8.3 Update Employee Status
 
+**Triggered by:** `PUT /api/v1/employees/{id}/status` with body `{ "status": "SUSPENDED" }`
+
 **Who can perform:** `SA`, `AD`
 
 **Validations:**
@@ -469,7 +487,7 @@ These alerts trigger whenever `currentCarCount` or `currentMotorcycleCount` is u
 
 **Side Effects:**
 1. ✅ Employee status is updated
-2. ⚠️ **SUSPENDED** — Revoke all active sessions / invalidate JWT tokens for that employee
+2. ⚠️ **SUSPENDED** — Revoke all active sessions / invalidate JWT tokens for that employee. *Known gap: the JWT filter does not re-check employee status, so a deactivated or suspended employee keeps API access until their token expires (24 h). New logins are refused with `403 ACCOUNT_INACTIVE`, and SSE stream tickets are refused for inactive employees.*
 3. 🔔 **Notify Employee** — Notify about status change
 4. 📝 **Audit Log**
 
@@ -488,6 +506,12 @@ These alerts trigger whenever `currentCarCount` or `currentMotorcycleCount` is u
 ---
 
 ## 9. Inquiry Management (Leads)
+
+Sections 9–11 form the sales pipeline: an inquiry (lead) is converted into a reservation, and a confirmed reservation with a paid deposit is converted into a sale.
+
+![Sales pipeline: inquiry to reservation to sale](images/sales-pipeline.png)
+
+**Reads** (`GET /api/v1/inquiries`, `/{id}`, `/search`, `/status/{status}`, `/client/{clientId}`, `/statistics`): `SA`, `AD`, `SL`, `SM`
 
 ### 9.1 Create an Inquiry
 
@@ -512,6 +536,8 @@ These alerts trigger whenever `currentCarCount` or `currentMotorcycleCount` is u
 
 ### 9.2 Assign Inquiry to Employee
 
+**Triggered by:** `PUT /api/v1/inquiries/{id}/assign` with body `{ "employeeId": 7 }`
+
 **Who can perform:** `SA`, `AD`, `SL` (can self-assign or reassign within team)
 
 **Side Effects:**
@@ -524,31 +550,39 @@ These alerts trigger whenever `currentCarCount` or `currentMotorcycleCount` is u
 
 ### 9.3 Update Inquiry Status
 
+**Triggered by:** `PUT /api/v1/inquiries/{id}/status` with body `{ "status": "IN_PROGRESS" }`
+
 **Who can perform:** `SA`, `AD`, `SL`
 
-**Allowed Transitions:**
+**Allowed Transitions** (enforced by `InquiryServiceImpl`):
 ```
 OPEN → IN_PROGRESS → RESPONDED → CLOSED
-OPEN → CLOSED (with valid reason)
+OPEN → CLOSED
+IN_PROGRESS → CLOSED
 ```
+`CLOSED` is terminal. Any other transition → `409 INVALID_STATUS_TRANSITION`.
 
 **Side Effects:**
-1. ✅ Status is updated; if `RESPONDED`, `response` text and `responseDate` must be set
+1. ✅ Status is updated; moving to `RESPONDED` requires `response` text (otherwise `409 RESPONSE_REQUIRED`), and `responseDate` is set
 2. 📝 **Audit Log**
 
 ---
 
 ### 9.4 Convert Inquiry to Reservation
 
+**Triggered by:** `POST /api/v1/inquiries/{id}/convert-to-reservation` with body `{ "depositAmount": 5000, "expiryDate": "2026-12-11T10:00:00Z", "notes": "…" }` (`expiryDate` and `notes` optional)
+
 **Who can perform:** `SA`, `AD`, `SL`
 
 **Validations:**
-- ✅ **MUST** — Inquiry must be in `OPEN` or `IN_PROGRESS` status
-- ✅ **MUST** — The vehicle must be `AVAILABLE`
-- ✅ **MUST** — A deposit amount must be provided
+- ✅ **MUST** — Inquiry must be in `OPEN` or `IN_PROGRESS` status (`409 INVALID_INQUIRY_STATUS`)
+- ✅ **MUST** — The inquiry must reference a vehicle (car **or** motorcycle); the vehicle is taken from the inquiry (`409 NO_VEHICLE_ASSOCIATED`)
+- ✅ **MUST** — The vehicle must be `AVAILABLE` (`409 VEHICLE_NOT_AVAILABLE`)
+- ✅ **MUST** — A valid deposit amount must be provided (`409 INVALID_DEPOSIT_AMOUNT`)
+- `expiryDate` defaults to 7 days from now when omitted
 
 **Side Effects:**
-1. ✅ `Reservation` is created (see BL 10.1)
+1. ✅ `Reservation` is created (see BL 10.1) and returned as `ReservationResponse`
 2. ✅ Inquiry status changes to `IN_PROGRESS`
 3. 📝 **Audit Log**
 
@@ -565,6 +599,10 @@ OPEN → CLOSED (with valid reason)
 
 ## 10. Reservation Management
 
+**Reads** (`GET /api/v1/reservations`, `/{id}`, `/status/{status}`, `/client/{clientId}`, `/active`, `/expiring`): `SA`, `AD`, `SL`, `FI`
+
+> **Implementation note (motorcycles):** `ReservationRequest`/`SaleRequest` accept `motorcycleId` and the schema allows motorcycle-only sales (V25), but `ReservationServiceImpl.createReservation` and `SaleServiceImpl.createSale` currently resolve only `carId`. End-to-end motorcycle reservations and sales are therefore not yet supported; the rules below describe cars.
+
 ### 10.1 Create a Reservation
 
 **Triggered by:** `POST /api/v1/reservations`
@@ -572,8 +610,8 @@ OPEN → CLOSED (with valid reason)
 **Who can perform:** `SA`, `AD`, `SL`
 
 **Validations:**
-- ✅ **MUST** — Vehicle must be `AVAILABLE` (status check)
-- ✅ **MUST** — Vehicle must not already have an active reservation (unique constraint)
+- ✅ **MUST** — Vehicle must be `AVAILABLE` (status check; `409 CAR_NOT_AVAILABLE`)
+- ✅ **MUST** — Vehicle must not already have an active reservation (unique constraint; `409 RESERVATION_EXISTS`)
 - ✅ **MUST** — `clientId` must reference a valid client
 - ✅ **MUST** — `expiryDate` must be in the future
 - ✅ **MUST** — `depositAmount` must be ≥ 0
@@ -597,7 +635,7 @@ OPEN → CLOSED (with valid reason)
 
 **Validations:**
 - ✅ **MUST** — Reservation must be in `CONFIRMED` or `PENDING` status
-- ❌ **BLOCK** — Cannot cancel an `EXPIRED` or already `CANCELLED` reservation
+- ❌ **BLOCK** — Cannot cancel an `EXPIRED` or already `CANCELLED` reservation (`409 INVALID_RESERVATION_STATUS`)
 
 **Side Effects:**
 1. ✅ Reservation status → `CANCELLED`
@@ -611,7 +649,7 @@ OPEN → CLOSED (with valid reason)
 
 ### 10.3 Expire Reservations (Automated)
 
-**Triggered by:** Background scheduler (runs periodically — e.g., every hour)
+**Triggered by:** `ReservationExpiryScheduler` (every 5 minutes by default — `reservation.expiry.check-interval-ms`, ShedLock-guarded)
 
 **Logic:**
 - Find all reservations where `expiryDate < NOW()` and `status = CONFIRMED or PENDING`
@@ -627,7 +665,9 @@ OPEN → CLOSED (with valid reason)
 
 ### 10.4 Update Deposit Status
 
-**Who can perform:** `SA`, `AD`, `SL`, `FN`
+**Triggered by:** `PUT /api/v1/reservations/{id}/deposit-status` with body `{ "depositPaid": true }`
+
+**Who can perform:** `SA`, `AD`, `SL`, `FI`
 
 **Side Effects:**
 1. ✅ `reservation.depositPaid` is updated
@@ -638,18 +678,19 @@ OPEN → CLOSED (with valid reason)
 
 ### 10.5 Convert Reservation to Sale
 
-**Triggered by:** `POST /api/v1/reservations/{id}/convert-to-sale`
+**Triggered by:** `POST /api/v1/reservations/{id}/convert-to-sale` with optional body `{ "employeeId": 7 }`
 
 **Who can perform:** `SA`, `AD`, `SL`
 
 **Validations:**
-- ✅ **MUST** — Reservation must be in `CONFIRMED` status
-- ✅ **MUST** — `depositPaid` must be `true` before conversion is allowed
-- ✅ **MUST** — `employeeId` performing the sale must be provided and valid
+- ✅ **MUST** — Reservation must be in `CONFIRMED` status (`409 INVALID_RESERVATION_STATUS`)
+- ✅ **MUST** — `depositPaid` must be `true` before conversion is allowed (`409 DEPOSIT_NOT_PAID`)
+- ✅ **MUST** — The selling employee must exist; `employeeId` defaults to the current employee when omitted
 
 **Side Effects:** Identical to creating a sale (see BL 11.1) plus:
-1. ✅ Reservation status → `CONFIRMED` (fulfilled — or add a new `CONVERTED` status)
-2. Follows all Sale creation side effects
+1. ✅ Sale is created at the vehicle's `sellingPrice` with a default 5% commission rate, and returned as `SaleResponse`
+2. ✅ Reservation stays `CONFIRMED` (treated as fulfilled — there is no `CONVERTED` status)
+3. Follows all Sale creation side effects
 
 ---
 
@@ -660,6 +701,8 @@ OPEN → CLOSED (with valid reason)
 **Triggered by:** `POST /api/v1/sales`
 
 **Who can perform:** `SA`, `AD`, `SL`
+
+**Reads** (`GET /api/v1/sales`, `/{id}`, `/client/{id}`, `/employee/{id}`, `/date-range`, `/employee/{id}/performance`): `SA`, `AD`, `SL`, `FI`. Revenue / commission totals (`/revenue/total`, `/commission/total`): `SA`, `AD`, `FI`. `/sales/employee/{id}/performance` returns an `EmployeePerformanceResponse` scoped to that employee (optional `startDate`/`endDate`).
 
 **Validations:**
 - ✅ **MUST** — Vehicle must exist
@@ -688,7 +731,8 @@ OPEN → CLOSED (with valid reason)
 - `409 CAR_ALREADY_SOLD` — Vehicle already has a SOLD status
 - `404 CLIENT_NOT_FOUND`
 - `404 EMPLOYEE_NOT_FOUND`
-- `400 PRICE_BELOW_MINIMUM` — If sale price is below minimum price threshold
+- `409 INVALID_SALE_PRICE` / `409 INVALID_SALE_DATE` — Non-positive price or future sale date
+- `400 PRICE_BELOW_MINIMUM` — *Proposed; no minimum-price check is implemented yet*
 
 ---
 
@@ -698,7 +742,7 @@ OPEN → CLOSED (with valid reason)
 
 **Validations:**
 - ✅ **MUST** — Sale must exist
-- ❌ **BLOCK** — Changing `carId` or `motorcycleId` is not permitted once a sale is recorded
+- ❌ **BLOCK** — Changing `carId` or `motorcycleId` is not permitted once a sale is recorded (`409 IMMUTABLE_VEHICLE`)
 - ⚠️ **SHOULD** — Changing `salePrice` after the fact should require `AD` or `SA` approval and trigger re-calculation of `totalCommission`
 - 📝 **AUDIT** — Any price change must be logged with old and new values
 
@@ -712,7 +756,7 @@ OPEN → CLOSED (with valid reason)
 - ✅ **MUST** — Sale must exist
 - ⚠️ **SHOULD** — Deleting a sale should revert the vehicle status to `AVAILABLE`
 - ⚠️ **SHOULD** — Deleting a sale should decrement `client.totalPurchases`
-- ⚠️ **SHOULD** — Block if financial transactions have been settled against this sale
+- ✅ **MUST** — Blocked if financial transactions exist for the vehicle (`409 HAS_FINANCIAL_TRANSACTIONS`)
 
 **Side Effects:**
 1. ✅ Sale is deleted
@@ -728,7 +772,7 @@ OPEN → CLOSED (with valid reason)
 
 **Triggered by:** `POST /api/v1/financial-transactions` (manual) or auto-created by business events
 
-**Who can perform:** `SA`, `AD`, `FN`
+**Who can perform:** `SA`, `AD`, `FI`
 
 **Auto-Created Events:**
 | Trigger | Transaction Type | Amount |
@@ -741,7 +785,9 @@ OPEN → CLOSED (with valid reason)
 - ✅ **MUST** — `amount` must be greater than 0
 - ✅ **MUST** — `transactionDate` must not be in the future
 - ✅ **MUST** — `transactionType` must be a valid enum value
-- ⚠️ **SHOULD** — At least one of `carId` or `motorcycleId` should be set (unless it is a general overhead transaction)
+- ✅ **MUST** — `vehicleType` is always set (`CAR` or `MOTORCYCLE`); exactly one of `carId` / `motorcycleId` should be set. Since V24 `car_id` is nullable so motorcycle-only transactions can be stored; the car-XOR-motorcycle rule is enforced in the service layer (MySQL cannot add the CHECK constraint)
+- Reads (`GET /api/v1/financial-transactions/**`, including `/summary`): `SA`, `AD`, `FI`. `/summary` returns `FinancialSummaryResponse` (`totalsByType`, `salesByPaymentMethod` taken from sales, `transactionCount`)
+- ⚠️ **Known issue:** transactions have no payment-method field, so `GET /financial-transactions/payment-method/{method}` and the search `paymentMethod` filter currently fail
 
 **Side Effects:**
 1. ✅ Transaction record is persisted
@@ -752,7 +798,7 @@ OPEN → CLOSED (with valid reason)
 
 ### 12.2 Update a Financial Transaction
 
-**Who can perform:** `SA`, `FN`
+**Who can perform:** `SA`, `FI`
 
 **Validations:**
 - ✅ **MUST** — Transaction must exist
@@ -776,7 +822,7 @@ OPEN → CLOSED (with valid reason)
 
 **Triggered by:** `POST /api/v1/tasks`
 
-**Who can perform:** `SA`, `AD`, `SM` (create and assign to others); All roles (create for themselves)
+**Who can perform:** Any authenticated employee (`isAuthenticated()`). The spec intends `SA`, `AD`, `SM` to create and assign to others and other roles to create for themselves; that distinction is not enforced in code. Reassignment afterwards (`PUT /api/v1/tasks/{id}/assign {"employeeId": 7}`) is limited to `SA`, `AD`, `SM`.
 
 **Validations:**
 - ✅ **MUST** — `title` is required and must not exceed 128 characters
@@ -794,6 +840,8 @@ OPEN → CLOSED (with valid reason)
 
 ### 13.2 Update Task Status
 
+**Triggered by:** `PUT /api/v1/tasks/{id}/status` with body `{ "status": "IN_PROGRESS" }`
+
 **Who can perform:**
 
 | Status Change | Allowed Roles |
@@ -803,6 +851,8 @@ OPEN → CLOSED (with valid reason)
 | `REVIEW` → `DONE` | `AD`, `SM`, `SA` (not the assignee themselves) |
 | `REVIEW` → `IN_PROGRESS` | `AD`, `SM`, `SA` (send back for rework) |
 | Any → `DONE` | `AD`, `SM`, `SA` |
+
+> **Known gap:** these rules are only *advertised* through `allowedActions` on `GET /tasks/{id}` (assignee: `TODO → IN_PROGRESS → REVIEW`; managers `SA`/`AD`/`SM`: any status). The status endpoint itself is open to any authenticated employee and does not enforce the transitions server-side.
 
 **Side Effects:**
 1. ✅ Task status is updated
@@ -829,7 +879,15 @@ OPEN → CLOSED (with valid reason)
 **Who can perform:** `SA`, `AD`, `SM`
 
 **Validations:**
-- ❌ **BLOCK** — Cannot delete a `DONE` task that is linked to an inspection or sale (audit trail)
+- ❌ **BLOCK** — Cannot delete a `DONE` task (`409 TASK_DONE_CANNOT_DELETE`). The spec only intends to block `DONE` tasks linked to an inspection or sale, but tasks have no such links yet, so all `DONE` tasks are protected.
+
+---
+
+### 13.5 Task Board
+
+**Triggered by:** `GET /api/v1/tasks/board?assigneeId=&priority=&columnLimit=100&doneLimit=20`
+
+Returns a `TaskBoardResponse` with one column per status (`TODO`, `IN_PROGRESS`, `REVIEW`, `DONE`), per-column totals and the applied limits. `GET /api/v1/tasks/statistics` (`SA`, `AD`, `SM`) returns `TaskStatisticsResponse`.
 
 ---
 
@@ -837,21 +895,42 @@ OPEN → CLOSED (with valid reason)
 
 ### 14.1 Create an Event
 
-**Triggered by:** `POST /api/v1/events`
+**Triggered by:** `POST /api/v1/events` (update: `PUT /api/v1/events/{id}`, delete: `DELETE /api/v1/events/{id}`)
 
-**Who can perform:** `SA`, `AD`, `SM`, `SL`
+**Who can perform:** `SA`, `AD`, `SM`, `SL` (create / update / delete). Reads are open to any authenticated employee.
 
 **Validations:**
-- ✅ **MUST** — `title` and `startTime` are required
-- ✅ **MUST** — `endTime` must be after `startTime`
+- ✅ **MUST** — `type` and `startTime` are required
+- ✅ **MUST** — `endTime` must be after `startTime` (`409 INVALID_END_TIME`)
+- ✅ **MUST** — Either `carId` or `motorcycleId` must be provided (`@VehicleIdRequired`, `422` otherwise)
 - ✅ **MUST** — If `carId` is set, the car must exist; same for `motorcycleId`
-- ✅ **MUST** — Only one of `carId` or `motorcycleId` should be linked per event
+- ✅ **MUST** — Only one of `carId` or `motorcycleId` should be linked per event (`409 MULTIPLE_VEHICLES`)
+- ✅ **MUST** — If `clientId` is set, the client must exist (`404`)
+- ✅ **MUST** — `attendeeIds` holds at most 50 employee IDs, all of which must exist (`404` listing the missing IDs)
+- ✅ **MUST** — `location` ≤ 255 characters, `notes` ≤ 2000 characters
 
 **Side Effects:**
 1. ✅ Event record is persisted
-2. 🔔 **Notify Participants** — If linked to an employee or vehicle, notify relevant parties
-3. ⚠️ **Test Drive Events** — If `eventType = TEST_DRIVE`, automatically update vehicle status to `RESERVED` if not already reserved
+2. 🔔 **Notify Participants** — *Proposed; not implemented (no notification is sent to the client or attendees on create)*
+3. ✅ **Test Drive Events** — If `type = TEST_DRIVE` and a car is linked, the car status is set to `RESERVED` unless it is already `RESERVED` or `SOLD`
 4. 📝 **Audit Log**
+
+---
+
+### 14.1a Client, Attendees, Location and Notes
+
+Since migration V26 an event can carry:
+
+| Field (request) | Response | Storage | Rules |
+|-----------------|----------|---------|-------|
+| `clientId` | `clientId`, `clientName` | `events.client_id` (FK, `ON DELETE SET NULL`) | Deleting a client never fails because of past appointments; the event keeps no client |
+| `attendeeIds[]` | `attendees[{id, name}]` | `event_attendees(event_id, employee_id)` | Max 50; rows are removed when the event or the employee is deleted (`ON DELETE CASCADE`) |
+| `location` | `location` | `events.location` | Free text, ≤ 255 chars |
+| `notes` | `notes` | `events.notes` | Free text, ≤ 2000 chars |
+
+**On update:** a `null` field means "unchanged"; `attendeeIds: []` clears the attendee list.
+
+**Queries:** `GET /api/v1/events/client/{clientId}` returns the client's events and `GET /api/v1/events/employee/{employeeId}` returns the events the employee attends (both previously always returned an empty page).
 
 ---
 
@@ -864,19 +943,21 @@ OPEN → CLOSED (with valid reason)
 **Side Effects:**
 1. 🔔 **Notify Creator and Linked Employees** — Reminder notification
 
+> **Known gap:** `EventReminderScheduler` still sends reminders to all `SM`, `AD` and `SA` employees, not to the event's attendees.
+
 ---
 
 ## 15. File Management
 
 ### 15.1 Upload a File
 
-**Triggered by:** `POST /api/v1/files`
+**Triggered by:** `POST /api/v1/files/upload` (multipart field `file`); batch: `POST /api/v1/files/upload/batch`
 
 **Who can perform:** All authenticated roles (within their domain)
 
 **Validations:**
 - ✅ **MUST** — File type must be allowed: `IMAGE`, `PDF`, `EXCEL`, `CSV`, `DOCUMENT`, `OTHER`
-- ✅ **MUST** — File size must not exceed the configured maximum (10 MB for images, 20 MB for documents)
+- ✅ **MUST** — File size must not exceed the configured maximum (`file.storage.max-file-size`, 20 MB by default; the allowed extensions, MIME types and size limit are published at `GET /api/v1/meta/file-types`)
 - ✅ **MUST** — A unique UUID is generated as the file ID
 - ⚠️ **SHOULD** — Virus/malware scan for uploaded files (if scan service is available)
 
@@ -890,7 +971,9 @@ OPEN → CLOSED (with valid reason)
 
 ### 15.2 Delete a File
 
-**Who can perform:** `SA`, `AD`, or the employee who uploaded it
+**Triggered by:** `DELETE /api/v1/files/{fileId}/soft` or `DELETE /api/v1/files/{fileId}/hard`
+
+**Who can perform:** `SA`, `AD` (the spec also allowed the uploader; the endpoints are restricted to `SA`/`AD` in code). Archive / restore (`PUT /files/{fileId}/archive|restore`): `SA`, `AD`, `SM`.
 
 **Side Effects:**
 1. ✅ `FileMetadata.status` → `DELETED` (soft delete preferred)
@@ -901,7 +984,9 @@ OPEN → CLOSED (with valid reason)
 
 ### 15.3 Access File
 
-**Who can perform:** Any authenticated employee, subject to RBAC on the parent entity
+**Who can perform:** Any authenticated employee via `GET /api/v1/files/{fileId}` (JWT required), subject to RBAC on the parent entity
+
+**Signed URLs:** every `*Url` field in API responses (and `FileMetadataResponse.publicUrl`) is a signed, expiring link of the form `/api/v1/files/public/{fileId}?exp=<epoch seconds>&sig=<HMAC-SHA256>`. It works without a JWT (so it can be used in an `<img>` tag) and stays valid for at least 2 hours (TTL 2 h, 1 h time buckets). `GET /files/public/{fileId}` is public; a missing, invalid or expired signature returns `403 INVALID_FILE_SIGNATURE`.
 
 **Side Effects:**
 1. ✅ `FileAccessLog` entry is created with `accessedBy`, `accessType`, timestamp, and IP
@@ -937,18 +1022,30 @@ OPEN → CLOSED (with valid reason)
 
 ### 16.3 Add/Remove Permission from Role
 
+**Triggered by:** `POST` / `DELETE /api/v1/rbac/roles/{roleId}/permissions/{permissionId}`
+
 **Who can perform:** `SA` only
 
 **Side Effects:**
 1. ✅ Permission is added/removed from the role
-2. ⚠️ **Session Invalidation** — All active JWT tokens for employees with this role should expire (force re-login to pick up new permissions)
+2. ⚠️ **Session Invalidation** — All active JWT tokens for employees with this role should expire (force re-login to pick up new permissions). *Not implemented: there is no token revocation; changes reach the `permissions[]` list in the session on the next login.*
+
+---
+
+### 16.3a Custom Employee Permissions
+
+**Triggered by:** `POST /api/v1/rbac/employee-permissions/employees/{employeeId}` (grant), `DELETE /api/v1/rbac/employee-permissions/employees/{employeeId}/permissions/{permissionId}` (revoke)
+
+**Who can perform:** Grant / revoke: `SA` only. Reads: `SA`, `AD`. (This controller was previously open to every authenticated user.)
+
+The login / session response returns `permissions[]` as the **effective** set: role permissions plus custom employee permissions.
 3. 📝 **Audit Log**
 
 ---
 
 ### 16.4 Create a Data Scope
 
-**Triggered by:** `POST /api/v1/rbac/data-scopes`
+**Triggered by:** `POST /api/v1/rbac/employees/{employeeId}/scopes` (list: `GET /rbac/employees/{employeeId}/scopes`; read / update / delete one scope: `GET|PUT|DELETE /rbac/employees/scopes/{scopeId}`)
 
 **Who can perform:** `SA`, `AD`
 
@@ -960,6 +1057,8 @@ OPEN → CLOSED (with valid reason)
 ---
 
 ### 16.5 Grant / Revoke Resource ACL
+
+**Triggered by:** `POST /api/v1/rbac/acl/{resourceType}/{resourceId}` (grant), `DELETE /api/v1/rbac/acl/{aclId}` (revoke one), `DELETE /api/v1/rbac/acl/{resourceType}/{resourceId}` (revoke all — `SA` only)
 
 **Who can perform:** `SA`, `AD`
 
@@ -997,61 +1096,74 @@ Notifications are created by business events listed throughout this document. Ea
 
 ### 17.3 Mark Notification as Read
 
-**Who can perform:** The notification recipient only (and `SA` for admin view)
+**Who can perform:** The notification recipient only (and `SA`/`AD` for admin view)
+
+The current user's notifications are addressed through `/api/v1/notifications/me` (paged list), `/me/unread-count`, `/me/stats` and `PUT /me/read-all`; the recipient comes from the JWT. The older `/notifications/recipient/{type}/{id}/**` paths remain for admin tooling but are self-or-admin (403 otherwise).
+
+---
+
+### 17.4 Real-time Delivery (SSE)
+
+1. Client calls `POST /api/v1/notifications/stream-ticket` → `{ ticket, expiresAt }` (single-use, valid 60 s).
+2. Client opens `GET /api/v1/notifications/stream/me?ticket=…` with a native `EventSource` (no `Authorization` header needed). Tickets are refused for inactive employees.
+3. The stream sends a `connected` event, then a `notification` event per delivered notification, plus a `:heartbeat` comment every 25 s.
+
+Preferences for the current user: `GET` / `PUT /api/v1/notifications/preferences/me`.
 
 ---
 
 ## Status Transition Rules
 
+These are the rules enforced by the services and advertised to clients through `allowedActions` on the detail endpoints.
+
 ### Car / Motorcycle Status Transitions
 
-```
-AVAILABLE  ──────────────────────────────────────────────────────────────┐
-    │                                                                     │
-    ├──[ Inspection scheduled ]──► UNDER_INSPECTION ──[ Pass ]──► AVAILABLE
-    │                                                                     │
-    ├──[ Reservation created ]──► RESERVED ──────────[ Sale created ]──► SOLD
-    │                          └──[ Cancelled/Expired ]──► AVAILABLE     │
-    │                                                                     │
-    ├──[ Vehicle movement ]──► IN_TRANSIT ──[ Arrived ]──► AVAILABLE      │
-    │                                                                     │
-    └──[ Maintenance ]──► MAINTENANCE ──[ Fixed ]──► AVAILABLE            │
-                                                                          │
-                                              SOLD (terminal — no exit) ◄─┘
-```
+![Vehicle status state machine](images/vehicle-status-fsm.png)
 
-**Key Rules:**
-- `SOLD` is a **terminal state** — a sold vehicle cannot change status without deleting the sale
-- `RESERVED` → `AVAILABLE` only happens on reservation **cancel** or **expiry**
-- `RESERVED` → `SOLD` only happens via **Sale creation**
-
----
-
-### Reservation Status Transitions
-
-```
-PENDING ──► CONFIRMED ──► (converted) SOLD
-                       └──[ Cancel ]──► CANCELLED
-                       └──[ Expire ]──► EXPIRED
-```
+- **Car statuses:** `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE`. There is no `UNDER_INSPECTION` or `IN_TRANSIT`.
+- **Motorcycle statuses:** `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE`, `INSPECTION_PENDING`, `ON_HOLD`, `DAMAGED`, `TRANSFER_PENDING`, `EXPORTED`.
+- **Manual changes** (`PUT /{cars|motorcycles}/{id}/status`, roles `SA`, `AD`, `SM`): cars only `AVAILABLE` ⇄ `MAINTENANCE`; motorcycles may move between any statuses other than `RESERVED` / `SOLD`. No manual change is offered while the vehicle is `RESERVED`.
+- `AVAILABLE` → `RESERVED` only via **reservation creation** (or inquiry conversion); a `TEST_DRIVE` event also reserves a linked car.
+- `RESERVED` → `AVAILABLE` only on reservation **cancel** or **expiry**.
+- → `SOLD` only via **sale creation** (or reservation conversion); setting `SOLD` on the status endpoint → `409 INVALID_STATUS_TRANSITION`.
+- `MAINTENANCE` → `RESERVED` is blocked.
+- `SOLD` is a **terminal state**: the vehicle is read-only (empty `allowedActions`) and its status cannot change unless the sale is deleted (`SA` only), which reverts it to `AVAILABLE`.
 
 ---
 
 ### Inquiry Status Transitions
 
-```
-OPEN ──► IN_PROGRESS ──► RESPONDED ──► CLOSED
-OPEN ──────────────────────────────► CLOSED
-```
+![Inquiry status state machine](images/inquiry-status-fsm.png)
+
+- `OPEN` → `IN_PROGRESS` | `CLOSED`
+- `IN_PROGRESS` → `RESPONDED` | `CLOSED`
+- `RESPONDED` → `CLOSED`
+- `CLOSED` is terminal; anything else → `409 INVALID_STATUS_TRANSITION`.
+- `RESPONDED` requires response text.
+- Converting to a reservation requires `OPEN` or `IN_PROGRESS` and an `AVAILABLE` vehicle; the inquiry becomes `IN_PROGRESS`.
+
+---
+
+### Reservation Status Transitions
+
+![Reservation status state machine](images/reservation-status-fsm.png)
+
+- Statuses: `PENDING`, `CONFIRMED`, `EXPIRED`, `CANCELLED`. New reservations are created directly as `CONFIRMED`.
+- `PENDING` / `CONFIRMED` → `CANCELLED` via `POST /reservations/{id}/cancel`; → `EXPIRED` via the expiry scheduler. Both release the vehicle back to `AVAILABLE`.
+- Convert to sale requires `CONFIRMED` **and** `depositPaid = true`; the reservation stays `CONFIRMED` (fulfilled) and the vehicle becomes `SOLD`.
+- `EXPIRED` and `CANCELLED` are terminal.
 
 ---
 
 ### Task Status Transitions
 
-```
-TODO ──► IN_PROGRESS ──► REVIEW ──► DONE
-                    └──────────────────────[ send back ]──► IN_PROGRESS
-```
+![Task status state machine](images/task-status-fsm.png)
+
+- Statuses: `TODO`, `IN_PROGRESS`, `REVIEW`, `DONE`.
+- The **assignee** may move `TODO` → `IN_PROGRESS` → `REVIEW`.
+- **Managers** (`SA`, `AD`, `SM`) may move a task to any status (including `REVIEW` → `DONE` and sending `REVIEW` back to `IN_PROGRESS`).
+- `DONE` tasks cannot be deleted.
+- **Known gap:** these rules are advertised via `allowedActions` only; the status endpoint does not enforce them server-side.
 
 ---
 
@@ -1059,9 +1171,12 @@ TODO ──► IN_PROGRESS ──► REVIEW ──► DONE
 
 ### Authentication & Authorization
 
-- 🔒 Every API call (except `/auth/login`) must include a valid JWT Bearer token
-- 🔒 Token must not be expired; return `401 UNAUTHORIZED` if expired
-- 🔒 Role checks run before business logic; return `403 FORBIDDEN` if role is insufficient
+- 🔒 Every API call must include a valid JWT Bearer token, except the public endpoints: `POST /auth/login`, `GET /auth/validate-session`, signed file links (`GET /files/public/{fileId}?exp&sig`) and the SSE stream opened with a one-time ticket (`GET /notifications/stream/me?ticket=…`)
+- 🔒 Login failures return a generic `401 AUTHENTICATION_FAILED` for both unknown email and wrong password (no user enumeration); valid credentials on an `INACTIVE` / `SUSPENDED` account return `403 ACCOUNT_INACTIVE`
+- 🔒 Tokens are HS256 JWTs valid for 24 h with no refresh token; a missing, expired or invalid token returns `401 AUTHENTICATION_REQUIRED` (`/auth/me` returns `SESSION_EXPIRED`; `/auth/validate-session` answers 200 with `errorCode: TOKEN_EXPIRED`)
+- 🔒 Role checks (`@PreAuthorize`) run before business logic; return `403 ACCESS_DENIED` if role is insufficient
+- 🔒 Employees manage their own account via `PUT /auth/me/password` (`409 INVALID_CURRENT_PASSWORD` / `PASSWORD_UNCHANGED`) and `PUT /auth/me/profile` (name, phone, profile image). Email, position, roles and status are admin-only
+- ⚠️ **Known gap:** the JWT filter does not re-check employee status, and a password change does not revoke existing tokens — both take effect only when the token expires
 - 🔒 Data scope checks filter which records the employee may see, applied at the repository query level
 - 🔒 Resource ACL overrides role-based checks for specific records (per the RBAC hierarchy)
 - 🔒 `SUPER_ADMIN` bypasses all role and scope checks
@@ -1086,7 +1201,7 @@ TODO ──► IN_PROGRESS ──► REVIEW ──► DONE
 
 ### Cache Invalidation
 
-Caches must be invalidated on any write that affects the cached data:
+Caches must be invalidated on any write that affects the cached data. *In the current code `@Cacheable` is applied only to the dashboard endpoints (`DashboardServiceImpl`); the other keys below describe the intended scheme.*
 
 | Cache Key Pattern | Invalidated When |
 |-------------------|-----------------|
@@ -1096,6 +1211,21 @@ Caches must be invalidated on any write that affects the cached data:
 | `location:{id}:count` | Vehicle added/moved/sold at that location |
 | `dashboard:*` | Any sale, reservation, or inventory change |
 | `employee:{id}:permissions` | Role or permission change |
+
+---
+
+### Dates and Time Zones
+
+- ✅ All timestamps are stored and processed in UTC (JVM default time zone and `hibernate.jdbc.time_zone` pinned to UTC)
+- ✅ API responses serialize date-times as ISO-8601 with `Z` (`2026-12-04T10:15:30Z`); inputs may use `Z`, any offset (converted to UTC) or no offset (treated as UTC)
+- `LocalDate` fields stay `yyyy-MM-dd`
+
+---
+
+### Pagination and Sorting
+
+- ✅ All lists use `page` (0-based), `size` (default 20, capped at 100) and repeatable `sort=field,asc|desc`; an unknown sort field returns `400 INVALID_SORT_FIELD`
+- ✅ Lists return `PageResponse { content, pageNumber, pageSize, totalElements, totalPages, first, last }`
 
 ---
 
@@ -1128,5 +1258,5 @@ The following entities should prefer soft-delete (status change) over hard-delet
 *This document should be reviewed and updated whenever new features are added or existing business rules are modified.*
 
 **Document Owner:** WheelShift Pro Development Team  
-**Version:** 1.0  
-**Last Updated:** March 26, 2026
+**Version:** 1.1  
+**Last Updated:** December 4, 2026

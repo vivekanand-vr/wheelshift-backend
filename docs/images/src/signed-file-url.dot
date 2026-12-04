@@ -1,0 +1,22 @@
+digraph SignedFileUrl {
+  graph [label="File upload & signed-URL access (FileUrlSigner, HMAC-SHA256)", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.5, ranksep=0.55, bgcolor=white];
+  node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=12, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.22,0.1"];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  up    [label="POST /api/v1/files/upload (multipart, JWT)\nvalidate FileType (extension, MIME, max size)", fillcolor="#dbeafe"];
+  store [label="Store bytes (local disk / S3)\nFileMetadata (fileId UUID, ACTIVE)", shape=folder, fillcolor="#e2e8f0"];
+  ent   [label="Entity form saves file IDs\nprimaryImageId · galleryImageIds[] · documentFileIds[]", fillcolor="#dbeafe"];
+  map   [label="Mapper builds *Url fields per response\nexp = end of hour bucket + 2 h\nsig = HMAC(secret, fileId:exp)", fillcolor="#dcfce7"];
+  url   [label="…/api/v1/files/public/{fileId}?exp=1767229200&sig=Xk3…", shape=note, fillcolor="#fff7ed", color="#c2410c"];
+  img   [label="<img src=…>  (no Authorization header)", shape=oval, fillcolor="#e0e7ff"];
+  ver   [label="exp ≥ now and\nsignature matches?\n(constant-time)", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  ok    [label="200 file bytes\nCache-Control: private, max-age=3600\nX-Content-Type-Options: nosniff", shape=note, fillcolor="#dcfce7"];
+  bad   [label="403 INVALID_FILE_SIGNATURE", shape=note, fillcolor="#fee2e2", color="#b91c1c"];
+
+  up -> store -> ent -> map -> url -> img -> ver;
+  ver -> ok [label=" yes"];
+  ver -> bad [label=" no"];
+
+  note [shape=note, fillcolor="#f8fafc", fontsize=10, label="Same URL within an hour → browser/CDN cache friendly.\nValid ≥ 2 h, longer than any Redis cache TTL (≤ 1 h).\nSecret: FILE_URL_SIGNING_SECRET (defaults to JWT secret)."];
+  {rank=same; map; note}
+}

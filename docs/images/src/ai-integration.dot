@@ -1,0 +1,21 @@
+digraph AiIntegration {
+  graph [label="AI service integration — graceful degradation", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.55, ranksep=0.55, bgcolor=white];
+  node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=12, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.22,0.1"];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  fe   [label="Frontend\nvehicle detail · lead list", shape=oval, fillcolor="#e0e7ff"];
+  ctrl [label="GET /recommendations/{cars|motorcycles}/{id}/similar?limit=1..20\nGET /lead-scoring/inquiries/{id}\nPOST /lead-scoring/inquiries/batch  (≤ 50 ids)", fillcolor="#dbeafe"];
+  svc  [label="RecommendationService / LeadScoringService\nenrich with DB data (names, prices, signed image URLs)", fillcolor="#dcfce7"];
+  en   [label="ai.service.enabled?", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  cli  [label="AI client (WebClient)\nX-API-Key · 3 s timeout", fillcolor="#dbeafe"];
+  ai   [label="WheelShift AI (FastAPI)\nhybrid similarity · lead scoring model", fillcolor="#fae8ff"];
+  ok   [label="200  similaritiesAvailable / aiAvailable = true\nscores, Hot / Warm / Cold, breakdown", shape=note, fillcolor="#dcfce7"];
+  fb   [label="200  similaritiesAvailable / aiAvailable = false\nempty results — never an error", shape=note, fillcolor="#fff7ed", color="#c2410c"];
+
+  fe -> ctrl -> svc -> en;
+  en -> cli [label=" yes"];
+  en -> fb [label=" no"];
+  cli -> ai [label=" HTTP"];
+  ai -> ok [label=" response"];
+  cli -> fb [label=" timeout / 5xx / connection error", style=dashed];
+}

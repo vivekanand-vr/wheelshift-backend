@@ -1,0 +1,26 @@
+digraph InquiryStatus {
+  graph [label="Inquiry (lead) state machine   (notation:  event [guard] / action)", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.6, ranksep=0.7, bgcolor=white];
+  node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=12, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.25,0.12"];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  start [shape=circle, label="", width=0.22, style=filled, fillcolor="#111827", color="#475569"];
+  end   [shape=doublecircle, label="", width=0.16, style=filled, fillcolor="#111827", color="#475569"];
+
+  OPEN        [label="OPEN\nentry / notify sales team"];
+  IN_PROGRESS [label="IN_PROGRESS", fillcolor="#dbeafe"];
+  RESPONDED   [label="RESPONDED", fillcolor="#fef3c7"];
+  CLOSED      [label="CLOSED  (terminal)", fillcolor="#dcfce7"];
+  RESV        [label="Reservation created\n(see reservation FSM)", shape=box, style="rounded,dashed", fillcolor=white];
+
+  start -> OPEN [label=" POST /inquiries [client ACTIVE, car XOR motorcycle]"];
+  OPEN -> IN_PROGRESS [label=" PUT /status {IN_PROGRESS}"];
+  OPEN -> CLOSED [label=" PUT /status {CLOSED}"];
+  IN_PROGRESS -> RESPONDED [label=" PUT /status {RESPONDED}\n[response text present]"];
+  IN_PROGRESS -> CLOSED [label=" PUT /status {CLOSED}"];
+  RESPONDED -> CLOSED [label=" PUT /status {CLOSED}"];
+  OPEN -> RESV [label=" convert-to-reservation {depositAmount}\n[vehicle AVAILABLE, deposit > 0]\n/ inquiry → IN_PROGRESS", style=dashed];
+  IN_PROGRESS -> RESV [style=dashed];
+  CLOSED -> end;
+
+  OPEN -> OPEN [label=" assign {employeeId}\n/ notify assignee"];
+}

@@ -25,16 +25,22 @@ and development workflow.
 
 ### Request Lifecycle
 
+![Request pipeline: filter chain, method security and error mapping](docs/images/request-pipeline.png)
+
 ```
   HTTP Client
       │
       ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│  Spring Security Filter Chain                                   │
+│  Servlet / Spring Security Filter Chain                         │
 │                                                                 │
 │   RequestCorrelationFilter  ──► injects X-Request-Id into MDC  │
 │           │                                                     │
+│   SortParameterFilter  ──► ?sort= into SortContextHolder       │
+│           │                                                     │
 │   JwtAuthenticationFilter  ──► validates Bearer token          │
+│           │                    (or one-time SSE ?ticket= on     │
+│           │                     /notifications/stream/me only)  │
 │           │                                                     │
 │   CommonsRequestLoggingFilter ──► logs request (dev only)      │
 └───────────────────┬─────────────────────────────────────────────┘
@@ -43,7 +49,9 @@ and development workflow.
           ┌─────────────────┐
           │   Controller    │  @RestController  /api/v1/{resource}
           │                 │  @PreAuthorize — method-level RBAC
+          │                 │  returns ApiResponse<T> / PageResponse<T>
           └────────┬────────┘
+                   │  (any exception ──► GlobalExceptionHandler ──► ErrorResponse)
                    │  DTO (Request)
                    ▼
           ┌─────────────────┐
@@ -83,11 +91,18 @@ and development workflow.
 
   Caching layer (Redis):
   ┌──────────────────────────────────────────────┐
-  │  @Cacheable / @CacheEvict on ServiceImpl     │
+  │  @Cacheable on ServiceImpl (today: only the  │
+  │    5 dashboards in DashboardServiceImpl)     │
   │  CacheInvalidationService for manual evict   │
   │  RedisConfig — named TTL regions             │
   └──────────────────────────────────────────────┘
+
+  Other Redis uses: SSE tickets (sse:ticket:*, 60 s, GETDEL),
+  notification Pub/Sub fan-out to SSE (notification:*:*), ShedLock.
+  Notifications flow: NotificationJob ──► Kafka ──► consumer ──► Redis Pub/Sub ──► SSE.
 ```
+
+See [docs/caching/REDIS_CACHING_GUIDE.md](docs/caching/REDIS_CACHING_GUIDE.md) for what is and is not cached.
 
 ### Technology Stack
 
@@ -101,6 +116,8 @@ and development workflow.
 │ Persistence     │ Spring Data JPA, Hibernate, MySQL 8    │
 │ Schema          │ Flyway (versioned migrations)          │
 │ Caching         │ Redis 7 (Spring Cache abstraction)     │
+│ Messaging       │ Kafka (notifications) + Redis Pub/Sub  │
+│ Real-time       │ Server-Sent Events (SSE)               │
 │ Mapping         │ MapStruct 1.5 + Lombok                 │
 │ Scheduling      │ @Scheduled + ShedLock (Redis lock)     │
 │ Observability   │ Spring Actuator, Micrometer/Prometheus │
@@ -129,18 +146,26 @@ wheelshift-backend/
 │   │   │   │
 │   │   │   ├── WheelShiftProApplication.java
 │   │   │   │
+│   │   │   ├── client/              ← outbound HTTP clients (AIServiceClient)
+│   │   │   │
 │   │   │   ├── config/              ← Spring @Configuration classes
+│   │   │   │   ├── AIServiceConfig.java
 │   │   │   │   ├── AsyncConfig.java
-│   │   │   │   ├── CorsConfig.java
+│   │   │   │   ├── CorsConfig.java          ← cors.allowed-origins
 │   │   │   │   ├── HttpLoggingConfig.java
-│   │   │   │   ├── JacksonConfig.java
+│   │   │   │   ├── JacksonConfig.java       ← Jackson 2 (SSE, security handlers)
 │   │   │   │   ├── JpaAuditingConfig.java
+│   │   │   │   ├── KafkaConfig.java
 │   │   │   │   ├── OpenApiConfig.java
 │   │   │   │   ├── RedisConfig.java
 │   │   │   │   ├── SecurityConfig.java
-│   │   │   │   └── ShedLockConfig.java
+│   │   │   │   ├── ShedLockConfig.java
+│   │   │   │   ├── SortParameterFilter.java ← ?sort= → SortContextHolder
+│   │   │   │   └── UtcDateTimeJacksonConfig.java ← API dates as UTC "…Z"
 │   │   │   │
 │   │   │   ├── controller/          ← REST controllers (@RestController)
+│   │   │   │   ├── ActionParams.java  ← helper: JSON action body vs deprecated query param
+│   │   │   │   ├── AuditLogController.java
 │   │   │   │   ├── AuthController.java
 │   │   │   │   ├── CarController.java
 │   │   │   │   ├── CarInspectionController.java
@@ -152,9 +177,12 @@ wheelshift-backend/
 │   │   │   │   ├── FileStorageController.java
 │   │   │   │   ├── FinancialTransactionController.java
 │   │   │   │   ├── InquiryController.java
+│   │   │   │   ├── LeadScoringController.java
+│   │   │   │   ├── MetaController.java        ← /meta/enums, /meta/file-types
 │   │   │   │   ├── MotorcycleController.java
 │   │   │   │   ├── MotorcycleInspectionController.java
 │   │   │   │   ├── MotorcycleModelController.java
+│   │   │   │   ├── RecommendationController.java
 │   │   │   │   ├── ReservationController.java
 │   │   │   │   ├── SaleController.java
 │   │   │   │   ├── StorageLocationController.java
@@ -173,10 +201,14 @@ wheelshift-backend/
 │   │   │   │
 │   │   │   ├── dto/
 │   │   │   │   ├── request/         ← inbound payloads (validated)
+│   │   │   │   │   ├── action/      ← action-endpoint bodies (status, move, assign, …)
 │   │   │   │   │   ├── notifications/
 │   │   │   │   │   └── rbac/
 │   │   │   │   └── response/        ← outbound payloads (never expose entities)
+│   │   │   │       ├── ApiResponse.java   ← envelope for every JSON endpoint
+│   │   │   │       ├── PageResponse.java  ← envelope payload for every list
 │   │   │   │       ├── dashboard/
+│   │   │   │       ├── meta/
 │   │   │   │       ├── notifications/
 │   │   │   │       └── rbac/
 │   │   │   │
@@ -194,13 +226,17 @@ wheelshift-backend/
 │   │   │   ├── mapper/              ← MapStruct interfaces (never write impl)
 │   │   │   │   └── rbac/
 │   │   │   │
+│   │   │   ├── messaging/           ← Kafka producer/consumer for notification jobs
+│   │   │   │
+│   │   │   ├── notification/        ← Redis Pub/Sub listener + SSE emitter manager
+│   │   │   │
 │   │   │   ├── repository/          ← Spring Data JPA interfaces only
 │   │   │   │   ├── notifications/
 │   │   │   │   └── rbac/
 │   │   │   │
 │   │   │   ├── scheduler/           ← @Scheduled jobs (always use @SchedulerLock)
 │   │   │   │
-│   │   │   ├── security/            ← JWT, UserDetails, filters
+│   │   │   ├── security/            ← JWT, UserDetails, filters, CurrentEmployee helper
 │   │   │   │
 │   │   │   ├── service/             ← interfaces only (one per domain)
 │   │   │   │   ├── impl/            ← @Service implementations
@@ -209,7 +245,8 @@ wheelshift-backend/
 │   │   │   │   ├── notifications/
 │   │   │   │   └── rbac/
 │   │   │   │
-│   │   │   ├── utils/               ← stateless helper utilities
+│   │   │   ├── utils/               ← stateless helpers (PageRequests, SortContextHolder,
+│   │   │   │                           FileUrlSigner, FileUrlBuilder)
 │   │   │   └── validation/          ← custom @Constraint annotations + validators
 │   │   │
 │   │   └── resources/
@@ -219,17 +256,21 @@ wheelshift-backend/
 │   │       ├── application-test.properties     ← test profile
 │   │       ├── logback-spring.xml              ← logging config
 │   │       ├── db/
-│   │       │   ├── migration/   ← V{n}__{Description}.sql  (Flyway-managed)
-│   │       │   └── rollbacks/   ← rollback_{Vn}.sql        (manual, documented)
+│   │       │   ├── migration/   ← V{n}__{Description}.sql  (Flyway-managed; latest V26)
+│   │       │   └── rollbacks/   ← rollback_V{n}.sql        (manual, documented)
 │   │       ├── META-INF/
 │   │       │   └── additional-spring-configuration-metadata.json
 │   │       └── templates/error/   ← Thymeleaf error pages
 │   │
 │   └── test/java/com/wheelshiftpro/
 │       ├── ArchitectureRulesTest.java   ← ArchUnit layer rules (run on every build)
-│       └── WheelShiftProApplicationTests.java
+│       └── config/ controller/ scheduler/ security/ service/ utils/   ← unit/slice tests
+│
+├── scripts/
+│   └── export-openapi.sh        ← writes docs/api/openapi.json
 │
 └── docs/                        ← architecture and feature documentation
+    └── images/                  ← diagrams (*.png, rendered with Graphviz)
 ```
 
 ---
@@ -322,6 +363,8 @@ A violation is a **build failure** — fix the code, never suppress the test.
 ├── auth/                    AuthController
 │   ├── POST /login
 │   ├── GET  /me
+│   ├── PUT  /me/password
+│   ├── PUT  /me/profile
 │   ├── GET  /validate-session
 │   └── POST /logout
 │
@@ -340,9 +383,14 @@ A violation is a **build failure** — fix the code, never suppress the test.
 ├── tasks/                   TaskController
 ├── events/                  EventController
 ├── inquiries/               InquiryController
-├── files/                   FileStorageController
+├── files/                   FileStorageController  (GET /files/public/{id}?exp&sig is public)
+├── meta/                    MetaController         (/enums, /file-types)
+├── audit-logs/              AuditLogController
+├── lead-scoring/            LeadScoringController
+├── recommendations/         RecommendationController
 │
 ├── dashboard/               DashboardController
+│   ├── GET /me              (role auto-detected)
 │   ├── GET /admin
 │   ├── GET /sales
 │   ├── GET /inspector
@@ -360,8 +408,11 @@ A violation is a **build failure** — fix the code, never suppress the test.
     ├── EmployeeRoleController       /api/v1/rbac/employees/{id}/roles
     ├── EmployeePermissionController /api/v1/rbac/employee-permissions
     ├── ResourceACLController        /api/v1/rbac/acl
-    └── DataScopeController          /api/v1/rbac/employees/{id}/scope
+    └── DataScopeController          /api/v1/rbac/employees/{employeeId}/scopes
+                                     /api/v1/rbac/employees/scopes/{scopeId}
 ```
+
+OpenAPI JSON is served at `/api-docs` (Swagger UI at `/swagger-ui.html`); export a snapshot with `scripts/export-openapi.sh` or `mvn -Popenapi -DskipTests verify` → `docs/api/openapi.json`.
 
 ---
 
@@ -374,7 +425,7 @@ The checklist below uses a hypothetical **`ServiceRecord`** feature as the runni
 Create the next versioned script in `src/main/resources/db/migration/`:
 
 ```sql
--- File: V17__Add_Service_Records_Table.sql
+-- File: V27__Add_Service_Records_Table.sql   (latest existing migration is V26)
 CREATE TABLE service_records (
     id             BIGINT       NOT NULL AUTO_INCREMENT,
     car_id         BIGINT       NOT NULL,
@@ -394,7 +445,8 @@ Rules:
 - File name: `V{next_number}__{Description_In_Title_Case}.sql` (double underscore)
 - **Never modify** an existing migration — create a new one instead
 - Always include `created_at` / `updated_at` columns if the entity will extend `BaseEntity`
-- Add a matching rollback in `db/rollbacks/rollback_V17.sql`
+- Add a matching rollback in `db/rollbacks/rollback_V27.sql`
+- `DATETIME` columns hold **UTC** (JVM TZ and `hibernate.jdbc.time_zone` are pinned to UTC)
 
 ### Step 2 — Entity
 
@@ -507,6 +559,9 @@ Rules:
 - Keep requests and responses in separate classes — they often diverge over time
 - Never return entity classes directly from controllers
 - Sub-system DTOs go in their respective sub-package (e.g., `dto/request/notifications/`)
+- Action endpoints (status change, move, assign, …) take a **JSON request DTO** from `dto/request/action/` (`StatusUpdateRequest<S>`, `MoveVehicleRequest`, `AssignEmployeeRequest`, `DepositStatusRequest`, `ConvertToSaleRequest`, `ConvertInquiryToReservationRequest`) — reuse these, or add a new one there; do not add new query-param-only actions
+- `LocalDateTime` fields are **UTC** and serialized as ISO-8601 with `Z` (`2026-12-04T10:15:30Z`, via `UtcDateTimeJacksonConfig`); never convert to local time on the server
+- Statistics/aggregate endpoints return a typed response DTO, never `ApiResponse<Object>` or a raw `Map`
 
 ### Step 6 — Mapper
 
@@ -548,6 +603,7 @@ public interface ServiceRecordService {
     ServiceRecordResponse getServiceRecordById(Long id);
     PageResponse<ServiceRecordResponse> getServiceRecordsByCarId(Long carId, int page, int size);
     ServiceRecordResponse updateServiceRecord(Long id, ServiceRecordRequest request);
+    void updateStatus(Long id, ServiceRecordStatus status);
     void deleteServiceRecord(Long id);
 }
 ```
@@ -590,11 +646,22 @@ public class ServiceRecordServiceImpl implements ServiceRecordService {
                 .orElseThrow(() -> new ResourceNotFoundException("ServiceRecord", "id", id)));
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<ServiceRecordResponse> getServiceRecordsByCarId(Long carId, int page, int size) {
+        // PageRequests applies the client's ?sort=…, caps size at 100, else uses the default sort
+        Pageable pageable = PageRequests.of(page, size, Sort.by("serviceDate").descending());
+        return PageResponse.from(repository.findByCarId(carId, pageable).map(mapper::toResponse));
+    }
+
     // ... remaining methods
 }
 ```
 
 Rules:
+- Paginated (client-facing) methods **must** build their `Pageable` with `utils/PageRequests.of(page, size, defaultSort)` — never `PageRequest.of(...)` directly. This is what makes the global `sort=field,asc|desc` parameter work (`SortParameterFilter` → `SortContextHolder`), enforces the 100-row cap and maps unknown fields to 400 `INVALID_SORT_FIELD`. (`PageRequest.of(0, n)` is only acceptable for internal fixed "top N" queries that are not exposed as a pageable list.)
+- List results are returned as `PageResponse<T>` (`PageResponse.from(page)`), never Spring's `Page<T>`
+- Use `security/CurrentEmployee` (`get()`, `require()`, `requireId()`, `isAdmin()`, `assertSelfOrAdmin(...)`) to obtain the current user — don't parse the JWT or pass the caller's id from the client
 - Class name **must** end with `Impl` (enforced by ArchUnit)
 - Use `@Transactional(readOnly = true)` on read methods — improves DB performance
 - Always log creates/updates at `INFO`, reads at `DEBUG`
@@ -617,27 +684,49 @@ public class ServiceRecordController {
     private final ServiceRecordService serviceRecordService;  // ← inject interface, not impl
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('ADMIN', 'STORE_MANAGER')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
     @Operation(summary = "Create service record")
-    public ResponseEntity<ServiceRecordResponse> create(
+    public ResponseEntity<ApiResponse<ServiceRecordResponse>> create(
             @Valid @RequestBody ServiceRecordRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(serviceRecordService.createServiceRecord(request));
+                .body(ApiResponse.success("Service record created successfully",
+                        serviceRecordService.createServiceRecord(request)));
     }
 
     @GetMapping("/{id}")
+    @PreAuthorize("isAuthenticated()")
     @Operation(summary = "Get service record by ID")
-    public ResponseEntity<ServiceRecordResponse> getById(@PathVariable Long id) {
-        return ResponseEntity.ok(serviceRecordService.getServiceRecordById(id));
+    public ResponseEntity<ApiResponse<ServiceRecordResponse>> getById(@PathVariable Long id) {
+        return ResponseEntity.ok(ApiResponse.success(serviceRecordService.getServiceRecordById(id)));
     }
 
     @GetMapping("/car/{carId}")
+    @PreAuthorize("isAuthenticated()")
     @Operation(summary = "Get all service records for a car")
-    public ResponseEntity<PageResponse<ServiceRecordResponse>> getByCarId(
+    public ResponseEntity<ApiResponse<PageResponse<ServiceRecordResponse>>> getByCarId(
             @PathVariable Long carId,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
-        return ResponseEntity.ok(serviceRecordService.getServiceRecordsByCarId(carId, page, size));
+            @RequestParam(defaultValue = "20") int size) {   // ?sort= is picked up automatically
+        return ResponseEntity.ok(ApiResponse.success(
+                serviceRecordService.getServiceRecordsByCarId(carId, page, size)));
+    }
+
+    @PutMapping("/{id}/status")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
+    @Operation(summary = "Change service record status")
+    public ResponseEntity<ApiResponse<Void>> updateStatus(
+            @PathVariable Long id,
+            @Valid @RequestBody StatusUpdateRequest<ServiceRecordStatus> body) {  // {"status": "…"}
+        serviceRecordService.updateStatus(id, body.getStatus());
+        return ResponseEntity.ok(ApiResponse.<Void>success("Status updated successfully", null));
+    }
+
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @Operation(summary = "Delete service record")
+    public ResponseEntity<ApiResponse<Void>> delete(@PathVariable Long id) {
+        serviceRecordService.deleteServiceRecord(id);
+        return ResponseEntity.ok(ApiResponse.<Void>success("Service record deleted successfully", null));
     }
 }
 ```
@@ -646,8 +735,11 @@ Rules:
 - Class name **must** end with `Controller` (enforced by ArchUnit)
 - Always inject the **interface**, never the `Impl` class
 - Use `@Valid` on all `@RequestBody` parameters
-- Use `@PreAuthorize` for method-level access control — see [roles below](#7-security--rbac)
-- Return `ResponseEntity` with the correct HTTP status (201 for create, 200 for read, 204 for delete)
+- **Every endpoint needs `@PreAuthorize`** (use `isAuthenticated()` for "any logged-in employee") — see [roles below](#7-security--rbac)
+- **Every JSON endpoint returns `ApiResponse<T>`** (`{success, message, data, timestamp}`); list endpoints return `ApiResponse<PageResponse<T>>`
+- Status codes: 201 for create, 200 for read/update/actions, and **200 with `ApiResponse<Void>` for deletes** — never 204 No Content
+- Action endpoints take a JSON body DTO from `dto/request/action/` (existing legacy query params are kept only for backward compatibility via `ActionParams`)
+- Errors are not wrapped in `ApiResponse` — throw an exception and let `GlobalExceptionHandler` render `ErrorResponse`
 - Add `@Tag` and `@Operation` for Swagger documentation
 
 ### Full Checklist Summary
@@ -665,6 +757,9 @@ New feature checklist:
   [ ] {Domain}Service.java     in service/          (interface)
   [ ] {Domain}ServiceImpl.java in service/impl/     (ends with Impl)
   [ ] {Domain}Controller.java  in controller/       (ends with Controller)
+  [ ] @PreAuthorize on every endpoint; ApiResponse<T> / PageResponse<T> responses
+  [ ] Paginated services use PageRequests.of(page, size, defaultSort)
+  [ ] Docs updated; new diagrams as docs/images/*.png
 ```
 
 ---
@@ -684,7 +779,8 @@ Examples:
 ```
 V1__Initial_Schema.sql
 V4__Add_RBAC_Tables.sql
-V17__Add_Service_Records_Table.sql   ← next one
+V26__Add_Event_Client_Attendees_Location_Notes.sql   ← latest
+V27__Add_Service_Records_Table.sql                    ← next one
 ```
 
 ### Rules
@@ -692,8 +788,11 @@ V17__Add_Service_Records_Table.sql   ← next one
 1. **Never modify** a committed migration. Flyway checksums every file — a change causes startup failure.
 2. Create a **new migration** for any schema change (add a column → new `ALTER TABLE` script).
 3. Migrations run **automatically** on application startup in all environments.
-4. Write a matching `db/rollbacks/rollback_V{n}.sql` for destructive migrations so rollback steps are documented.
+4. Write a matching `db/rollbacks/rollback_V{n}.sql` for every new migration (mandatory for destructive ones) so rollback steps are documented. Existing rollbacks: `rollback_V9.sql`, `rollback_V15.sql`, `rollback_V26.sql`.
 5. Test migrations locally by starting the app with Docker Compose — the DB is fresh on first run.
+6. Store timestamps as UTC — no timezone conversion in SQL defaults or triggers.
+
+The latest migration is **`V26__Add_Event_Client_Attendees_Location_Notes.sql`** (events `client_id`/`location`/`notes` + `event_attendees`); V24 and V25 made `financial_transactions.car_id` and `sales.car_id` nullable.
 
 ### Seed Data
 
@@ -734,7 +833,12 @@ FINANCE        // financial reporting
 
 ### Using `@PreAuthorize` on Controllers
 
+Every controller method must carry `@PreAuthorize` (method security is the only RBAC gate; the filter chain only authenticates). Roles have the `ROLE_` prefix internally, so use `hasRole`/`hasAnyRole` with the bare name.
+
 ```java
+// Any authenticated employee
+@PreAuthorize("isAuthenticated()")
+
 // Single role
 @PreAuthorize("hasRole('ADMIN')")
 
@@ -742,10 +846,10 @@ FINANCE        // financial reporting
 @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
 
 // Permission-based (more granular than roles)
-@PreAuthorize("hasAuthority('car:write')")
+@PreAuthorize("hasAuthority('cars:write')")
 
 // Combined
-@PreAuthorize("hasAnyRole('ADMIN', 'STORE_MANAGER') or hasAuthority('car:write')")
+@PreAuthorize("hasAnyRole('ADMIN', 'STORE_MANAGER') or hasAuthority('cars:write')")
 ```
 
 ### Public Endpoints
@@ -758,9 +862,19 @@ Add public endpoints to the `SecurityConfig` permit list:
 .requestMatchers("/api/v1/your-new-public-path/**").permitAll()
 ```
 
-### JWT Claims
+Keep this list minimal — e.g. file downloads are public only through signed URLs (`/files/public/{id}?exp&sig`), not by opening `/files/**`. CORS origins come from `cors.allowed-origins` (`CORS_ALLOWED_ORIGINS`; `*` is rejected).
 
-The JWT token contains the employee's email as the subject. Use `Authentication.getName()` in controllers to get the email, then call `employeeService.findByEmail(email)` to resolve the employee.
+### Current Employee
+
+The JWT (HS256, 24 h, no refresh token) carries the **employee id** as its subject; `JwtAuthenticationFilter` resolves it to an `EmployeeUserDetails` principal. Don't read the token or `Authentication.getName()` yourself — use `security/CurrentEmployee`:
+
+```java
+Long me = CurrentEmployee.requireId();               // 401 SESSION_EXPIRED if anonymous
+boolean admin = CurrentEmployee.isAdmin();           // SUPER_ADMIN or ADMIN
+CurrentEmployee.assertSelfOrAdmin(true, employeeId); // 403 unless self or admin
+```
+
+"Me" endpoints (e.g. `/auth/me`, `/notifications/me`, `/dashboard/me`) take the user from `CurrentEmployee`, never from a path/query id.
 
 ---
 
@@ -831,10 +945,14 @@ mvn test -Dtest=ArchitectureRulesTest
 open target/site/jacoco/index.html
 ```
 
+### Test Style
+
+The existing suite is plain unit tests: `@ExtendWith(MockitoExtension.class)` for services, schedulers, utils and security helpers, and `MockMvcBuilders.standaloneSetup(...)` for controller slice tests (e.g. `CarControllerActionsTest`). There are currently no `@SpringBootTest` tests. When you add a paginated service method, add/extend a test that exercises `PageRequests` (see `PageRequestsTest`); when you touch date handling, see `UtcDateTimeJsonTest`.
+
 ### Test Profiles
 
-The `test` profile (`application-test.properties`) is activated automatically by Spring Boot tests.
-It connects to a real database — use Testcontainers (already in `pom.xml`) for isolated DB tests:
+The `test` profile (`application-test.properties`) disables caching (`spring.cache.type=none`) and Kafka auto-configuration, and validates the Flyway schema (`ddl-auto=validate`).
+For integration tests against a real database, use Testcontainers (already in `pom.xml`):
 
 ```java
 @SpringBootTest
@@ -880,6 +998,12 @@ class ServiceRecordServiceImplTest {
 | No `@Autowired` fields | Use constructor injection (Lombok `@RequiredArgsConstructor`) |
 | Validate at the boundary | `@Valid` on controller request bodies, nothing deeper |
 | Secrets → env vars | Never hardcode passwords, keys, or tokens in any file |
+| Response envelope | Every JSON endpoint returns `ApiResponse<T>`; lists return `PageResponse<T>`; deletes return 200 + `ApiResponse<Void>` |
+| Pagination | Build `Pageable`s with `PageRequests.of(page, size, defaultSort)` — never `PageRequest.of` for client-facing lists |
+| Authorization | `@PreAuthorize` on every endpoint; current user via `CurrentEmployee` |
+| Action endpoints | JSON body DTOs in `dto/request/action/`, not query params |
+| Dates | `LocalDateTime` is UTC and serialized with `Z`; `LocalDate` stays `yyyy-MM-dd` |
+| File URLs | Expose files only through signed URLs built by `FileUrlBuilder`/`FileUrlSigner` |
 
 ### Logging Levels
 
@@ -893,21 +1017,27 @@ log.trace  ← SQL, HTTP payloads (never in prod)
 
 ### Exception Handling
 
-Throw from `exception/` package — `GlobalExceptionHandler` maps these to HTTP responses:
+Throw from `exception/` package — `GlobalExceptionHandler` maps these to an `ErrorResponse` (`{type,title,status,detail,instance,code,timestamp,errors[]}`; not wrapped in `ApiResponse`):
 
 | Exception | HTTP Status |
 |-----------|-------------|
 | `ResourceNotFoundException` | 404 Not Found |
 | `DuplicateResourceException` | 409 Conflict |
-| `BusinessException` | 422 Unprocessable Entity |
-| `InsufficientPermissionException` | 403 Forbidden |
+| `BusinessException` | 409 Conflict (with the exception's `code`) |
+| `MethodArgumentNotValidException` (`@Valid` body) | 422 Unprocessable Entity (with `errors[]`) |
+| `HttpMessageNotReadableException` (bad JSON / enum / date) | 400 `MALFORMED_REQUEST` |
+| `PropertyReferenceException` (unknown sort field) | 400 `INVALID_SORT_FIELD` |
+| `InsufficientPermissionException` / `AccessDeniedException` | 403 Forbidden |
+| `AccountInactiveException` | 403 `ACCOUNT_INACTIVE` |
+| `InvalidFileSignatureException` | 403 `INVALID_FILE_SIGNATURE` |
 | `SessionExpiredException` | 401 Unauthorized |
 | `IllegalArgumentException` | 400 Bad Request |
 | `IllegalStateException` | 409 Conflict |
+| `FileStorageException` / anything else | 500 Internal Server Error |
 
 ### Caching
 
-Use Spring Cache annotations on `ServiceImpl` methods (never on controllers):
+Use Spring Cache annotations on `ServiceImpl` methods (never on controllers). Today only the five dashboard methods in `DashboardServiceImpl` are `@Cacheable`; the other regions in `RedisConfig` are configured but not yet wired. If you wire one, add the matching eviction in the same change:
 
 ```java
 @Cacheable(value = "carModels", key = "#id")
@@ -917,7 +1047,13 @@ public CarModelResponse getCarModelById(Long id) { ... }
 public CarModelResponse updateCarModel(Long id, CarModelRequest request) { ... }
 ```
 
-Cache regions and TTLs are configured in `RedisConfig.java`.
+Cache regions and TTLs are configured in `RedisConfig.java`. Keep cache TTLs ≤ 1 h for payloads containing signed file URLs (URLs are valid ≥ 2 h). Remember that calling a `@Cacheable` method from the same class bypasses the cache. See [docs/caching/REDIS_CACHING_GUIDE.md](docs/caching/REDIS_CACHING_GUIDE.md).
+
+### Documentation & Diagrams
+
+- Feature/architecture docs live under `docs/`; update them in the same PR as the behaviour change.
+- Diagrams are **PNG files in `docs/images/`**, rendered with Graphviz, and referenced from Markdown with relative paths (e.g. `![Request pipeline](docs/images/request-pipeline.png)` from the repo root, `../images/…` from `docs/<area>/`).
+- Regenerate `docs/api/openapi.json` with `scripts/export-openapi.sh` when the API contract changes.
 
 ### Adding a Scheduled Job
 

@@ -13,36 +13,69 @@ Role-based dashboard providing personalized metrics and actions for each user ro
 | Store Manager | `GET /api/v1/dashboard/store-manager` | `STORE_MANAGER`, `ADMIN`, `SUPER_ADMIN` |
 | Current User | `GET /api/v1/dashboard/me` | All authenticated users (auto-detects role) |
 
+All endpoints return the standard envelope `{ success, message, data, timestamp }`.
+
+### Current User Dashboard (`GET /api/v1/dashboard/me`)
+
+Returns a role-discriminated `CurrentUserDashboardResponse`. The dashboard is chosen for the employee's
+**highest-privilege role** (deterministic order: `SUPER_ADMIN` > `ADMIN` > `SALES` > `INSPECTOR` > `FINANCE` > `STORE_MANAGER`,
+i.e. `RoleType` declaration order), so an employee with several roles always gets the same dashboard.
+
+```json
+{
+  "success": true,
+  "message": "Dashboard retrieved successfully",
+  "data": {
+    "dashboardType": "SALES",
+    "role": "SALES",
+    "data": { "personalStats": { }, "pipeline": { }, "performance": { }, "quickActions": { }, "availableInventory": { }, "notifications": { } }
+  },
+  "timestamp": "2026-12-04T10:15:30Z"
+}
+```
+
+| `dashboardType` | `data` type | Chosen for role |
+|-----------------|-------------|-----------------|
+| `ADMIN` | `AdminDashboardResponse` | `SUPER_ADMIN`, `ADMIN` |
+| `SALES` | `SalesDashboardResponse` | `SALES` |
+| `INSPECTOR` | `InspectorDashboardResponse` | `INSPECTOR` |
+| `FINANCE` | `FinanceDashboardResponse` | `FINANCE` |
+| `STORE_MANAGER` | `StoreManagerDashboardResponse` | `STORE_MANAGER` |
+
+Clients should switch on `dashboardType` (not on `role`) to decide how to render `data`.
+
 ## Enums Used
 
+Labels for every enum are available from `GET /api/v1/meta/enums`.
+
 ### CarStatus
-`AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE`, `IN_TRANSIT`
+`AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE`
 
 ### InquiryStatus
-`OPEN`, `IN_PROGRESS`, `RESPONDED`, `CONVERTED`, `CLOSED`
+`OPEN`, `IN_PROGRESS`, `RESPONDED`, `CLOSED`
 
 ### ReservationStatus
-`PENDING`, `CONFIRMED`, `CANCELLED`, `EXPIRED`, `COMPLETED`
+`PENDING`, `CONFIRMED`, `EXPIRED`, `CANCELLED`
 
 ### TaskPriority
-`LOW`, `MEDIUM`, `HIGH`, `URGENT`
+`LOW`, `MEDIUM`, `HIGH`
 
 ### TaskStatus
-`PENDING`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`
+`TODO`, `IN_PROGRESS`, `REVIEW`, `DONE`
 
 ### NotificationSeverity
-`INFO`, `WARNING`, `ERROR`, `SUCCESS`
+`INFO`, `WARN`, `CRITICAL`
 
 ### TransactionType
-`PURCHASE`, `SALE`, `DEPOSIT`, `REFUND`, `EXPENSE`
+`PURCHASE`, `REPAIR`, `DEPOSIT`, `SALE`, `REFUND`, `FEE`
 
 ### ScopeType
-`LOCATION`, `DEPARTMENT`, `ASSIGNMENT`, `ALL`
+`LOCATION`, `DEPARTMENT`, `ASSIGNMENT`
 
 ## Dashboard Data by Role
 
 ### ADMIN Dashboard
-**Widgets**: Overview stats, revenue metrics, inventory health, employee performance, system alerts, notifications
+**Widgets** (`AdminDashboardResponse`): `overview`, `revenue`, `inventory`, `recentActivities`, `topEmployees`, `alerts`, `notifications`
 
 **Key Metrics**:
 - Total/available/reserved/sold cars
@@ -52,7 +85,7 @@ Role-based dashboard providing personalized metrics and actions for each user ro
 - Expiring reservations, inspections due, capacity warnings
 
 ### SALES Dashboard
-**Widgets**: Personal stats, sales pipeline, performance metrics, quick actions, client activity, available inventory
+**Widgets** (`SalesDashboardResponse`): `personalStats`, `pipeline`, `performance`, `quickActions`, `availableInventory`, `notifications`
 
 **Key Metrics**:
 - Active inquiries, conversions, sales, commission
@@ -61,7 +94,7 @@ Role-based dashboard providing personalized metrics and actions for each user ro
 - Pending responses, expiring reservations
 
 ### INSPECTOR Dashboard
-**Widgets**: Inspection queue, personal stats, vehicle status, assigned tasks, locations, recent work
+**Widgets** (`InspectorDashboardResponse`): `inspectionQueue`, `personalStats`, `vehicleStatus`, `assignedTasks`, `locationSummary`, `recentInspections`, `notifications`
 
 **Key Metrics**:
 - Pending/scheduled/overdue inspections
@@ -70,7 +103,7 @@ Role-based dashboard providing personalized metrics and actions for each user ro
 - High priority tasks, tasks due today
 
 ### FINANCE Dashboard
-**Widgets**: Financial overview, transactions, profitability, aging analysis, budget tracking
+**Widgets** (`FinanceDashboardResponse`): `financialOverview`, `transactions`, `profitability`, `aging`, `budgetTracking`, `notifications`
 
 **Key Metrics**:
 - Total revenue, expenses, net profit, profit margin
@@ -80,7 +113,7 @@ Role-based dashboard providing personalized metrics and actions for each user ro
 - Budget spent vs remaining
 
 ### STORE_MANAGER Dashboard
-**Widgets**: Location overview, vehicle distribution, movement activity, capacity alerts, maintenance status
+**Widgets** (`StoreManagerDashboardResponse`): `locationOverview`, `vehicleDistribution`, `movements`, `capacityAlerts`, `maintenanceStatus`, `performance`, `notifications`
 
 **Key Metrics**:
 - Total/managed locations, capacity, utilization
@@ -91,43 +124,45 @@ Role-based dashboard providing personalized metrics and actions for each user ro
 
 ## Data Scopes
 
-Dashboards respect employee data scopes:
-- **LOCATION**: Only data from assigned locations
-- **DEPARTMENT**: Only data from assigned departments  
-- **ASSIGNMENT**: Only assigned resources (inquiries, tasks, etc.)
-- **ALL**: No restrictions (SUPER_ADMIN only)
+> **Current behavior:** dashboard queries do **not** apply employee data scopes (`LOCATION`, `DEPARTMENT`,
+> `ASSIGNMENT`). Personal widgets (sales personal stats/pipeline/performance/quick actions, inspector personal
+> stats/assigned tasks/recent inspections, notifications) are filtered by the requesting employee's ID; all other
+> widgets show company-wide figures. Access is controlled only by the role checks in the table above.
 
 ## Response Structure
 
-All dashboards return role-specific data objects. Common patterns:
+All dashboards return role-specific data objects (see `dto/response/dashboard/*.java`). Common patterns:
 
-**Notifications** (all roles):
+**Notifications** (`notifications` widget, all roles — `AdminDashboardResponse.NotificationsWidget`):
 ```json
 {
   "unreadCount": 12,
-  "recent": [{ "id", "type", "subject", "body", "severity", "createdAt", "isRead" }]
+  "recent": [{ "id", "type", "subject", "body", "entityType", "entityId", "severity", "createdAt", "isRead" }]
 }
 ```
 
-**Activities** (admin roles):
+**Activities** (admin dashboard only):
 ```json
 {
   "recentActivities": [{ "id", "type", "description", "entityType", "entityId", "timestamp", "performedBy" }]
 }
 ```
 
+> **Date fields inside dashboard widgets** (`createdAt`, `timestamp`, `transactionDate`,
+> `inspectionDate`) are pre-formatted **strings** (`yyyy-MM-dd'T'HH:mm:ss`, UTC, no `Z` suffix;
+> `inspectionDate` is `yyyy-MM-dd`). They are not covered by the global `LocalDateTime` → `...Z` serializer,
+> so clients should parse them as UTC. The envelope `timestamp` does carry `Z`.
+
 ## Authorization
 
 Each endpoint validates:
 1. User authentication via JWT
-2. Role-based access via `@PreAuthorize`
-3. Data scope filtering applied to all queries
-4. Resource-level ACLs respected
+2. Role-based access via `@PreAuthorize` (see the endpoint table; `/me` requires only `isAuthenticated()`)
 
 ## Caching
 
-- Overview stats: 5 min TTL
-- Revenue metrics: 10 min TTL
-- Personal stats: 2 min TTL
-- Notifications: Real-time (no cache)
-- Cache invalidated on relevant entity changes
+- Role dashboards are cached in Redis per employee (`@Cacheable`, key = employee ID) in the caches
+  `adminDashboard`, `salesDashboard`, `inspectorDashboard`, `financeDashboard`, `storeManagerDashboard`.
+- TTL: 5 minutes for all five caches (`RedisConfig`). There is no event-driven invalidation today — data can be up
+  to 5 minutes stale (`CacheInvalidationService.invalidateDashboards()` exists but is not called by any write path).
+- `GET /dashboard/me` builds its response by calling the role builders internally, so it is not served from these caches.

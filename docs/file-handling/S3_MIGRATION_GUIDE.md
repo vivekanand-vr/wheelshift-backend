@@ -9,7 +9,15 @@ This guide explains how to migrate from local file storage to AWS S3 (or any S3-
 - ✅ **File IDs Instead of URLs**: Entities store UUIDs, not hardcoded URLs
 - ✅ **Centralized Metadata**: All file information in `file_metadata` table
 - ✅ **Abstract Storage Layer**: Service layer handles storage implementation
+- ✅ **Centralized URL Generation**: Every `*Url` in API responses comes from `FileUrlBuilder.buildFileUrl(fileId)`, so
+  the URL scheme can change in one place; clients already treat URLs as opaque, expiring links
 - ✅ **Backward Compatible**: Can run hybrid (local + S3) during migration
+
+> **Current URL contract (local storage):** response URLs are app-signed, expiring links
+> `{file.storage.access-url}/public/{fileId}?exp=<epoch s>&sig=<HMAC-SHA256>` served by
+> `GET /api/v1/files/public/{fileId}` without a JWT (see [README](./README.md#signed-file-urls)). The
+> `file_metadata.public_url` column is legacy and is **not** returned by the API. Whatever S3 strategy you choose,
+> keep that contract: clients use the `*Url` value as-is and never build file URLs themselves.
 
 ---
 
@@ -32,8 +40,10 @@ This guide explains how to migrate from local file storage to AWS S3 (or any S3-
 │                   file_metadata Table                   │
 │  file_id: 550e8400-...                                  │
 │  storage_path: images/20260131_143022_550e8400.jpg      │
-│  public_url: http://localhost:8080/api/v1/files/550e... │
+│  public_url: (legacy, not exposed)                      │
 └─────────────────────────────────────────────────────────┘
+  API responses: FileUrlBuilder → /api/v1/files/public/   
+                 {fileId}?exp=…&sig=…  (signed, expiring)  
                           ↓
 ┌─────────────────────────────────────────────────────────┐
 │                  Local File System                      │
@@ -59,8 +69,10 @@ This guide explains how to migrate from local file storage to AWS S3 (or any S3-
 │                   file_metadata Table                   │
 │  file_id: 550e8400-...                                  │
 │  storage_path: images/20260131_143022_550e8400.jpg      │
-│  public_url: https://bucket.s3.region.amazonaws.com/... │
+│  public_url: (legacy, not exposed)                      │
 └─────────────────────────────────────────────────────────┘
+  API responses: FileUrlBuilder → either the same app-signed
+                 URL (app streams from S3) or an S3 presigned URL
                           ↓
 ┌─────────────────────────────────────────────────────────┐
 │                      AWS S3 Bucket                      │
@@ -238,7 +250,7 @@ import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
+import com.wheelshiftpro.utils.FileUrlBuilder;
 
 import java.io.IOException;
 import java.net.MalformedURLException;
@@ -289,11 +301,9 @@ public class LocalStorageStrategy implements StorageStrategy {
 
     @Override
     public String generatePublicUrl(String fileId) {
-        return ServletUriComponentsBuilder.fromCurrentContextPath()
-                .path(baseUrl)
-                .path("/")
-                .path(fileId)
-                .toUriString();
+        // Keep today's contract: app-signed, expiring /files/public/{fileId}?exp=&sig= URL.
+        // (An unsigned /files/{fileId} URL would require a JWT and break <img src>.)
+        return FileUrlBuilder.buildFileUrl(fileId);
     }
 }
 ```
@@ -392,12 +402,17 @@ public class S3StorageStrategy implements StorageStrategy {
 
     @Override
     public String generatePublicUrl(String fileId) {
-        // For public buckets, return direct URL
-        return publicUrl + "/" + fileId;
+        // Option A (default, no client change): keep the app-signed URL; GET /files/public/{fileId}
+        // verifies exp/sig and streams the object from S3 via loadAsResource().
+        return FileUrlBuilder.buildFileUrl(fileId);
+        // Option B: public bucket / CloudFront → publicUrl + "/" + storagePath (no expiry; only for non-sensitive files)
+        // Option C: private bucket → generatePresignedUrl(storagePath, ttl) below
     }
 
     /**
-     * Generate presigned URL for private buckets (alternative approach)
+     * Generate presigned URL for private buckets (alternative approach).
+     * If FileUrlBuilder returns these instead of app-signed URLs, use a duration of at least
+     * file.url.ttl-seconds + file.url.bucket-seconds so URLs cached in Redis (TTL ≤ 1 h) never expire early.
      */
     public String generatePresignedUrl(String storagePath, Duration duration) {
         try {
@@ -471,7 +486,7 @@ public class FileStorageServiceImpl implements FileStorageService {
             // Store file using selected strategy
             String storagePath = strategy.store(file, relativePath);
             
-            // Generate public URL using selected strategy
+            // Stored public_url is legacy; responses get a fresh URL from FileMetadataMapper/FileUrlBuilder
             String publicUrl = strategy.generatePublicUrl(fileId);
             
             // ... rest of the method remains the same ...
@@ -598,7 +613,7 @@ public class S3MigrationRunner implements CommandLineRunner {
         // Upload to S3
         s3StorageStrategy.store(multipartFile, fileMetadata.getStoragePath());
         
-        // Update public URL
+        // Update legacy public_url column (not exposed by the API; responses always generate a fresh signed URL)
         String newPublicUrl = s3StorageStrategy.generatePublicUrl(fileMetadata.getFileId());
         fileMetadata.setPublicUrl(newPublicUrl);
         fileMetadataRepository.save(fileMetadata);
@@ -626,14 +641,18 @@ file.storage.type=s3
 ```bash
 # Upload new file (should go to S3)
 curl -X POST http://localhost:8080/api/v1/files/upload \
+  -H "Authorization: Bearer $TOKEN" \
   -F "file=@test.jpg" \
   -F "uploadSource=test"
 
 # Download file (should come from S3)
-curl -X GET http://localhost:8080/api/v1/files/{fileId}
+curl -X GET http://localhost:8080/api/v1/files/{fileId} -H "Authorization: Bearer $TOKEN"
 
-# Check statistics
-curl -X GET http://localhost:8080/api/v1/files/statistics
+# Download via the signed publicUrl returned by the upload (no token; must still work after migration)
+curl -X GET "http://localhost:8080/api/v1/files/public/{fileId}?exp={exp}&sig={sig}"
+
+# Check statistics (SUPER_ADMIN / ADMIN)
+curl -X GET http://localhost:8080/api/v1/files/statistics -H "Authorization: Bearer $TOKEN"
 ```
 
 #### 4.2 Verify S3 Contents
@@ -722,13 +741,18 @@ aws s3api put-bucket-intelligent-tiering-configuration \
 ## Security Best Practices
 
 ### 1. Private Buckets + Presigned URLs
+
+The local setup already serves only HMAC-signed, expiring links (`FileUrlSigner`, 403 `INVALID_FILE_SIGNATURE` on
+failure). With a private bucket you can either keep those app-signed links (the app streams from S3) or switch
+`FileUrlBuilder` to S3 presigned URLs:
+
 ```java
 // For private files (documents, etc.)
 public String getDocumentUrl(String fileId) {
     FileMetadata metadata = repository.findByFileId(fileId).orElseThrow();
     return s3StorageStrategy.generatePresignedUrl(
         metadata.getStoragePath(), 
-        Duration.ofHours(1) // URL expires in 1 hour
+        Duration.ofHours(3) // ≥ file.url.ttl-seconds + bucket-seconds, matching today's ≥ 2 h validity
     );
 }
 ```
@@ -782,5 +806,5 @@ file.storage.type=local
 
 ---
 
-**Last Updated:** January 31, 2026
+**Last Updated:** December 4, 2026 (aligned with signed file URLs)
 **Version:** 1.0

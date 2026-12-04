@@ -1,8 +1,8 @@
 # WheelShift Pro — AI Service Overview
 
-**Version:** 1.0.0
-**Last Updated:** March 22, 2026
-**Status:** Planning
+**Version:** 1.1.0
+**Last Updated:** December 4, 2026
+**Status:** Partially implemented — similar-vehicle recommendations and lead scoring are live; all other features are proposals
 
 ---
 
@@ -35,6 +35,16 @@ The Spring Boot backend remains the **source of truth** for all business data. T
 ---
 
 ## 2. Proposed AI Features
+
+### Implementation Status
+
+| Feature | Status | Backend endpoint (Spring Boot) | AI service endpoint called |
+|---------|--------|--------------------------------|----------------------------|
+| **Similar Vehicle Suggestions** (#4) | ✅ Implemented | `GET /api/v1/recommendations/cars/{id}/similar?limit=1..20` (default 5), `GET /api/v1/recommendations/motorcycles/{id}/similar` — any authenticated user | `GET /api/ai/vehicles/similar?vehicleId&type&limit` (hybrid scoring) |
+| **Lead Scoring** (#2) | ✅ Implemented | `GET /api/v1/lead-scoring/inquiries/{inquiryId}`, `POST /api/v1/lead-scoring/inquiries/batch` (up to 50) — `SUPER_ADMIN`, `ADMIN`, `SALES`, `STORE_MANAGER` | `POST /api/ai/leads/score {inquiryId}`, `POST /api/ai/leads/score/batch {inquiryIds}` |
+| Smart Vehicle Pricing, Inventory Health Score, and all Tier 2 / Tier 3 features | 📋 Proposed | — | — |
+
+Lead scores are computed **on demand** and are not stored on the inquiry. Inquiry detail responses advertise `SCORE_LEAD` in `allowedActions` for roles that may call the lead-scoring endpoints. The tier tables below are the original proposal and are kept for planning.
 
 ### Tier 1 — High Value, Feasible Early
 
@@ -72,8 +82,8 @@ The Spring Boot backend remains the **source of truth** for all business data. T
 │              WheelShift Pro                  │
 │           (Spring Boot API)                  │
 │                                              │
-│  AIServiceClient (WebClient / RestTemplate)  │
-│    - Calls AI endpoints                      │
+│  AIServiceClient (WebClient + X-API-Key)     │
+│    - Calls AI endpoints (3 s timeout)        │
 │    - Falls back gracefully if AI unavailable │
 └───────────────────┬──────────────────────────┘
                     │ HTTP REST
@@ -121,7 +131,7 @@ The Spring Boot backend remains the **source of truth** for all business data. T
 
 | Component | Role |
 |-----------|------|
-| **Spring Boot** | Business logic owner; calls AI service for enrichment; never blocked by AI failures |
+| **Spring Boot** | Business logic owner; calls AI service for enrichment; AI failures never fail a request (each call is bounded by a timeout and falls back) |
 | **FastAPI (AI Service)** | Serves inference endpoints; manages model lifecycle |
 | **MySQL** | Single source of truth; AI service reads data here for training and inference |
 | **Redis** | AI responses cached here (pricing suggestions, scores) to avoid redundant inference |
@@ -151,79 +161,65 @@ The Spring Boot backend remains the **source of truth** for all business data. T
 
 ## 5. How Spring Boot Communicates with the AI Service
 
-### Spring Boot Side
+![Backend to AI service integration](images/ai-integration.png)
 
-Create a dedicated client bean that wraps all AI service calls:
+### Spring Boot Side (implemented)
+
+- **`config/AIServiceConfig`** builds a dedicated `WebClient` bean (`aiServiceWebClient`) with the AI service base URL and two default headers: `X-API-Key: ${ai.service.api-key}` and `Content-Type: application/json`.
+- **`client/AIServiceClient`** wraps every call. Each method:
+  1. returns `Optional.empty()` immediately when `ai.service.enabled=false`;
+  2. calls the AI service with a **3-second timeout** (`ai.service.timeout-seconds`; the batch lead-score call uses a fixed 5 s);
+  3. catches HTTP errors, timeouts and connection failures, logs them at `WARN`, and returns `Optional.empty()`.
+- **`RecommendationServiceImpl`** and **`LeadScoringServiceImpl`** turn an empty result into a normal response with `similaritiesAvailable=false` (recommendations: empty list) or `aiAvailable=false` (lead scoring: `score` and `priority` are `null`, inquiry context still filled in). Successful results are enriched from the database (vehicle image URL as a signed link, storage location name and status; client name, inquiry type and assignee for leads).
+- There is **no circuit breaker or retry**: every request makes at most one call, bounded by the timeout.
 
 ```java
-// AIServiceClient.java
-@Component
-public class AIServiceClient {
-
-    private final WebClient webClient;
-
-    public AIServiceClient(@Value("${ai.service.base-url}") String baseUrl) {
-        this.webClient = WebClient.builder()
-            .baseUrl(baseUrl)
-            .defaultHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
-            .build();
-    }
-
-    public Optional<PricingSuggestionDto> suggestPrice(Long vehicleId, String vehicleType) {
-        return webClient.get()
-            .uri("/api/ai/pricing/suggest?vehicleId={id}&type={type}", vehicleId, vehicleType)
-            .retrieve()
-            .bodyToMono(PricingSuggestionDto.class)
-            .timeout(Duration.ofSeconds(5))
-            .onErrorResume(e -> Mono.empty()) // graceful fallback
-            .blockOptional();
-    }
-
-    public Optional<LeadScoreDto> scoreInquiry(Long inquiryId) {
-        return webClient.get()
-            .uri("/api/ai/leads/score/{inquiryId}", inquiryId)
+// AIServiceClient.scoreInquiry (simplified)
+if (!enabled) return Optional.empty();
+try {
+    LeadScoreDto response = webClient.post()
+            .uri("/api/ai/leads/score")
+            .bodyValue(Map.of("inquiryId", inquiryId))
             .retrieve()
             .bodyToMono(LeadScoreDto.class)
-            .timeout(Duration.ofSeconds(3))
-            .onErrorResume(e -> Mono.empty())
-            .blockOptional();
-    }
+            .timeout(timeout)            // 3 s by default
+            .block();
+    return Optional.ofNullable(response);
+} catch (Exception e) {
+    log.warn("AI service unavailable for lead score inquiry {}: {}", inquiryId, e.getMessage());
+    return Optional.empty();             // graceful fallback
 }
 ```
 
-### application.properties (new property)
+### application.properties
 
 ```properties
-ai.service.base-url=http://ai-service:8000
-ai.service.enabled=true
+ai.service.base-url=${AI_SERVICE_BASE_URL:http://localhost:8000}
+ai.service.api-key=${AI_SERVICE_API_KEY:...}   # set a real secret outside development
+ai.service.enabled=${AI_SERVICE_ENABLED:true}
+ai.service.timeout-seconds=3
 ```
 
 ### Calling from a Service
 
+The AI service is only called from the recommendation and lead-scoring endpoints. Nothing in the inquiry or vehicle write path calls it, so AI availability never affects creating or updating records:
+
 ```java
-// InquiryService.java (example usage)
-public InquiryResponseDto createInquiry(CreateInquiryDto dto) {
-    Inquiry inquiry = inquiryRepository.save(mapToEntity(dto));
-
-    // AI enrichment — non-blocking, best-effort
-    aiServiceClient.scoreInquiry(inquiry.getId())
-        .ifPresent(score -> {
-            inquiry.setAiLeadScore(score.getScore());
-            inquiry.setAiLeadLabel(score.getLabel());
-            inquiryRepository.save(inquiry);
-        });
-
-    return mapToDto(inquiry);
-}
+// LeadScoringServiceImpl (simplified)
+Optional<LeadScoreDto> ai = aiServiceClient.scoreInquiry(inquiryId);
+return ai.map(dto -> buildEnrichedResponse(inquiry, dto))      // aiAvailable = true
+         .orElseGet(() -> buildUnavailableResponse(inquiry));  // aiAvailable = false
 ```
 
 ---
 
 ## 6. API Contract (Draft)
 
-All AI service endpoints are under `/api/ai/`. The AI service runs on port `8000` internally.
+All AI service endpoints are under `/api/ai/`. The AI service runs on port `8000` internally and expects the `X-API-Key` header on every request.
 
-### Vehicle Pricing
+Only **Lead Scoring** and **Similar Vehicles** are called by the backend today; the other contracts below are drafts for proposed features.
+
+### Vehicle Pricing *(proposed)*
 
 ```
 GET /api/ai/pricing/suggest
@@ -240,22 +236,19 @@ Response 200:
 }
 ```
 
-### Lead Scoring
+### Lead Scoring *(implemented)*
 
 ```
-GET /api/ai/leads/score/{inquiryId}
+POST /api/ai/leads/score
+Request body: { "inquiryId": 99 }
 
-Response 200:
-{
-  "inquiryId": 99,
-  "score": 78,
-  "label": "HOT",
-  "reasons": ["repeat_client", "specific_model_inquiry", "quick_response"],
-  "suggestedAction": "Call within 2 hours"
-}
+POST /api/ai/leads/score/batch
+Request body: { "inquiryIds": [99, 100, 101] }   // up to 50
 ```
 
-### Inventory Health
+The response carries a 0–100 score, a priority tier (Hot / Warm / Cold) and a per-signal breakdown (purchasing history, inquiry type, reservation status, inquiry frequency, response engagement, vehicle price band). The backend exposes it as `LeadScoreResponse` with an extra `aiAvailable` flag and inquiry context. See [PRODUCT_DOCUMENTATION.md §4.15](PRODUCT_DOCUMENTATION.md#415-ai-lead-scoring) for the signal weights.
+
+### Inventory Health *(proposed)*
 
 ```
 GET /api/ai/inventory/health/{vehicleId}?type=car
@@ -271,7 +264,9 @@ Response 200:
 }
 ```
 
-### Similar Vehicles
+### Similar Vehicles *(implemented)*
+
+The backend calls the hybrid endpoint below; a content-only variant (`GET /api/ai/vehicles/similar/content`) is wrapped in `AIServiceClient` but not used by any backend endpoint yet. The response shape is owned by the AI service; the example shows the fields the backend relies on.
 
 ```
 GET /api/ai/vehicles/similar?vehicleId=42&type=car&limit=5
@@ -286,7 +281,7 @@ Response 200:
 }
 ```
 
-### Vehicle Description Generator
+### Vehicle Description Generator *(proposed)*
 
 ```
 POST /api/ai/vehicles/describe
@@ -305,7 +300,7 @@ Response 200:
 }
 ```
 
-### Anomaly Detection
+### Anomaly Detection *(proposed)*
 
 ```
 GET /api/ai/transactions/anomalies?fromDate=2026-01-01&toDate=2026-03-01
@@ -327,6 +322,8 @@ Response 200:
 ---
 
 ## 7. Feature Deep Dives
+
+> The deep dives below describe the original design. Of these, only 7.2 (Lead Scoring) is implemented; the live service returns a per-signal score breakdown (see the Lead Scoring contract above), and the exact model is owned by the `wheelshift-ai` project.
 
 ### 7.1 Smart Vehicle Pricing
 
@@ -414,14 +411,16 @@ FLUSH PRIVILEGES;
 
 ## 9. Implementation Roadmap
 
+Checked items are confirmed from the Spring Boot side (client code, endpoints and the AI endpoints it calls). AI-service internals (models, caching, infrastructure) live in the separate `wheelshift-ai` project and are not verified here, so those items stay unchecked.
+
 ### Phase 1 — Foundation (Week 1–2)
 
 - [ ] Scaffold FastAPI project with Docker and docker-compose integration
 - [ ] Set up SQLAlchemy connection to MySQL (read-only user)
 - [ ] Set up Redis caching for AI responses
-- [ ] Add `AIServiceClient` bean in Spring Boot
-- [ ] Add `ai.service.base-url` and `ai.service.enabled` properties
-- [ ] Health check endpoint (`GET /health`) so Spring Boot can detect if AI service is up
+- [x] Add `AIServiceClient` bean in Spring Boot (WebClient with `X-API-Key`)
+- [x] Add `ai.service.base-url`, `ai.service.api-key`, `ai.service.enabled` and `ai.service.timeout-seconds` properties
+- [ ] Health check endpoint (`GET /health`) so Spring Boot can detect if AI service is up (the backend does not probe it; it relies on per-call timeouts)
 
 ### Phase 2 — Pricing & Inventory Health (Week 3–4)
 
@@ -433,11 +432,12 @@ FLUSH PRIVILEGES;
 
 ### Phase 3 — Lead Scoring & Similarity (Week 5–6)
 
-- [ ] Build lead scoring classifier (train on historical inquiries)
-- [ ] Expose `GET /api/ai/leads/score/{inquiryId}` endpoint
-- [ ] Build vehicle similarity engine (cosine similarity on feature vectors)
-- [ ] Expose `GET /api/ai/vehicles/similar` endpoint
-- [ ] Wire lead score into inquiry creation and sales dashboard
+- [x] Lead scoring available in the AI service (model details: see `wheelshift-ai`)
+- [x] Expose lead scoring endpoints (`POST /api/ai/leads/score`, `POST /api/ai/leads/score/batch`)
+- [x] Vehicle similarity engine available in the AI service (hybrid scoring)
+- [x] Expose `GET /api/ai/vehicles/similar` endpoint
+- [x] Backend endpoints: `/api/v1/recommendations/{cars|motorcycles}/{id}/similar`, `/api/v1/lead-scoring/inquiries/{id}` and `/batch`
+- [ ] Show lead scores on the sales dashboard / inquiry list (frontend; scores are on-demand, not stored at inquiry creation)
 
 ### Phase 4 — LLM Features (Week 7–8)
 
@@ -462,21 +462,22 @@ The AI service is a **best-effort enrichment layer**. The Spring Boot API must n
 
 **Rules:**
 
-1. All calls from Spring Boot to the AI service must have a **timeout** (max 5 seconds for any endpoint).
-2. Every call must have an **`onErrorResume`** fallback that returns an empty result.
-3. If `ai.service.enabled=false`, skip all AI calls entirely — critical for local development.
-4. AI-enriched fields (lead score, suggested price) are always **supplementary**, never required.
-5. Log all AI service errors at `WARN` level with the endpoint and response time — do not alert.
+1. All calls from Spring Boot to the AI service have a **timeout** — 3 s by default (`ai.service.timeout-seconds`), 5 s for batch lead scoring.
+2. Every call catches errors and returns `Optional.empty()`; the service layer then returns `aiAvailable=false` / `similaritiesAvailable=false` instead of an error.
+3. If `ai.service.enabled=false`, all AI calls are skipped — useful for local development.
+4. AI-enriched fields (lead score, similar vehicles) are always **supplementary**, never required.
+5. AI service errors are logged at `WARN` with the vehicle / inquiry ID — no alerting.
+6. There is **no circuit breaker or retry**; if the AI service is down, each request still waits up to the timeout before falling back. A circuit breaker (e.g. Resilience4j) is a possible future improvement.
 
 **Graceful degradation example:**
 
 ```
 AI Service Status     Spring Boot Behavior
 ──────────────────────────────────────────────
-✅ Healthy           Pricing suggestion shown on vehicle detail
-⚠️  Slow (>5s)       Timeout fires, fallback: no suggestion shown
-❌  Down             `onErrorResume` → empty response, no suggestion shown
-🚫 Disabled          ai.service.enabled=false, block skipped entirely
+✅ Healthy           Similar vehicles / lead score returned (available = true)
+⚠️  Slow (>3s)       Timeout fires → empty list / null score, available = false
+❌  Down             Exception caught → empty list / null score, available = false
+🚫 Disabled          ai.service.enabled=false → call skipped, available = false
 ```
 
 ---
@@ -509,6 +510,6 @@ The `ai-service/` folder sits alongside the Spring Boot project root.
 
 ---
 
-**Document Version:** 1.0.0
-**Last Updated:** March 22, 2026
+**Document Version:** 1.1.0
+**Last Updated:** December 4, 2026
 **Maintainer:** Platform Team

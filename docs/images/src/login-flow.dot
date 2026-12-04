@@ -1,0 +1,25 @@
+digraph LoginFlow {
+  graph [label="POST /api/v1/auth/login — decision flow (AuthServiceImpl)", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.6, ranksep=0.55, bgcolor=white];
+  node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=12, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.22,0.1"];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  in    [label="{ email, password }", shape=oval, fillcolor="#e0e7ff"];
+  valid [label="@Valid\nemail format, both required", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  auth  [label="AuthenticationManager.authenticate()\n(BCrypt, account status)", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  pw    [label="password matches\nthe stored hash?", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  tok   [label="Issue JWT (HS256, 24 h)\nbuild session: roles, effective permissions\n(role + custom), dataScopes, tokenExpiresAt", fillcolor="#dcfce7"];
+  ok    [label="200  ApiResponse<AuthResponse>\naccessToken · tokenType Bearer", shape=note, fillcolor="#dcfce7"];
+  e422  [label="422  validation errors[]", shape=note, fillcolor="#fee2e2", color="#b91c1c"];
+  e401  [label="401  AUTHENTICATION_FAILED\n\"Invalid email or password\"\n(same for unknown email and wrong password)", shape=note, fillcolor="#fee2e2", color="#b91c1c"];
+  e403  [label="403  ACCOUNT_INACTIVE\n(INACTIVE / SUSPENDED)", shape=note, fillcolor="#ffedd5", color="#c2410c"];
+
+  in -> valid;
+  valid -> e422 [label=" invalid"];
+  valid -> auth [label=" ok"];
+  auth -> tok [label=" success"];
+  auth -> e401 [label=" bad credentials /\nunknown email"];
+  auth -> pw [label=" DisabledException"];
+  pw -> e403 [label=" yes"];
+  pw -> e401 [label=" no — do not reveal status"];
+  tok -> ok;
+}
