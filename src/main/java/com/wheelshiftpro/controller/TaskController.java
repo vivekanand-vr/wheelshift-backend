@@ -1,5 +1,6 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.dto.response.TaskStatisticsResponse;
 import com.wheelshiftpro.dto.request.TaskRequest;
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -160,8 +161,8 @@ public class TaskController {
     @GetMapping("/statistics")
     @Operation(summary = "Get task statistics", description = "Retrieves task statistics by status and priority")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
-    public ResponseEntity<ApiResponse<Object>> getTaskStatistics() {
-        Object statistics = taskService.getTaskStatistics();
+    public ResponseEntity<ApiResponse<TaskStatisticsResponse>> getTaskStatistics() {
+        TaskStatisticsResponse statistics = taskService.getTaskStatistics();
         return ResponseEntity.ok(ApiResponse.success(statistics));
     }
 }

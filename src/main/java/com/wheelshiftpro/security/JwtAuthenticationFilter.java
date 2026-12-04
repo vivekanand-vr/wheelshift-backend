@@ -4,6 +4,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import com.wheelshiftpro.service.notifications.SseTicketService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -18,15 +19,23 @@ import java.io.IOException;
 
 /**
  * JWT Authentication Filter
- * Intercepts requests and validates JWT tokens
+ * Intercepts requests and validates JWT tokens.
+ *
+ * <p>The notification SSE stream ({@value #SSE_STREAM_PATH}) may alternatively be authenticated
+ * with a one-time {@code ?ticket=} (see {@code POST /api/v1/notifications/stream-ticket}), because
+ * a browser's native {@code EventSource} cannot send an Authorization header.
  */
 @Component
 @Slf4j
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
+    static final String SSE_STREAM_PATH = "/api/v1/notifications/stream/me";
+    private static final String TICKET_PARAM = "ticket";
+
     private final JwtTokenProvider tokenProvider;
     private final EmployeeUserDetailsService userDetailsService;
+    private final SseTicketService sseTicketService;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, 
@@ -52,12 +61,38 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 SecurityContextHolder.getContext().setAuthentication(authentication);
                 
                 log.debug("Set authentication for employee ID: {}", employeeId);
+            } else if (jwt == null && isSseStreamRequest(request)) {
+                authenticateWithTicket(request);
             }
         } catch (Exception ex) {
             log.error("Could not set user authentication in security context", ex);
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private boolean isSseStreamRequest(HttpServletRequest request) {
+        return "GET".equalsIgnoreCase(request.getMethod())
+                && SSE_STREAM_PATH.equals(request.getRequestURI())
+                && StringUtils.hasText(request.getParameter(TICKET_PARAM));
+    }
+
+    /**
+     * Authenticates the SSE stream with a single-use ticket. Inactive employees are rejected.
+     */
+    private void authenticateWithTicket(HttpServletRequest request) {
+        sseTicketService.redeemTicket(request.getParameter(TICKET_PARAM)).ifPresentOrElse(employeeId -> {
+            UserDetails userDetails = userDetailsService.loadUserById(employeeId);
+            if (!userDetails.isEnabled()) {
+                log.warn("SSE ticket rejected for inactive employee {}", employeeId);
+                return;
+            }
+            UsernamePasswordAuthenticationToken authentication =
+                    new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
+            authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+            SecurityContextHolder.getContext().setAuthentication(authentication);
+            log.debug("SSE stream authenticated by ticket for employee ID: {}", employeeId);
+        }, () -> log.debug("Invalid or expired SSE ticket"));
     }
 
     /**

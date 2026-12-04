@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service;
 
+import com.wheelshiftpro.dto.response.dashboard.CurrentUserDashboardResponse;
 import com.wheelshiftpro.dto.response.dashboard.*;
 
 /**
@@ -55,5 +56,5 @@ public interface DashboardService {
      * @param employeeId ID of the current employee
      * @return Role-specific dashboard response
      */
-    Object getDashboardForCurrentUser(Long employeeId);
+    CurrentUserDashboardResponse getDashboardForCurrentUser(Long employeeId);
 }

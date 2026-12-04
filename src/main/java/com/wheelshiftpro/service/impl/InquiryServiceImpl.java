@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service.impl;
 
+import java.util.LinkedHashMap;
+import com.wheelshiftpro.dto.response.InquiryStatisticsResponse;
 import com.wheelshiftpro.dto.request.InquiryRequest;
 import com.wheelshiftpro.dto.response.InquiryResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -264,7 +266,7 @@ public class InquiryServiceImpl implements InquiryService {
     }
 
     @Override
-    public Object convertToReservation(Long inquiryId, Long carId, Double depositAmount) {
+    public ReservationResponse convertToReservation(Long inquiryId, Long carId, Double depositAmount) {
         log.debug("Converting inquiry ID: {} to reservation", inquiryId);
 
         Inquiry inquiry = inquiryRepository.findById(inquiryId)
@@ -361,21 +363,21 @@ public class InquiryServiceImpl implements InquiryService {
 
     @Override
     @Transactional(readOnly = true)
-    public Object getInquiryStatistics() {
+    public InquiryStatisticsResponse getInquiryStatistics() {
         log.debug("Fetching inquiry statistics");
 
-        Map<String, Object> statistics = new HashMap<>();
-
         // Get counts by status
-        Map<String, Long> statusCounts = new HashMap<>();
+        Map<String, Long> statusCounts = new LinkedHashMap<>();
         for (InquiryStatus status : InquiryStatus.values()) {
             Specification<Inquiry> spec = (root, query, cb) -> cb.equal(root.get("status"), status);
             long count = inquiryRepository.count(spec);
             statusCounts.put(status.name(), count);
         }
 
-        statistics.put("statusCounts", statusCounts);
-        statistics.put("totalInquiries", inquiryRepository.count());
+        InquiryStatisticsResponse statistics = InquiryStatisticsResponse.builder()
+                .totalInquiries(inquiryRepository.count())
+                .statusCounts(statusCounts)
+                .build();
 
         log.info("Retrieved inquiry statistics");
         return statistics;

@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service;
 
+import com.wheelshiftpro.dto.response.FinancialSummaryResponse;
 import com.wheelshiftpro.dto.request.FinancialTransactionRequest;
 import com.wheelshiftpro.dto.response.FinancialTransactionResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -134,5 +135,5 @@ public interface FinancialTransactionService {
      * @param endDate the end date
      * @return financial summary statistics
      */
-    Object getFinancialSummary(LocalDate startDate, LocalDate endDate);
+    FinancialSummaryResponse getFinancialSummary(LocalDate startDate, LocalDate endDate);
 }

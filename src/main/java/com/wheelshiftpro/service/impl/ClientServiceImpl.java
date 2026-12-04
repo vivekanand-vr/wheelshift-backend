@@ -1,5 +1,8 @@
 package com.wheelshiftpro.service.impl;
 
+import org.springframework.util.StringUtils;
+import com.wheelshiftpro.dto.response.ClientLookupResponse;
+import com.wheelshiftpro.dto.response.ClientStatisticsResponse;
 import com.wheelshiftpro.dto.request.ClientRequest;
 import com.wheelshiftpro.dto.response.ClientResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -195,16 +198,17 @@ public class ClientServiceImpl implements ClientService {
 
     @Override
     @Transactional(readOnly = true)
-    public Map<String, Object> getClientStatistics() {
+    public ClientStatisticsResponse getClientStatistics() {
         log.debug("Calculating overall client statistics");
 
         long totalClients = clientRepository.count();
         long activeClients = clientRepository.findByStatus(ClientStatus.ACTIVE, Pageable.unpaged()).getTotalElements();
 
-        return Map.of(
-                "totalClients", totalClients,
-                "activeClients", activeClients
-        );
+        return ClientStatisticsResponse.builder()
+                .totalClients(totalClients)
+                .activeClients(activeClients)
+                .inactiveClients(totalClients - activeClients)
+                .build();
     }
 
     @Override
@@ -231,6 +235,33 @@ public class ClientServiceImpl implements ClientService {
             return employeeRepository.getReferenceById(u.getId());
         }
         return null;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<ClientLookupResponse> lookupClients(String query, ClientStatus status, int page, int size) {
+        String q = StringUtils.hasText(query) ? query.trim() : null;
+        Page<Client> result = clientRepository.lookup(q, status, PageRequests.of(page, size, Sort.by("name")));
+
+        List<ClientLookupResponse> content = result.getContent().stream()
+                .map(c -> ClientLookupResponse.builder()
+                        .id(c.getId())
+                        .name(c.getName())
+                        .email(c.getEmail())
+                        .phone(c.getPhone())
+                        .status(c.getStatus())
+                        .build())
+                .toList();
+
+        return PageResponse.<ClientLookupResponse>builder()
+                .content(content)
+                .pageNumber(result.getNumber())
+                .pageSize(result.getSize())
+                .totalElements(result.getTotalElements())
+                .totalPages(result.getTotalPages())
+                .first(result.isFirst())
+                .last(result.isLast())
+                .build();
     }
 
     private PageResponse<ClientResponse> buildPageResponse(Page<Client> page) {

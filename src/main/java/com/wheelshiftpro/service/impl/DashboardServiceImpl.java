@@ -133,29 +133,42 @@ public class DashboardServiceImpl implements DashboardService {
     }
     
     @Override
-    public Object getDashboardForCurrentUser(Long employeeId) {
+    public CurrentUserDashboardResponse getDashboardForCurrentUser(Long employeeId) {
         log.info("Fetching dashboard for current user: {}", employeeId);
-        
+
         Employee employee = employeeRepository.findById(employeeId)
                 .orElseThrow(() -> new ResourceNotFoundException("Employee not found"));
-        
-        // Get primary role (first role)
-        if (employee.getRoles().isEmpty()) {
-            throw new ResourceNotFoundException("Employee has no assigned roles");
-        }
-        
-        Role primaryRole = employee.getRoles().iterator().next();
-        RoleType roleType = primaryRole.getName();
-        
+
+        // Pick the highest-privilege role deterministically (RoleType is declared from
+        // SUPER_ADMIN downwards); the roles collection is an unordered Set.
+        RoleType roleType = employee.getRoles().stream()
+                .map(Role::getName)
+                .min(Comparator.naturalOrder())
+                .orElseThrow(() -> new ResourceNotFoundException("Employee has no assigned roles"));
+
         log.info("Auto-detected role for employee {}: {}", employeeId, roleType);
-        
+
         return switch (roleType) {
-            case SUPER_ADMIN, ADMIN -> getAdminDashboard(employeeId);
-            case SALES -> getSalesDashboard(employeeId);
-            case INSPECTOR -> getInspectorDashboard(employeeId);
-            case FINANCE -> getFinanceDashboard(employeeId);
-            case STORE_MANAGER -> getStoreManagerDashboard(employeeId);
+            case SUPER_ADMIN, ADMIN -> currentUserDashboard(CurrentUserDashboardResponse.DashboardType.ADMIN,
+                    roleType, getAdminDashboard(employeeId));
+            case SALES -> currentUserDashboard(CurrentUserDashboardResponse.DashboardType.SALES,
+                    roleType, getSalesDashboard(employeeId));
+            case INSPECTOR -> currentUserDashboard(CurrentUserDashboardResponse.DashboardType.INSPECTOR,
+                    roleType, getInspectorDashboard(employeeId));
+            case FINANCE -> currentUserDashboard(CurrentUserDashboardResponse.DashboardType.FINANCE,
+                    roleType, getFinanceDashboard(employeeId));
+            case STORE_MANAGER -> currentUserDashboard(CurrentUserDashboardResponse.DashboardType.STORE_MANAGER,
+                    roleType, getStoreManagerDashboard(employeeId));
         };
+    }
+
+    private CurrentUserDashboardResponse currentUserDashboard(CurrentUserDashboardResponse.DashboardType type,
+                                                              RoleType role, Object data) {
+        return CurrentUserDashboardResponse.builder()
+                .dashboardType(type)
+                .role(role)
+                .data(data)
+                .build();
     }
     
     // ===== ADMIN DASHBOARD BUILDERS =====

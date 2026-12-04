@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service;
 
+import com.wheelshiftpro.dto.response.InventoryStatisticsResponse;
 import com.wheelshiftpro.dto.request.CarRequest;
 import com.wheelshiftpro.dto.response.CarResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -131,7 +132,7 @@ public interface CarService {
      *
      * @return statistics map
      */
-    Object getInventoryStatistics();
+    InventoryStatisticsResponse getInventoryStatistics();
 
     /**
      * Calculates total inventory value.

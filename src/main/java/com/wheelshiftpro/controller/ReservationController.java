@@ -1,5 +1,6 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.dto.response.SaleResponse;
 import com.wheelshiftpro.dto.request.ReservationRequest;
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -111,10 +112,10 @@ public class ReservationController {
     @PostMapping("/{id}/convert-to-sale")
     @Operation(summary = "Convert to sale", description = "Converts a reservation to a completed sale")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
-    public ResponseEntity<ApiResponse<Object>> convertToSale(
+    public ResponseEntity<ApiResponse<SaleResponse>> convertToSale(
             @Parameter(description = "Reservation ID") @PathVariable Long id,
             @Parameter(description = "Employee ID") @RequestParam Long employeeId) {
-        Object response = reservationService.convertToSale(id, employeeId);
+        SaleResponse response = reservationService.convertToSale(id, employeeId);
         return ResponseEntity.ok(ApiResponse.success("Reservation converted to sale successfully", response));
     }
 

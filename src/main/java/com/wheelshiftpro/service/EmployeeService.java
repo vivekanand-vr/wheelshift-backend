@@ -1,5 +1,8 @@
 package com.wheelshiftpro.service;
 
+import com.wheelshiftpro.enums.rbac.RoleType;
+import com.wheelshiftpro.dto.response.EmployeeLookupResponse;
+import com.wheelshiftpro.dto.response.EmployeePerformanceResponse;
 import com.wheelshiftpro.dto.request.EmployeeRequest;
 import com.wheelshiftpro.dto.response.EmployeeResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -93,6 +96,15 @@ public interface EmployeeService {
     PageResponse<EmployeeResponse> getActiveEmployees(int page, int size);
 
     /**
+     * Lightweight picker lookup (id, name, position, status, roles) for any authenticated user.
+     *
+     * @param query  optional case-insensitive match on name or email
+     * @param role   optional role filter
+     * @param status optional status filter
+     */
+    PageResponse<EmployeeLookupResponse> lookupEmployees(String query, RoleType role, EmployeeStatus status, int page, int size);
+
+    /**
      * Updates employee status.
      *
      * @param id the employee ID
@@ -109,7 +121,16 @@ public interface EmployeeService {
      * @return performance statistics
      * @throws com.wheelshiftpro.exception.ResourceNotFoundException if employee not found
      */
-    Object getEmployeePerformance(Long id);
+    EmployeePerformanceResponse getEmployeePerformance(Long id);
+
+    /**
+     * Sales performance of one employee within an optional, inclusive date range.
+     *
+     * @param id        employee ID
+     * @param startDate inclusive start; null = from the beginning
+     * @param endDate   inclusive end; null = up to now
+     */
+    EmployeePerformanceResponse getEmployeePerformance(Long id, java.time.LocalDate startDate, java.time.LocalDate endDate);
 
     /**
      * Finds an employee entity by email address.

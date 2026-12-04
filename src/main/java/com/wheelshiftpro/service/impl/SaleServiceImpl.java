@@ -284,19 +284,6 @@ public class SaleServiceImpl implements SaleService {
 
 
 
-    @Override
-    @Transactional(readOnly = true)
-    public Object getEmployeePerformance(LocalDateTime startDate, LocalDateTime endDate) {
-        log.debug("Calculating employee performance between {} and {}", startDate, endDate);
-
-        // Return basic statistics for all employees
-        return Map.of(
-                "message", "Employee performance metrics",
-                "startDate", startDate,
-                "endDate", endDate
-        );
-    }
-
     private PageResponse<SaleResponse> buildPageResponse(Page<Sale> page) {
         List<SaleResponse> content = saleMapper.toResponseList(page.getContent());
 

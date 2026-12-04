@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service;
 
+import com.wheelshiftpro.dto.response.SaleResponse;
 import com.wheelshiftpro.dto.request.ReservationRequest;
 import com.wheelshiftpro.dto.response.PageResponse;
 import com.wheelshiftpro.dto.response.ReservationResponse;
@@ -119,7 +120,7 @@ public interface ReservationService {
      * @throws com.wheelshiftpro.exception.ResourceNotFoundException if reservation not found
      * @throws com.wheelshiftpro.exception.BusinessException if conversion not allowed
      */
-    Object convertToSale(Long reservationId, Long employeeId);
+    SaleResponse convertToSale(Long reservationId, Long employeeId);
 
     /**
      * Checks and expires reservations past their expiry date.

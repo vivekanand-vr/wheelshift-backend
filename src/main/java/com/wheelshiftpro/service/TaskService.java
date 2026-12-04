@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service;
 
+import com.wheelshiftpro.dto.response.TaskStatisticsResponse;
 import com.wheelshiftpro.dto.request.TaskRequest;
 import com.wheelshiftpro.dto.response.PageResponse;
 import com.wheelshiftpro.dto.response.TaskResponse;
@@ -141,5 +142,5 @@ public interface TaskService {
      *
      * @return task statistics
      */
-    Object getTaskStatistics();
+    TaskStatisticsResponse getTaskStatistics();
 }

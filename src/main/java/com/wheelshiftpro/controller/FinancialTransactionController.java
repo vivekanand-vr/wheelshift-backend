@@ -1,5 +1,6 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.dto.response.FinancialSummaryResponse;
 import com.wheelshiftpro.dto.request.FinancialTransactionRequest;
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.FinancialTransactionResponse;
@@ -153,12 +154,12 @@ public class FinancialTransactionController {
     @GetMapping("/summary")
     @Operation(summary = "Get financial summary", description = "Retrieves comprehensive financial summary")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FINANCE')")
-    public ResponseEntity<ApiResponse<Object>> getFinancialSummary(
+    public ResponseEntity<ApiResponse<FinancialSummaryResponse>> getFinancialSummary(
             @Parameter(description = "Start date (YYYY-MM-DD)") @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
             @Parameter(description = "End date (YYYY-MM-DD)") @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
         LocalDate start = startDate != null ? startDate : LocalDate.now().minusYears(1);
         LocalDate end = endDate != null ? endDate : LocalDate.now();
-        Object summary = financialTransactionService.getFinancialSummary(start, end);
+        FinancialSummaryResponse summary = financialTransactionService.getFinancialSummary(start, end);
         return ResponseEntity.ok(ApiResponse.success(summary));
     }
 }

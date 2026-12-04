@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service;
 
+import com.wheelshiftpro.dto.response.ReservationResponse;
+import com.wheelshiftpro.dto.response.InquiryStatisticsResponse;
 import com.wheelshiftpro.dto.request.InquiryRequest;
 import com.wheelshiftpro.dto.response.InquiryResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -113,14 +115,14 @@ public interface InquiryService {
      * @throws com.wheelshiftpro.exception.ResourceNotFoundException if inquiry or car not found
      * @throws com.wheelshiftpro.exception.BusinessException if inquiry already converted or car unavailable
      */
-    Object convertToReservation(Long inquiryId, Long carId, Double depositAmount);
+    ReservationResponse convertToReservation(Long inquiryId, Long carId, Double depositAmount);
 
     /**
      * Retrieves inquiry statistics including total counts by status.
      *
      * @return inquiry statistics
      */
-    Object getInquiryStatistics();
+    InquiryStatisticsResponse getInquiryStatistics();
 
     /**
      * Assigns an inquiry to an employee.

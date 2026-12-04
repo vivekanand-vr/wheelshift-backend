@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service.impl;
 
+import java.util.LinkedHashMap;
+import com.wheelshiftpro.dto.response.InventoryStatisticsResponse;
 import com.wheelshiftpro.dto.request.CarRequest;
 import com.wheelshiftpro.dto.response.CarResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -315,15 +317,22 @@ public class CarServiceImpl implements CarService {
 
     @Override
     @Transactional(readOnly = true)
-    public Object getInventoryStatistics() {
+    public InventoryStatisticsResponse getInventoryStatistics() {
         log.debug("Calculating inventory statistics");
 
-        long totalCars = carRepository.count();
-        long availableCars = carRepository.countByStatus(CarStatus.AVAILABLE);
+        Map<String, Long> byStatus = new LinkedHashMap<>();
+        for (CarStatus status : CarStatus.values()) {
+            byStatus.put(status.name(), carRepository.countByStatus(status));
+        }
 
-        return Map.of(
-                "totalCars", totalCars,
-                "availableCars", availableCars);
+        return InventoryStatisticsResponse.builder()
+                .totalCars(carRepository.count())
+                .availableCars(byStatus.get(CarStatus.AVAILABLE.name()))
+                .reservedCars(byStatus.get(CarStatus.RESERVED.name()))
+                .soldCars(byStatus.get(CarStatus.SOLD.name()))
+                .maintenanceCars(byStatus.get(CarStatus.MAINTENANCE.name()))
+                .byStatus(byStatus)
+                .build();
     }
 
     @Override

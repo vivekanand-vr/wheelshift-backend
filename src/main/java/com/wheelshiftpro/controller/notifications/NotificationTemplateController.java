@@ -42,7 +42,7 @@ public class NotificationTemplateController {
     }
     
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'EMPLOYEE')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
     @Operation(summary = "Get template by ID", description = "Retrieves a notification template by ID")
     public ResponseEntity<ApiResponse<NotificationTemplateResponse>> getTemplateById(@PathVariable Long id) {
         NotificationTemplateResponse template = templateService.getTemplateById(id);
@@ -50,7 +50,7 @@ public class NotificationTemplateController {
     }
     
     @GetMapping("/latest")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'EMPLOYEE')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
     @Operation(summary = "Get latest template", description = "Retrieves the latest version of a template")
     public ResponseEntity<ApiResponse<NotificationTemplateResponse>> getLatestTemplate(
             @RequestParam String name,
@@ -61,7 +61,7 @@ public class NotificationTemplateController {
     }
     
     @GetMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'EMPLOYEE')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
     @Operation(summary = "Get all templates", description = "Retrieves all notification templates")
     public ResponseEntity<ApiResponse<PageResponse<NotificationTemplateResponse>>> getAllTemplates(
             @PageableDefault(size = 20) Pageable pageable) {
@@ -70,7 +70,7 @@ public class NotificationTemplateController {
     }
     
     @GetMapping("/channel/{channel}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'EMPLOYEE')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
     @Operation(summary = "Get templates by channel", description = "Retrieves templates for a specific channel")
     public ResponseEntity<ApiResponse<PageResponse<NotificationTemplateResponse>>> getTemplatesByChannel(
             @PathVariable NotificationChannel channel,

@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service.impl;
 
+import java.util.LinkedHashMap;
+import com.wheelshiftpro.dto.response.TaskStatisticsResponse;
 import com.wheelshiftpro.dto.request.TaskRequest;
 import com.wheelshiftpro.dto.response.PageResponse;
 import com.wheelshiftpro.dto.response.TaskResponse;
@@ -340,13 +342,11 @@ public class TaskServiceImpl implements TaskService {
 
     @Override
     @Transactional(readOnly = true)
-    public Object getTaskStatistics() {
+    public TaskStatisticsResponse getTaskStatistics() {
         log.debug("Fetching task statistics");
 
-        Map<String, Object> statistics = new HashMap<>();
-
         // Get counts by status
-        Map<String, Long> statusCounts = new HashMap<>();
+        Map<String, Long> statusCounts = new LinkedHashMap<>();
         for (TaskStatus status : TaskStatus.values()) {
             Specification<Task> spec = (root, query, cb) -> cb.equal(root.get("status"), status);
             long count = taskRepository.count(spec);
@@ -354,16 +354,14 @@ public class TaskServiceImpl implements TaskService {
         }
 
         // Get counts by priority
-        Map<String, Long> priorityCounts = new HashMap<>();
+        Map<String, Long> priorityCounts = new LinkedHashMap<>();
         for (TaskPriority priority : TaskPriority.values()) {
             Specification<Task> spec = (root, query, cb) -> cb.equal(root.get("priority"), priority);
             long count = taskRepository.count(spec);
             priorityCounts.put(priority.name(), count);
         }
 
-        statistics.put("statusCounts", statusCounts);
-        statistics.put("priorityCounts", priorityCounts);
-        statistics.put("totalTasks", taskRepository.count());
+        long totalTasks = taskRepository.count();
 
         // Get overdue count
         Specification<Task> overdueSpec = (root, query, cb) -> cb.and(
@@ -371,7 +369,12 @@ public class TaskServiceImpl implements TaskService {
                 cb.notEqual(root.get("status"), TaskStatus.DONE)
         );
         long overdueCount = taskRepository.count(overdueSpec);
-        statistics.put("overdueTasks", overdueCount);
+        TaskStatisticsResponse statistics = TaskStatisticsResponse.builder()
+                .totalTasks(totalTasks)
+                .overdueTasks(overdueCount)
+                .statusCounts(statusCounts)
+                .priorityCounts(priorityCounts)
+                .build();
 
         log.info("Retrieved task statistics");
         return statistics;

@@ -1,5 +1,7 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.dto.response.ClientLookupResponse;
+import com.wheelshiftpro.dto.response.ClientStatisticsResponse;
 import com.wheelshiftpro.dto.request.ClientRequest;
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.ClientResponse;
@@ -74,6 +76,19 @@ public class ClientController {
         return ResponseEntity.ok(ApiResponse.<Void>success("Client deleted successfully", null));
     }
 
+    @GetMapping("/lookup")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "Client picker lookup",
+               description = "Lightweight list (id, name, email, phone, status) for client pickers")
+    public ResponseEntity<ApiResponse<PageResponse<ClientLookupResponse>>> lookupClients(
+            @Parameter(description = "Case-insensitive match on name, email or phone") @RequestParam(required = false) String q,
+            @Parameter(description = "Status filter (pickers usually pass ACTIVE)") @RequestParam(required = false) ClientStatus status,
+            @Parameter(description = "Page number (0-indexed)") @RequestParam(defaultValue = "0") int page,
+            @Parameter(description = "Page size (max 100)") @RequestParam(defaultValue = "20") int size) {
+        PageResponse<ClientLookupResponse> response = clientService.lookupClients(q, status, page, size);
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
     @GetMapping("/search")
     @PreAuthorize("isAuthenticated()")
     @Operation(summary = "Search clients", description = "Search clients by name, email, or phone")
@@ -118,8 +133,8 @@ public class ClientController {
     @GetMapping("/statistics")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @Operation(summary = "Get client statistics", description = "Retrieves client statistics by status")
-    public ResponseEntity<ApiResponse<Object>> getClientStatistics() {
-        Object statistics = clientService.getClientStatistics();
+    public ResponseEntity<ApiResponse<ClientStatisticsResponse>> getClientStatistics() {
+        ClientStatisticsResponse statistics = clientService.getClientStatistics();
         return ResponseEntity.ok(ApiResponse.success(statistics));
     }
 }

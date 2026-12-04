@@ -1,5 +1,6 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.dto.response.InventoryStatisticsResponse;
 import com.wheelshiftpro.dto.request.CarRequest;
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.CarResponse;
@@ -141,8 +142,8 @@ public class CarController {
     @GetMapping("/statistics")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
     @Operation(summary = "Get inventory statistics", description = "Retrieves inventory statistics by status")
-    public ResponseEntity<ApiResponse<Object>> getInventoryStatistics() {
-        Object statistics = carService.getInventoryStatistics();
+    public ResponseEntity<ApiResponse<InventoryStatisticsResponse>> getInventoryStatistics() {
+        InventoryStatisticsResponse statistics = carService.getInventoryStatistics();
         return ResponseEntity.ok(ApiResponse.success(statistics));
     }
 

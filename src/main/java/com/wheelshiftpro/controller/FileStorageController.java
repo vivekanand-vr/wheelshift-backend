@@ -4,6 +4,8 @@ import com.wheelshiftpro.dto.request.FileUploadRequest;
 import com.wheelshiftpro.dto.response.FileBatchUploadResponse;
 import com.wheelshiftpro.dto.response.FileMetadataResponse;
 import com.wheelshiftpro.enums.FileType;
+import com.wheelshiftpro.exception.InvalidFileSignatureException;
+import com.wheelshiftpro.utils.FileUrlBuilder;
 import com.wheelshiftpro.service.FileStorageService;
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -19,6 +21,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
 import org.springdoc.core.annotations.ParameterObject;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -27,6 +30,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -143,10 +147,42 @@ public class FileStorageController {
             @Parameter(description = "Force download instead of inline display")
             @RequestParam(defaultValue = "false") boolean download) {
 
+        return serveFile(fileId, download, false);
+    }
+
+    @GetMapping("/public/{fileId}")
+    @Operation(
+            summary = "Download a file via signed URL",
+            description = "No Authorization header required. Serves the file when `exp` has not passed and `sig` "
+                    + "is a valid HMAC issued by the API (every *Url field in API responses is such a URL). "
+                    + "Returns 403 INVALID_FILE_SIGNATURE otherwise."
+    )
+    public ResponseEntity<Resource> downloadFileWithSignature(
+            @Parameter(description = "Unique file identifier", required = true)
+            @PathVariable String fileId,
+            @Parameter(description = "Expiry (epoch seconds)", required = true)
+            @RequestParam long exp,
+            @Parameter(description = "URL signature", required = true)
+            @RequestParam String sig,
+            @Parameter(description = "Force download instead of inline display")
+            @RequestParam(defaultValue = "false") boolean download) {
+
+        if (!FileUrlBuilder.verifySignedUrl(fileId, exp, sig)) {
+            throw new InvalidFileSignatureException("File link is invalid or has expired");
+        }
+        return serveFile(fileId, download, true);
+    }
+
+    private ResponseEntity<Resource> serveFile(String fileId, boolean download, boolean signed) {
         Resource resource = fileStorageService.getFileAsResource(fileId);
         FileMetadataResponse metadata = fileStorageService.getFileMetadata(fileId);
 
         HttpHeaders headers = new HttpHeaders();
+        headers.add("X-Content-Type-Options", "nosniff");
+        if (signed) {
+            // Signed URLs are stable within an expiry bucket, so browsers may cache them privately.
+            headers.setCacheControl(CacheControl.maxAge(Duration.ofHours(1)).cachePrivate());
+        }
         
         if (download) {
             headers.add(HttpHeaders.CONTENT_DISPOSITION, 

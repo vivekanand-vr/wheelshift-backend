@@ -3,6 +3,7 @@ package com.wheelshiftpro.config;
 import com.wheelshiftpro.security.CustomAccessDeniedHandler;
 import com.wheelshiftpro.security.CustomAuthenticationEntryPoint;
 import com.wheelshiftpro.security.JwtAuthenticationFilter;
+import jakarta.servlet.DispatcherType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -48,8 +49,14 @@ public class SecurityConfig {
                         .accessDeniedHandler(customAccessDeniedHandler)
                 )
                 .authorizeHttpRequests(auth -> auth
+                        // Async re-dispatches (SSE / streaming responses) were already authorized on the
+                        // original request; the stateless JWT context is not re-established for them.
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
+
                         // Public endpoints
                         .requestMatchers("/api/v1/auth/**").permitAll()
+                        // Signed, expiring file URLs (HMAC verified in FileStorageController)
+                        .requestMatchers(HttpMethod.GET, "/api/v1/files/public/**").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/api-docs/**", "/error").permitAll()
                         .requestMatchers("/actuator/health").permitAll()
                         

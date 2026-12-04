@@ -1,5 +1,7 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.service.EmployeeService;
+import com.wheelshiftpro.dto.response.EmployeePerformanceResponse;
 import com.wheelshiftpro.dto.request.SaleRequest;
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -27,6 +29,7 @@ import java.time.LocalDateTime;
 public class SaleController {
 
     private final SaleService saleService;
+    private final EmployeeService employeeService;
 
     @PostMapping
     @Operation(summary = "Create a new sale", description = "Creates a new vehicle sale")
@@ -138,13 +141,11 @@ public class SaleController {
     @GetMapping("/employee/{employeeId}/performance")
     @Operation(summary = "Get employee performance", description = "Retrieves sales performance for a specific employee")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','FINANCE')")
-    public ResponseEntity<ApiResponse<Object>> getEmployeePerformance(
+    public ResponseEntity<ApiResponse<EmployeePerformanceResponse>> getEmployeePerformance(
             @Parameter(description = "Employee ID") @PathVariable Long employeeId,
             @Parameter(description = "Start date (YYYY-MM-DD)") @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
             @Parameter(description = "End date (YYYY-MM-DD)") @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
-        LocalDateTime start = startDate != null ? startDate.atStartOfDay() : LocalDateTime.now().minusYears(1);
-        LocalDateTime end = endDate != null ? endDate.atTime(23, 59, 59) : LocalDateTime.now();
-        Object performance = saleService.getEmployeePerformance(start, end);
+        EmployeePerformanceResponse performance = employeeService.getEmployeePerformance(employeeId, startDate, endDate);
         return ResponseEntity.ok(ApiResponse.success(performance));
     }
 }

@@ -1,5 +1,7 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.dto.response.ReservationResponse;
+import com.wheelshiftpro.dto.response.InquiryStatisticsResponse;
 import com.wheelshiftpro.dto.request.InquiryRequest;
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.InquiryResponse;
@@ -124,19 +126,19 @@ public class InquiryController {
     @PostMapping("/{id}/convert-to-reservation")
     @Operation(summary = "Convert to reservation", description = "Converts an inquiry to a reservation")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
-    public ResponseEntity<ApiResponse<Object>> convertToReservation(
+    public ResponseEntity<ApiResponse<ReservationResponse>> convertToReservation(
             @Parameter(description = "Inquiry ID") @PathVariable Long id,
             @Parameter(description = "Car ID") @RequestParam Long carId,
             @Parameter(description = "Deposit Amount") @RequestParam Double depositAmount) {
-        Object response = inquiryService.convertToReservation(id, carId, depositAmount);
+        ReservationResponse response = inquiryService.convertToReservation(id, carId, depositAmount);
         return ResponseEntity.ok(ApiResponse.success("Inquiry converted to reservation successfully", response));
     }
 
     @GetMapping("/statistics")
     @Operation(summary = "Get inquiry statistics", description = "Retrieves inquiry statistics by status")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','STORE_MANAGER')")
-    public ResponseEntity<ApiResponse<Object>> getInquiryStatistics() {
-        Object statistics = inquiryService.getInquiryStatistics();
+    public ResponseEntity<ApiResponse<InquiryStatisticsResponse>> getInquiryStatistics() {
+        InquiryStatisticsResponse statistics = inquiryService.getInquiryStatistics();
         return ResponseEntity.ok(ApiResponse.success(statistics));
     }
 

@@ -1,5 +1,6 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.dto.response.CarResponse;
 import com.wheelshiftpro.dto.request.CarInspectionRequest;
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.CarInspectionResponse;
@@ -120,11 +121,11 @@ public class CarInspectionController {
     @GetMapping("/requiring-inspection")
     @PreAuthorize("isAuthenticated()")
     @Operation(summary = "Get cars requiring inspection", description = "Retrieves cars that require inspection")
-    public ResponseEntity<ApiResponse<PageResponse<?>>> getCarsRequiringInspection(
+    public ResponseEntity<ApiResponse<PageResponse<CarResponse>>> getCarsRequiringInspection(
             @Parameter(description = "Days since last inspection") @RequestParam(defaultValue = "365") int daysSinceLastInspection,
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Page size") @RequestParam(defaultValue = "20") int size) {
-        PageResponse<?> response = carInspectionService.getCarsRequiringInspection(daysSinceLastInspection, page, size);
+        PageResponse<CarResponse> response = carInspectionService.getCarsRequiringInspection(daysSinceLastInspection, page, size);
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 }

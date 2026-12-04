@@ -1,5 +1,13 @@
 package com.wheelshiftpro.service.impl;
 
+import java.util.stream.Collectors;
+import java.util.TreeSet;
+import org.springframework.util.StringUtils;
+import com.wheelshiftpro.dto.response.EmployeeLookupResponse;
+import java.time.LocalDateTime;
+import java.time.LocalDate;
+import java.math.RoundingMode;
+import com.wheelshiftpro.dto.response.EmployeePerformanceResponse;
 import com.wheelshiftpro.dto.request.EmployeeRequest;
 import com.wheelshiftpro.dto.response.EmployeeResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -40,6 +48,10 @@ import java.util.Optional;
 @Slf4j
 @Transactional(rollbackFor = Exception.class)
 public class EmployeeServiceImpl implements EmployeeService {
+
+    /** Bounds used when a performance date range is open-ended (within MySQL DATETIME range). */
+    private static final LocalDateTime PERFORMANCE_RANGE_MIN = LocalDateTime.of(1970, 1, 1, 0, 0);
+    private static final LocalDateTime PERFORMANCE_RANGE_MAX = LocalDateTime.of(9999, 12, 31, 0, 0);
 
     private final EmployeeRepository employeeRepository;
     private final SaleRepository saleRepository;
@@ -224,23 +236,46 @@ public class EmployeeServiceImpl implements EmployeeService {
 
     @Override
     @Transactional(readOnly = true)
-    public Object getEmployeePerformance(Long id) {
-        log.debug("Calculating performance for employee ID: {}", id);
+    public EmployeePerformanceResponse getEmployeePerformance(Long id) {
+        return getEmployeePerformance(id, null, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public EmployeePerformanceResponse getEmployeePerformance(Long id, LocalDate startDate, LocalDate endDate) {
+        log.debug("Calculating performance for employee ID: {} ({} .. {})", id, startDate, endDate);
+
+        if (startDate != null && endDate != null && endDate.isBefore(startDate)) {
+            throw new IllegalArgumentException("endDate must not be before startDate");
+        }
 
         Employee employee = employeeRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", id));
 
-        Long totalSales = (long) employee.getHandledSales().size();
-        BigDecimal totalRevenue = saleRepository.calculateTotalRevenue(null, null);
-        BigDecimal totalCommission = saleRepository.calculateTotalCommission(null, null);
+        LocalDateTime from = startDate != null ? startDate.atStartOfDay() : PERFORMANCE_RANGE_MIN;
+        LocalDateTime to = endDate != null ? endDate.plusDays(1).atStartOfDay() : PERFORMANCE_RANGE_MAX;
 
-        return Map.of(
-                "employeeId", id,
-                "employeeName", employee.getName(),
-                "totalSales", totalSales,
-                "totalRevenue", totalRevenue != null ? totalRevenue.doubleValue() : 0.0,
-                "totalCommission", totalCommission != null ? totalCommission.doubleValue() : 0.0
-        );
+        List<Object[]> rows = saleRepository.summarizeSalesForEmployee(id, from, to);
+        Object[] row = rows.isEmpty() ? new Object[]{0L, BigDecimal.ZERO, BigDecimal.ZERO} : rows.get(0);
+
+        long totalSales = row[0] instanceof Number n ? n.longValue() : 0L;
+        BigDecimal totalRevenue = row[1] instanceof BigDecimal b ? b : BigDecimal.ZERO;
+        BigDecimal totalCommission = row[2] instanceof BigDecimal b ? b : BigDecimal.ZERO;
+        BigDecimal averageSalePrice = totalSales > 0
+                ? totalRevenue.divide(BigDecimal.valueOf(totalSales), 2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO;
+
+        return EmployeePerformanceResponse.builder()
+                .employeeId(employee.getId())
+                .employeeName(employee.getName())
+                .position(employee.getPosition())
+                .startDate(startDate)
+                .endDate(endDate)
+                .totalSales(totalSales)
+                .totalRevenue(totalRevenue)
+                .totalCommission(totalCommission)
+                .averageSalePrice(averageSalePrice)
+                .build();
     }
 
     private Employee resolveCurrentEmployee() {
@@ -249,6 +284,36 @@ public class EmployeeServiceImpl implements EmployeeService {
             return employeeRepository.getReferenceById(u.getId());
         }
         return null;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<EmployeeLookupResponse> lookupEmployees(String query, RoleType role, EmployeeStatus status,
+                                                                int page, int size) {
+        String q = StringUtils.hasText(query) ? query.trim() : null;
+        Page<Employee> result = employeeRepository.lookup(q, status, role,
+                PageRequests.of(page, size, Sort.by("name")));
+
+        List<EmployeeLookupResponse> content = result.getContent().stream()
+                .map(e -> EmployeeLookupResponse.builder()
+                        .id(e.getId())
+                        .name(e.getName())
+                        .position(e.getPosition())
+                        .status(e.getStatus())
+                        .roles(e.getRoles().stream().map(r -> r.getName())
+                                .collect(Collectors.toCollection(TreeSet::new)))
+                        .build())
+                .toList();
+
+        return PageResponse.<EmployeeLookupResponse>builder()
+                .content(content)
+                .pageNumber(result.getNumber())
+                .pageSize(result.getSize())
+                .totalElements(result.getTotalElements())
+                .totalPages(result.getTotalPages())
+                .first(result.isFirst())
+                .last(result.isLast())
+                .build();
     }
 
     private PageResponse<EmployeeResponse> buildPageResponse(Page<Employee> page) {

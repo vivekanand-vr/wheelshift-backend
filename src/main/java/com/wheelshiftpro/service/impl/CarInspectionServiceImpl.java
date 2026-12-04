@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.dto.response.CarResponse;
 import com.wheelshiftpro.dto.request.CarInspectionRequest;
 import com.wheelshiftpro.dto.response.CarInspectionResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -184,11 +185,11 @@ public class CarInspectionServiceImpl implements CarInspectionService {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<?> getCarsRequiringInspection(int daysSinceLastInspection, int page, int size) {
+    public PageResponse<CarResponse> getCarsRequiringInspection(int daysSinceLastInspection, int page, int size) {
         log.debug("Fetching cars requiring inspection (last inspection > {} days ago)", daysSinceLastInspection);
 
         // Return empty page response for now - implementation requires complex query
-        return PageResponse.builder()
+        return PageResponse.<CarResponse>builder()
                 .content(Collections.emptyList())
                 .pageNumber(page)
                 .pageSize(size)

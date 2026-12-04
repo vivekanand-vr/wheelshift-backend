@@ -169,13 +169,13 @@ public class DashboardController {
                      "InspectorDashboardResponse for INSPECTOR, FinanceDashboardResponse for FINANCE, " +
                      "or StoreManagerDashboardResponse for STORE_MANAGER. Accessible to all authenticated users."
     )
-    public ResponseEntity<ApiResponse<Object>> getCurrentUserDashboard(
+    public ResponseEntity<ApiResponse<CurrentUserDashboardResponse>> getCurrentUserDashboard(
             @Parameter(hidden = true) Authentication authentication) {
         
         log.info("Dashboard requested for current user: {}", authentication.getName());
         Long employeeId = getCurrentEmployeeId(authentication);
         
-        Object dashboard = dashboardService.getDashboardForCurrentUser(employeeId);
+        CurrentUserDashboardResponse dashboard = dashboardService.getDashboardForCurrentUser(employeeId);
         
         return ResponseEntity.ok(ApiResponse.success(
             "Dashboard retrieved successfully",

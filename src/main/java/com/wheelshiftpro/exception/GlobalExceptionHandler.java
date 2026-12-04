@@ -550,6 +550,29 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Handle an invalid or expired signed file URL (403 Forbidden)
+     */
+    @ExceptionHandler(InvalidFileSignatureException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidFileSignatureException(
+            InvalidFileSignatureException ex,
+            HttpServletRequest request) {
+
+        log.warn("Rejected signed file URL {}", request.getRequestURI());
+
+        ErrorResponse errorResponse = ErrorResponse.builder()
+                .type("about:blank")
+                .title("Invalid File Link")
+                .status(HttpStatus.FORBIDDEN.value())
+                .detail(ex.getMessage())
+                .instance(request.getRequestURI())
+                .code("INVALID_FILE_SIGNATURE")
+                .timestamp(LocalDateTime.now())
+                .build();
+
+        return new ResponseEntity<>(errorResponse, HttpStatus.FORBIDDEN);
+    }
+
+    /**
      * Handle login with valid credentials on an INACTIVE / SUSPENDED account (403 Forbidden)
      */
     @ExceptionHandler(AccountInactiveException.class)
