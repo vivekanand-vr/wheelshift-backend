@@ -1,5 +1,6 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.dto.request.action.StatusUpdateRequest;
 import com.wheelshiftpro.dto.response.ClientLookupResponse;
 import com.wheelshiftpro.dto.response.ClientStatisticsResponse;
 import com.wheelshiftpro.dto.request.ClientRequest;
@@ -125,8 +126,10 @@ public class ClientController {
     @Operation(summary = "Update client status", description = "Updates the status of a client")
     public ResponseEntity<ApiResponse<ClientResponse>> updateClientStatus(
             @Parameter(description = "Client ID") @PathVariable Long id,
-            @Parameter(description = "New client status") @RequestParam ClientStatus status) {
-        ClientResponse response = clientService.updateClientStatus(id, status);
+            @Valid @RequestBody(required = false) StatusUpdateRequest<ClientStatus> body,
+            @Parameter(description = "Deprecated: send {\"status\": …} in the JSON body", deprecated = true) @RequestParam(required = false) ClientStatus status) {
+        ClientStatus newStatus = ActionParams.require(body, StatusUpdateRequest::getStatus, status, "status");
+        ClientResponse response = clientService.updateClientStatus(id, newStatus);
         return ResponseEntity.ok(ApiResponse.success("Client status updated successfully", response));
     }
 

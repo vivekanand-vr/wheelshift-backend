@@ -58,6 +58,8 @@ import java.util.Map;
 @Transactional(rollbackFor = Exception.class)
 public class InquiryServiceImpl implements InquiryService {
 
+    private static final int DEFAULT_RESERVATION_DAYS = 7;
+
     private final InquiryRepository inquiryRepository;
     private final InquiryMapper inquiryMapper;
     private final ClientRepository clientRepository;
@@ -266,7 +268,8 @@ public class InquiryServiceImpl implements InquiryService {
     }
 
     @Override
-    public ReservationResponse convertToReservation(Long inquiryId, Long carId, Double depositAmount) {
+    public ReservationResponse convertToReservation(Long inquiryId, BigDecimal depositAmount,
+                                                    LocalDateTime expiryDate, String notes) {
         log.debug("Converting inquiry ID: {} to reservation", inquiryId);
 
         Inquiry inquiry = inquiryRepository.findById(inquiryId)
@@ -278,7 +281,7 @@ public class InquiryServiceImpl implements InquiryService {
         }
 
         // Deposit amount is required
-        if (depositAmount == null || depositAmount <= 0) {
+        if (depositAmount == null || depositAmount.signum() <= 0) {
             throw new BusinessException("Valid deposit amount is required", "INVALID_DEPOSIT_AMOUNT");
         }
 
@@ -316,10 +319,10 @@ public class InquiryServiceImpl implements InquiryService {
                 .motorcycleId(vehicleType == VehicleType.MOTORCYCLE ? vehicleId : null)
                 .clientId(inquiry.getClient().getId())
                 .reservationDate(LocalDateTime.now())
-                .expiryDate(LocalDateTime.now().plusDays(7)) // Default 7 days expiry
-                .depositAmount(BigDecimal.valueOf(depositAmount))
+                .expiryDate(expiryDate != null ? expiryDate : LocalDateTime.now().plusDays(DEFAULT_RESERVATION_DAYS))
+                .depositAmount(depositAmount)
                 .depositPaid(false)
-                .notes("Converted from inquiry ID: " + inquiryId)
+                .notes(notes != null && !notes.isBlank() ? notes : "Converted from inquiry ID: " + inquiryId)
                 .build();
 
         // Create the reservation

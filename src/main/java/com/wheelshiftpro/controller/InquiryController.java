@@ -1,5 +1,10 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.service.AllowedActionsService;
+import java.math.BigDecimal;
+import com.wheelshiftpro.dto.request.action.AssignEmployeeRequest;
+import com.wheelshiftpro.dto.request.action.ConvertInquiryToReservationRequest;
+import com.wheelshiftpro.dto.request.action.StatusUpdateRequest;
 import com.wheelshiftpro.dto.response.ReservationResponse;
 import com.wheelshiftpro.dto.response.InquiryStatisticsResponse;
 import com.wheelshiftpro.dto.request.InquiryRequest;
@@ -28,6 +33,7 @@ import java.time.LocalDate;
 public class InquiryController {
 
     private final InquiryService inquiryService;
+    private final AllowedActionsService allowedActionsService;
 
     @PostMapping
     @Operation(summary = "Create a new inquiry", description = "Creates a new customer inquiry")
@@ -55,6 +61,7 @@ public class InquiryController {
     public ResponseEntity<ApiResponse<InquiryResponse>> getInquiryById(
             @Parameter(description = "Inquiry ID") @PathVariable Long id) {
         InquiryResponse response = inquiryService.getInquiryById(id);
+        response.setAllowedActions(allowedActionsService.forInquiry(response));
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
@@ -118,8 +125,10 @@ public class InquiryController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
     public ResponseEntity<ApiResponse<Void>> updateInquiryStatus(
             @Parameter(description = "Inquiry ID") @PathVariable Long id,
-            @Parameter(description = "New inquiry status") @RequestParam InquiryStatus status) {
-        inquiryService.updateInquiryStatus(id, status);
+            @Valid @RequestBody(required = false) StatusUpdateRequest<InquiryStatus> body,
+            @Parameter(description = "Deprecated: send {\"status\": …} in the JSON body", deprecated = true) @RequestParam(required = false) InquiryStatus status) {
+        InquiryStatus newStatus = ActionParams.require(body, StatusUpdateRequest::getStatus, status, "status");
+        inquiryService.updateInquiryStatus(id, newStatus);
         return ResponseEntity.ok(ApiResponse.<Void>success("Inquiry status updated successfully", null));
     }
 
@@ -128,9 +137,14 @@ public class InquiryController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
     public ResponseEntity<ApiResponse<ReservationResponse>> convertToReservation(
             @Parameter(description = "Inquiry ID") @PathVariable Long id,
-            @Parameter(description = "Car ID") @RequestParam Long carId,
-            @Parameter(description = "Deposit Amount") @RequestParam Double depositAmount) {
-        ReservationResponse response = inquiryService.convertToReservation(id, carId, depositAmount);
+            @Valid @RequestBody(required = false) ConvertInquiryToReservationRequest body,
+            @Parameter(description = "Deprecated: ignored; the vehicle is taken from the inquiry", deprecated = true) @RequestParam(required = false) Long carId,
+            @Parameter(description = "Deprecated: send {\"depositAmount\": …} in the JSON body", deprecated = true) @RequestParam(required = false) BigDecimal depositAmount) {
+        BigDecimal deposit = ActionParams.require(body, ConvertInquiryToReservationRequest::getDepositAmount,
+                depositAmount, "depositAmount");
+        ReservationResponse response = inquiryService.convertToReservation(id, deposit,
+                body != null ? body.getExpiryDate() : null,
+                body != null ? body.getNotes() : null);
         return ResponseEntity.ok(ApiResponse.success("Inquiry converted to reservation successfully", response));
     }
 
@@ -147,8 +161,10 @@ public class InquiryController {
     @Operation(summary = "Assign inquiry to employee", description = "Assigns an inquiry to an employee")
     public ResponseEntity<ApiResponse<InquiryResponse>> assignInquiry(
             @Parameter(description = "Inquiry ID") @PathVariable Long id,
-            @Parameter(description = "Employee ID") @RequestParam Long employeeId) {
-        InquiryResponse response = inquiryService.assignInquiry(id, employeeId);
+            @Valid @RequestBody(required = false) AssignEmployeeRequest body,
+            @Parameter(description = "Deprecated: send {\"employeeId\": …} in the JSON body", deprecated = true) @RequestParam(required = false) Long employeeId) {
+        InquiryResponse response = inquiryService.assignInquiry(id,
+                ActionParams.require(body, AssignEmployeeRequest::getEmployeeId, employeeId, "employeeId"));
         return ResponseEntity.ok(ApiResponse.success("Inquiry assigned successfully", response));
     }
 }

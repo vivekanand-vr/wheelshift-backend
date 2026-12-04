@@ -1,5 +1,9 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.service.AllowedActionsService;
+import com.wheelshiftpro.security.CurrentEmployee;
+import com.wheelshiftpro.dto.request.action.DepositStatusRequest;
+import com.wheelshiftpro.dto.request.action.ConvertToSaleRequest;
 import com.wheelshiftpro.dto.response.SaleResponse;
 import com.wheelshiftpro.dto.request.ReservationRequest;
 import com.wheelshiftpro.dto.response.ApiResponse;
@@ -24,6 +28,7 @@ import org.springframework.web.bind.annotation.*;
 public class ReservationController {
 
     private final ReservationService reservationService;
+    private final AllowedActionsService allowedActionsService;
 
     @PostMapping
     @Operation(summary = "Create a new reservation", description = "Creates a new vehicle reservation")
@@ -51,6 +56,7 @@ public class ReservationController {
     public ResponseEntity<ApiResponse<ReservationResponse>> getReservationById(
             @Parameter(description = "Reservation ID") @PathVariable Long id) {
         ReservationResponse response = reservationService.getReservationById(id);
+        response.setAllowedActions(allowedActionsService.forReservation(response));
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
@@ -114,8 +120,11 @@ public class ReservationController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
     public ResponseEntity<ApiResponse<SaleResponse>> convertToSale(
             @Parameter(description = "Reservation ID") @PathVariable Long id,
-            @Parameter(description = "Employee ID") @RequestParam Long employeeId) {
-        SaleResponse response = reservationService.convertToSale(id, employeeId);
+            @Valid @RequestBody(required = false) ConvertToSaleRequest body,
+            @Parameter(description = "Deprecated: send {\"employeeId\": …} in the JSON body", deprecated = true) @RequestParam(required = false) Long employeeId) {
+        Long salesperson = ActionParams.optional(body, ConvertToSaleRequest::getEmployeeId, employeeId);
+        SaleResponse response = reservationService.convertToSale(id,
+                salesperson != null ? salesperson : CurrentEmployee.requireId());
         return ResponseEntity.ok(ApiResponse.success("Reservation converted to sale successfully", response));
     }
 
@@ -133,8 +142,10 @@ public class ReservationController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','FINANCE')")
     public ResponseEntity<ApiResponse<Void>> updateDepositStatus(
             @Parameter(description = "Reservation ID") @PathVariable Long id,
-            @Parameter(description = "Deposit received status") @RequestParam Boolean depositReceived) {
-        reservationService.updateDepositStatus(id, depositReceived);
+            @Valid @RequestBody(required = false) DepositStatusRequest body,
+            @Parameter(description = "Deprecated: send {\"depositPaid\": …} in the JSON body", deprecated = true) @RequestParam(required = false) Boolean depositReceived) {
+        reservationService.updateDepositStatus(id,
+                ActionParams.require(body, DepositStatusRequest::getDepositPaid, depositReceived, "depositPaid"));
         return ResponseEntity.ok(ApiResponse.<Void>success("Deposit status updated successfully", null));
     }
 }

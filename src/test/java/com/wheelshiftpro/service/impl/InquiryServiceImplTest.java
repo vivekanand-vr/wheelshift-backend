@@ -38,6 +38,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.math.BigDecimal;
 import java.util.Collections;
 import java.util.Optional;
 
@@ -693,7 +694,7 @@ class InquiryServiceImplTest {
             when(reservationService.createReservation(any())).thenReturn(reservationResponse);
             when(inquiryRepository.save(inquiry)).thenReturn(inquiry);
 
-            Object result = inquiryService.convertToReservation(inquiryId, 100L, depositAmount);
+            Object result = inquiryService.convertToReservation(inquiryId, BigDecimal.valueOf(depositAmount), null, null);
 
             assertThat(result).isNotNull();
             assertThat(result).isInstanceOf(ReservationResponse.class);
@@ -733,7 +734,7 @@ class InquiryServiceImplTest {
             when(reservationService.createReservation(any())).thenReturn(reservationResponse);
             when(inquiryRepository.save(inquiry)).thenReturn(inquiry);
 
-            Object result = inquiryService.convertToReservation(inquiryId, 100L, depositAmount);
+            Object result = inquiryService.convertToReservation(inquiryId, BigDecimal.valueOf(depositAmount), null, null);
 
             assertThat(result).isNotNull();
             assertThat(inquiry.getStatus()).isEqualTo(InquiryStatus.IN_PROGRESS);
@@ -747,7 +748,7 @@ class InquiryServiceImplTest {
         void inquiryNotFound_throws() {
             when(inquiryRepository.findById(99L)).thenReturn(Optional.empty());
 
-            assertThatThrownBy(() -> inquiryService.convertToReservation(99L, 100L, 5000.0))
+            assertThatThrownBy(() -> inquiryService.convertToReservation(99L, BigDecimal.valueOf(5000.0), null, null))
                     .isInstanceOf(ResourceNotFoundException.class)
                     .hasMessageContaining("Inquiry");
 
@@ -763,7 +764,7 @@ class InquiryServiceImplTest {
 
             when(inquiryRepository.findById(1L)).thenReturn(Optional.of(inquiry));
 
-            assertThatThrownBy(() -> inquiryService.convertToReservation(1L, 100L, 5000.0))
+            assertThatThrownBy(() -> inquiryService.convertToReservation(1L, BigDecimal.valueOf(5000.0), null, null))
                     .isInstanceOf(BusinessException.class)
                     .hasMessageContaining("OPEN or IN_PROGRESS");
 
@@ -779,7 +780,7 @@ class InquiryServiceImplTest {
 
             when(inquiryRepository.findById(1L)).thenReturn(Optional.of(inquiry));
 
-            assertThatThrownBy(() -> inquiryService.convertToReservation(1L, 100L, 0.0))
+            assertThatThrownBy(() -> inquiryService.convertToReservation(1L, BigDecimal.valueOf(0.0), null, null))
                     .isInstanceOf(BusinessException.class)
                     .hasMessageContaining("Valid deposit amount is required");
 
@@ -795,7 +796,7 @@ class InquiryServiceImplTest {
 
             when(inquiryRepository.findById(1L)).thenReturn(Optional.of(inquiry));
 
-            assertThatThrownBy(() -> inquiryService.convertToReservation(1L, 100L, -1000.0))
+            assertThatThrownBy(() -> inquiryService.convertToReservation(1L, BigDecimal.valueOf(-1000.0), null, null))
                     .isInstanceOf(BusinessException.class)
                     .hasMessageContaining("deposit amount");
 
@@ -821,7 +822,7 @@ class InquiryServiceImplTest {
 
             when(inquiryRepository.findById(1L)).thenReturn(Optional.of(inquiry));
 
-            assertThatThrownBy(() -> inquiryService.convertToReservation(1L, 100L, 5000.0))
+            assertThatThrownBy(() -> inquiryService.convertToReservation(1L, BigDecimal.valueOf(5000.0), null, null))
                     .isInstanceOf(BusinessException.class)
                     .hasMessageContaining("AVAILABLE");
 
@@ -847,7 +848,7 @@ class InquiryServiceImplTest {
 
             when(inquiryRepository.findById(1L)).thenReturn(Optional.of(inquiry));
 
-            assertThatThrownBy(() -> inquiryService.convertToReservation(1L, 100L, 3000.0))
+            assertThatThrownBy(() -> inquiryService.convertToReservation(1L, BigDecimal.valueOf(3000.0), null, null))
                     .isInstanceOf(BusinessException.class)
                     .hasMessageContaining("AVAILABLE");
 
@@ -869,7 +870,7 @@ class InquiryServiceImplTest {
 
             when(inquiryRepository.findById(1L)).thenReturn(Optional.of(inquiry));
 
-            assertThatThrownBy(() -> inquiryService.convertToReservation(1L, 100L, 5000.0))
+            assertThatThrownBy(() -> inquiryService.convertToReservation(1L, BigDecimal.valueOf(5000.0), null, null))
                     .isInstanceOf(BusinessException.class)
                     .hasMessageContaining("associated");
 
@@ -900,7 +901,7 @@ class InquiryServiceImplTest {
             when(reservationService.createReservation(any())).thenReturn(reservationResponse);
             when(inquiryRepository.save(inquiry)).thenReturn(inquiry);
 
-            inquiryService.convertToReservation(1L, 100L, 5000.0);
+            inquiryService.convertToReservation(1L, BigDecimal.valueOf(5000.0), null, null);
 
             verify(auditService).log(any(), any(), any(), eq(AuditLevel.HIGH), any(), any());
         }

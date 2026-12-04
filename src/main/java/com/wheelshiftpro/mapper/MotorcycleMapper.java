@@ -39,8 +39,8 @@ public interface MotorcycleMapper {
     
     // File IDs
     @Mapping(target = "primaryImageId", source = "primaryImageId")
-    @Mapping(target = "galleryImageIds", source = "galleryImageIds")
-    @Mapping(target = "documentFileIds", source = "documentFileIds")
+    @Mapping(target = "galleryImageIds", expression = "java(FileUrlBuilder.toIdList(entity.getGalleryImageIds()))")
+    @Mapping(target = "documentFileIds", expression = "java(FileUrlBuilder.toIdList(entity.getDocumentFileIds()))")
     
     // Generate file URLs using FileUrlBuilder
     @Mapping(target = "primaryImageUrl", expression = "java(FileUrlBuilder.buildFileUrl(entity.getPrimaryImageId()))")

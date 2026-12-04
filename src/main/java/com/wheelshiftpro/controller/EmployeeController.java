@@ -1,5 +1,6 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.dto.request.action.StatusUpdateRequest;
 import com.wheelshiftpro.enums.rbac.RoleType;
 import com.wheelshiftpro.dto.response.EmployeeLookupResponse;
 import com.wheelshiftpro.dto.response.EmployeePerformanceResponse;
@@ -130,8 +131,10 @@ public class EmployeeController {
     @Operation(summary = "Update employee status", description = "Updates the status of an employee")
     public ResponseEntity<ApiResponse<Void>> updateEmployeeStatus(
             @Parameter(description = "Employee ID") @PathVariable Long id,
-            @Parameter(description = "New employee status") @RequestParam EmployeeStatus status) {
-        employeeService.updateEmployeeStatus(id, status);
+            @Valid @RequestBody(required = false) StatusUpdateRequest<EmployeeStatus> body,
+            @Parameter(description = "Deprecated: send {\"status\": …} in the JSON body", deprecated = true) @RequestParam(required = false) EmployeeStatus status) {
+        EmployeeStatus newStatus = ActionParams.require(body, StatusUpdateRequest::getStatus, status, "status");
+        employeeService.updateEmployeeStatus(id, newStatus);
         return ResponseEntity.ok(ApiResponse.<Void>success("Employee status updated successfully", null));
     }
 

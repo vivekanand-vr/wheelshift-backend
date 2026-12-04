@@ -1,5 +1,8 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.service.AllowedActionsService;
+import com.wheelshiftpro.dto.request.action.AssignEmployeeRequest;
+import com.wheelshiftpro.dto.request.action.StatusUpdateRequest;
 import com.wheelshiftpro.dto.response.TaskStatisticsResponse;
 import com.wheelshiftpro.dto.request.TaskRequest;
 import com.wheelshiftpro.dto.response.ApiResponse;
@@ -28,6 +31,7 @@ import java.time.LocalDate;
 public class TaskController {
 
     private final TaskService taskService;
+    private final AllowedActionsService allowedActionsService;
 
     @PostMapping
     @Operation(summary = "Create a new task", description = "Creates a new task")
@@ -55,6 +59,7 @@ public class TaskController {
     public ResponseEntity<ApiResponse<TaskResponse>> getTaskById(
             @Parameter(description = "Task ID") @PathVariable Long id) {
         TaskResponse response = taskService.getTaskById(id);
+        response.setAllowedActions(allowedActionsService.forTask(response));
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
@@ -143,8 +148,10 @@ public class TaskController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ApiResponse<Void>> updateTaskStatus(
             @Parameter(description = "Task ID") @PathVariable Long id,
-            @Parameter(description = "New task status") @RequestParam TaskStatus status) {
-        taskService.updateTaskStatus(id, status);
+            @Valid @RequestBody(required = false) StatusUpdateRequest<TaskStatus> body,
+            @Parameter(description = "Deprecated: send {\"status\": …} in the JSON body", deprecated = true) @RequestParam(required = false) TaskStatus status) {
+        TaskStatus newStatus = ActionParams.require(body, StatusUpdateRequest::getStatus, status, "status");
+        taskService.updateTaskStatus(id, newStatus);
         return ResponseEntity.ok(ApiResponse.<Void>success("Task status updated successfully", null));
     }
 
@@ -153,8 +160,10 @@ public class TaskController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
     public ResponseEntity<ApiResponse<Void>> assignTask(
             @Parameter(description = "Task ID") @PathVariable Long id,
-            @Parameter(description = "Employee ID") @RequestParam Long employeeId) {
-        taskService.assignTask(id, employeeId);
+            @Valid @RequestBody(required = false) AssignEmployeeRequest body,
+            @Parameter(description = "Deprecated: send {\"employeeId\": …} in the JSON body", deprecated = true) @RequestParam(required = false) Long employeeId) {
+        taskService.assignTask(id,
+                ActionParams.require(body, AssignEmployeeRequest::getEmployeeId, employeeId, "employeeId"));
         return ResponseEntity.ok(ApiResponse.<Void>success("Task assigned successfully", null));
     }
 

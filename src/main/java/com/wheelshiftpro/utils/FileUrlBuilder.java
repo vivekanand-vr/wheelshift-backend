@@ -194,6 +194,21 @@ public class FileUrlBuilder {
    * @param value Comma-separated string
    * @return List of strings or null if value is null/empty
    */
+  /**
+   * Splits a comma-separated ID column into a trimmed list without blanks.
+   *
+   * @return the IDs, or an empty list when the value is null/blank
+   */
+  public static List<String> toIdList(String value) {
+    if (value == null || value.trim().isEmpty()) {
+      return Collections.emptyList();
+    }
+    return Arrays.stream(value.split(","))
+        .map(String::trim)
+        .filter(id -> !id.isEmpty())
+        .collect(Collectors.toList());
+  }
+
   public static List<String> splitToList(String value) {
     if (value == null || value.trim().isEmpty()) {
       return null;

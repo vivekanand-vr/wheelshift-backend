@@ -1,5 +1,10 @@
 package com.wheelshiftpro.controller;
 
+import com.wheelshiftpro.service.VehicleMovementService;
+import com.wheelshiftpro.dto.response.VehicleMovementResponse;
+import com.wheelshiftpro.service.AllowedActionsService;
+import com.wheelshiftpro.dto.request.action.StatusUpdateRequest;
+import com.wheelshiftpro.dto.request.action.MoveVehicleRequest;
 import com.wheelshiftpro.dto.response.InventoryStatisticsResponse;
 import com.wheelshiftpro.dto.request.CarRequest;
 import com.wheelshiftpro.dto.response.ApiResponse;
@@ -28,6 +33,8 @@ import java.math.BigDecimal;
 public class CarController {
 
     private final CarService carService;
+    private final AllowedActionsService allowedActionsService;
+    private final VehicleMovementService vehicleMovementService;
 
     @PostMapping
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
@@ -55,6 +62,7 @@ public class CarController {
     public ResponseEntity<ApiResponse<CarResponse>> getCarById(
             @Parameter(description = "Car ID") @PathVariable Long id) {
         CarResponse response = carService.getCarById(id);
+        response.setAllowedActions(allowedActionsService.forCar(response));
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
@@ -119,13 +127,27 @@ public class CarController {
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
+    @GetMapping("/{id}/movements")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "Get car movement history",
+               description = "Location moves of the car, newest first (sortable via sort=movedAt,asc)")
+    public ResponseEntity<ApiResponse<PageResponse<VehicleMovementResponse>>> getCarMovements(
+            @Parameter(description = "Car ID") @PathVariable Long id,
+            @Parameter(description = "Page number (0-indexed)") @RequestParam(defaultValue = "0") int page,
+            @Parameter(description = "Page size (max 100)") @RequestParam(defaultValue = "20") int size) {
+        PageResponse<VehicleMovementResponse> response = vehicleMovementService.getCarMovements(id, page, size);
+        return ResponseEntity.ok(ApiResponse.success(response));
+    }
+
     @PostMapping("/{id}/move")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
     @Operation(summary = "Move car to location", description = "Moves a car to a different storage location")
     public ResponseEntity<ApiResponse<Void>> moveCarToLocation(
             @Parameter(description = "Car ID") @PathVariable Long id,
-            @Parameter(description = "Target Storage Location ID") @RequestParam Long locationId) {
-        carService.moveCarToLocation(id, locationId);
+            @Valid @RequestBody(required = false) MoveVehicleRequest body,
+            @Parameter(description = "Deprecated: send {\"locationId\": …} in the JSON body", deprecated = true) @RequestParam(required = false) Long locationId) {
+        carService.moveCarToLocation(id,
+                ActionParams.require(body, MoveVehicleRequest::getLocationId, locationId, "locationId"));
         return ResponseEntity.ok(ApiResponse.<Void>success("Car moved successfully", null));
     }
 
@@ -134,8 +156,10 @@ public class CarController {
     @Operation(summary = "Update car status", description = "Updates the status of a car")
     public ResponseEntity<ApiResponse<Void>> updateCarStatus(
             @Parameter(description = "Car ID") @PathVariable Long id,
-            @Parameter(description = "New car status") @RequestParam CarStatus status) {
-        carService.updateCarStatus(id, status);
+            @Valid @RequestBody(required = false) StatusUpdateRequest<CarStatus> body,
+            @Parameter(description = "Deprecated: send {\"status\": …} in the JSON body", deprecated = true) @RequestParam(required = false) CarStatus status) {
+        CarStatus newStatus = ActionParams.require(body, StatusUpdateRequest::getStatus, status, "status");
+        carService.updateCarStatus(id, newStatus);
         return ResponseEntity.ok(ApiResponse.<Void>success("Car status updated successfully", null));
     }
 
