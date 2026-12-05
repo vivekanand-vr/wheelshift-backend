@@ -9,7 +9,7 @@ digraph RequestPipeline {
   sort  [label="SortParameterFilter  (GET only)\n?sort=field,dir → SortContextHolder"];
   jwt   [label="JwtAuthenticationFilter\nBearer token → EmployeeUserDetails (+ custom permissions)\nbad token: remembers why (expired / invalid)\n(on /notifications/stream/me: ?ticket= single-use)", fillcolor="#dbeafe"];
   chain [label="SecurityFilterChain rules\npublic: /auth/**, /api-docs, /swagger-ui, /actuator/health,\nGET /files/public/**  ·  everything else authenticated", fillcolor="#dbeafe"];
-  pre   [label="@PreAuthorize (method security)\nroles (or a record ACL grant) per endpoint\nCurrentEmployee.assertSelfOrAdmin", fillcolor="#dbeafe"];
+  pre   [label="@PreAuthorize (method security)\npermission per endpoint (or a record ACL grant)\nCurrentEmployee.assertSelfOr(...)", fillcolor="#dbeafe"];
   ctrl  [label="Controller → Service\n@Valid DTO · data scope · business rules · audit", fillcolor="#dcfce7"];
   ok    [label="200 / 201\n{ success, message, data, timestamp: …Z }", shape=note, fillcolor="#dcfce7"];
 
@@ -19,7 +19,7 @@ digraph RequestPipeline {
 
   req -> corr -> cors -> sort -> jwt -> chain -> pre -> ctrl -> ok;
   chain -> e401 [label=" not authenticated", style=dashed];
-  pre -> e403 [label=" role / ownership", style=dashed];
+  pre -> e403 [label=" permission / ownership", style=dashed];
   ctrl -> e4xx [label=" GlobalExceptionHandler", style=dashed];
   ctrl -> e403 [label=" out of data scope", style=dashed];
 }

@@ -1,31 +1,34 @@
 digraph RbacAuthorization {
-  graph [label="RBAC — how an authenticated request is authorized   (dashed = modelled, not used to gate endpoints)", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.55, ranksep=0.5, bgcolor=white];
+  graph [label="RBAC — how a request is authorized (five layers)", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.55, ranksep=0.5, bgcolor=white];
   node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=12, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.22,0.1"];
   edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
 
-  req   [label="Request with valid JWT\n→ EmployeeUserDetails\n(ROLE_*, role permissions, custom permissions)", shape=oval, fillcolor="#e0e7ff"];
+  req   [label="1  Authentication\nJwtAuthenticationFilter validates the JWT and loads the employee\n→ EmployeeUserDetails authorities:\nROLE_<role>  +  RolePermissions matrix of each role  +  catalog custom grants", shape=oval, fillcolor="#e0e7ff"];
+  gate  [label="2  Permission gate\n@PreAuthorize(\"hasAuthority('cars:write')\")\non every controller method", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  acl   [label="3  …or record ACL grant\n@recordAccess.canRead / canWrite('CAR', #id)\n(GET / PUT by id; READ < WRITE < ADMIN)", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  own   [label="4  Ownership where it applies\nnotifications & preferences: self or notifications:admin\nown profile / password: /auth/me", fillcolor="#dbeafe"];
   sa    [label="SUPER_ADMIN?", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
-  role  [label="@PreAuthorize\nhasAnyRole(...) for the endpoint", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
-  acl   [label="…or record ACL grant?\n@recordAccess.canRead / canWrite('CAR', #id)\nREAD < WRITE < ADMIN", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
-  own   [label="Ownership where it applies\n(notifications, preferences, profile:\nself or admin)", fillcolor="#dbeafe"];
-  scope [label="Service applies the employee's data scope in every module\nLOCATION → vehicle / location of the record\nASSIGNMENT · DEPARTMENT → owner of the record\n(restricted queries and totals; guards on by-id and writes)", fillcolor="#dcfce7"];
-  override [label="Record ACL READ grant\noverrides the scope for that record", shape=note, fillcolor="#fff7ed", color="#c2410c"];
+  scope [label="5  Data scope (DataScopeFilter) in the service\nLOCATION → vehicle / location of the record\nASSIGNMENT · DEPARTMENT → owner of the record\nrestricted queries and totals; guards on by-id reads and writes", fillcolor="#dcfce7"];
+  biz   [label="Business rules in the service\n(state machines, RBAC administration guards, …)", fillcolor="#f1f5f9"];
+  override [label="An ACL READ grant on the record\noverrides the data scope for that record", shape=note, fillcolor="#fff7ed", color="#c2410c"];
   ok    [label="Allowed", shape=note, fillcolor="#dcfce7"];
+  deny401 [label="401 AUTHENTICATION_REQUIRED\nTOKEN_EXPIRED · INVALID_TOKEN", shape=note, fillcolor="#fee2e2", color="#b91c1c"];
   deny403  [label="403 ACCESS_DENIED", shape=note, fillcolor="#fee2e2", color="#b91c1c"];
   deny403s [label="403 DATA_SCOPE_DENIED", shape=note, fillcolor="#fee2e2", color="#b91c1c"];
+  deny409  [label="409 / 403 / 422\nwith a specific code", shape=note, fillcolor="#fee2e2", color="#b91c1c"];
 
-  perm [label="Permission strings (cars:write …)\nreturned in /auth/me and usable via hasAuthority(),\nbut no endpoint is gated on them today", style="rounded,filled,dashed", fillcolor="#f8fafc"];
-
-  req -> sa;
-  sa -> ok [label=" yes — no role or scope limits"];
-  sa -> role [label=" no"];
-  role -> own [label=" yes"];
-  role -> acl [label=" no"];
-  acl -> own [label=" yes (GET/PUT by id only)"];
+  req -> deny401 [label=" no / bad token", style=dashed];
+  req -> gate;
+  gate -> own [label=" has the permission"];
+  gate -> acl [label=" no"];
+  acl -> own [label=" grant found"];
   acl -> deny403 [label=" no"];
-  own -> scope;
-  scope -> ok [label=" in scope / no scope"];
+  own -> sa;
+  sa -> biz [label=" yes — never scoped"];
+  sa -> scope [label=" no"];
+  scope -> biz [label=" in scope / no scope"];
   scope -> deny403s [label=" outside scope"];
   override -> scope [style=dashed, arrowhead=none];
-  perm -> role [style=dashed, arrowhead=none];
+  biz -> ok;
+  biz -> deny409 [style=dashed];
 }

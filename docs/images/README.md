@@ -7,7 +7,9 @@ PNG diagrams used across the docs. Each is rendered from a Graphviz source in [`
 | `system-architecture.png` | Components, infrastructure and data flows | README, PRODUCT_DOCUMENTATION, frontend plan |
 | `request-pipeline.png` | Filter chain, authorization and error mapping | README, CONTRIBUTING, auth |
 | `login-flow.png` | Login decision flow and error codes | auth |
-| `rbac-authorization.png` | Authorization precedence | rbac, frontend plan |
+| `rbac-authorization.png` | The five authorization layers of a request | rbac, frontend plan |
+| `rbac-model.png` | Roles → permissions (code) → endpoints; custom grants; DB mirror | rbac |
+| `rbac-admin-guards.png` | Who may change whose roles, grants, scopes and ACLs (error codes) | rbac, frontend plan |
 | `vehicle-status-fsm.png` | Car and motorcycle status state machine | BUSINESS_LOGIC, frontend plan |
 | `inquiry-status-fsm.png` | Inquiry states | BUSINESS_LOGIC, frontend plan |
 | `reservation-status-fsm.png` | Reservation states | BUSINESS_LOGIC, frontend plan |

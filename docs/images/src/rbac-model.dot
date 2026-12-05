@@ -1,0 +1,33 @@
+digraph RbacModel {
+  graph [label="RBAC model — roles carry permissions, endpoints check permissions (all defined in code)", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.45, ranksep=0.6, bgcolor=white];
+  node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=12, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.22,0.1"];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  subgraph cluster_emp { label="Employee (database)"; fontname="Segoe UI"; fontsize=13; style="rounded,dashed"; color="#94a3b8";
+    emp   [label="Employee", shape=oval, fillcolor="#e0e7ff"];
+    roles [label="employee_roles\n(one or more of the six roles)", fillcolor="#dbeafe"];
+    grants[label="employee_permissions\ncustom grants of catalog permissions", fillcolor="#dbeafe"];
+  }
+  subgraph cluster_code { label="Code (source of truth)"; fontname="Segoe UI"; fontsize=13; style="rounded"; color="#16a34a";
+    rt    [label="RoleType\nSUPER_ADMIN · ADMIN · SALES\nINSPECTOR · FINANCE · STORE_MANAGER", fillcolor="#dcfce7"];
+    matrix[label="RolePermissions\nrole → set of permissions\n(SUPER_ADMIN = all)", fillcolor="#dcfce7"];
+    cat   [label="PermissionCode (catalog)\nresource:action + description\ne.g. cars:write, rbac:roles:assign", fillcolor="#dcfce7"];
+    perm  [label="Perm constants\nused in @PreAuthorize", fillcolor="#dcfce7"];
+  }
+  auth  [label="EmployeeUserDetails authorities\nROLE_<role> + matrix permissions + custom grants", fillcolor="#fef3c7"];
+  ep    [label="Controller method\n@PreAuthorize(\"hasAuthority('cars:write')\n  or @recordAccess.canWrite('CAR', #id)\")", fillcolor="#fef3c7"];
+  me    [label="/auth/me permissions\nallowedActions on detail responses", fillcolor="#f1f5f9"];
+  db    [label="permissions · roles · role_permissions\n(mirrored at start-up by RbacCatalogSyncServiceImpl;\nread-only listings via GET /rbac/…)", style="rounded,filled,dashed", fillcolor="#f8fafc"];
+
+  emp -> roles; emp -> grants;
+  roles -> rt [label=" role name"];
+  rt -> matrix;
+  matrix -> cat [label=" members of"];
+  grants -> cat [label=" must be in"];
+  cat -> perm [dir=none, style=dashed, label=" 1:1"];
+  matrix -> auth; grants -> auth; roles -> auth;
+  auth -> ep [label=" hasAuthority"];
+  perm -> ep [style=dashed];
+  auth -> me;
+  cat -> db [style=dashed, label=" sync"]; matrix -> db [style=dashed];
+}

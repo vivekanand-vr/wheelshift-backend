@@ -333,10 +333,11 @@ Layered access control that ensures each person sees and does only what they sho
 | STORE_MANAGER | Vehicle inventory, storage, movements, tasks |
 
 **Permission System:**
-- 40+ individual permissions in `resource:action` format
-- Roles can be assigned multiple permissions
+- A fixed catalog of 75 permissions in `resource:action` format (e.g. `cars:write`, `inquiries:assign`, `rbac:roles:assign`); every API endpoint checks one
+- Each role carries a fixed set of permissions (SUPER_ADMIN: all); roles and their permissions are defined by the product and cannot be edited at runtime
 - Employees can have multiple roles
-- Custom per-employee permissions for exceptional cases (independent of roles)
+- Custom per-employee grants of catalog permissions for exceptional cases (e.g. let an inspector read inquiries for a week); they take effect immediately
+- Built-in safeguards: nobody can change their own access, only a SUPER_ADMIN can hand out the SUPER_ADMIN/ADMIN roles or touch a SUPER_ADMIN's access or account, and the last SUPER_ADMIN cannot be removed or deactivated
 
 **Data Scopes** — Control what data each employee can see:
 - **Location Scope** — Restrict everything tied to a vehicle or place (cars, motorcycles, storage locations, inspections, inquiries, sales, reservations, ledger entries, events) to specific storage locations
@@ -345,8 +346,8 @@ Layered access control that ensures each person sees and does only what they sho
 - Scopes apply everywhere, including statistics, totals and every dashboard; opening a record outside the scope is denied with `403 DATA_SCOPE_DENIED`
 
 **Resource-Level ACLs** — Per-record access control for sensitive data:
-- Override role permissions for an individual car, client, inquiry, or sale
-- Grant READ, WRITE, or ADMIN access per record per employee or role; a grant is honoured when reading (`GET /{id}`) or updating (`PUT /{id}`) the record, while delete stays role-only
+- Extend access for an individual car, client, inquiry, reservation, sale or transaction beyond the employee's permissions
+- Grant READ, WRITE, or ADMIN access per record per employee or role; a grant is honoured when reading (`GET /{id}`) or updating (`PUT /{id}`) the record, while delete is never granted this way
 - Applies to cars, clients, inquiries, reservations, sales and financial transactions (not motorcycles or tasks)
 
 📖 See [RBAC guide](rbac/README.md) for full details.
@@ -434,11 +435,12 @@ Wrong email and wrong password produce the same error (no account enumeration). 
 
 Access is evaluated in order, and denied if no rule grants it:
 
-1. **Super Admin override** — always granted full access
-2. **Resource ACL** — explicit per-record grants, ORed onto the role check for reading and updating a record by id; a READ grant also lets a scoped employee see that car, client, inquiry, reservation, sale or transaction outside their data scope
-3. **Data scope** — location / assignment / department filters, applied in every module and dashboard
-4. **Role permissions** — role-based permission evaluation
-5. **Default deny** — access denied if no rule matches
+1. **Authentication** — a valid JWT identifies the employee; their permissions are their roles' permissions plus any custom grants (SUPER_ADMIN holds them all)
+2. **Permission gate** — every endpoint requires a specific permission (e.g. `cars:write`)
+3. **Resource ACL** — explicit per-record grants, ORed onto the permission check for reading and updating a record by id; a READ grant also lets a scoped employee see that car, client, inquiry, reservation, sale or transaction outside their data scope
+4. **Ownership** — personal resources (notifications, preferences, own profile) only for their owner or a notifications admin
+5. **Data scope** — location / assignment / department filters, applied in every module and dashboard (SUPER_ADMIN is never scoped)
+6. **Default deny** — access denied if no rule grants it
 
 ### What's Protected
 
@@ -446,10 +448,10 @@ Access is evaluated in order, and denied if no rule grants it:
 - All inputs validated at the API boundary
 - HTTPS enforced in production
 - All secrets (DB password, JWT key, file-URL signing key) via environment variables — never hardcoded
-- Method-level authorization (`@PreAuthorize`) on every write endpoint, including inquiries, reservations, sales, financial transactions, tasks, events and custom employee permissions
+- Method-level authorization (`@PreAuthorize`) with a specific permission on every endpoint, verified by an automated access-matrix test
 - CORS restricted to configured origins (`CORS_ALLOWED_ORIGINS`; wildcard `*` is rejected)
 - Real-time notification streams are authenticated with single-use 60-second tickets instead of putting the JWT in the URL
-- System roles are immutable and cannot be deleted or downgraded
+- Roles and permissions are fixed in code; RBAC changes (roles, grants, scopes, ACLs) are guarded against privilege escalation and audited
 - Super admin account is protected from modification by other admins
 
 ### Planned Security Enhancements
@@ -533,7 +535,7 @@ All endpoints are under `/api/v1/` and require a `Authorization: Bearer <token>`
 | **Tasks** | `/api/v1/tasks` | Task management, Kanban board (`/board`) |
 | **Events** | `/api/v1/events` | Calendar events with client, attendees, location and notes |
 | **Files** | `/api/v1/files` | Upload (`/upload`, `/upload/batch`), retrieval, signed public links (`/public/{fileId}`) |
-| **RBAC** | `/api/v1/rbac/*` | Roles, permissions, employee roles, data scopes (`/rbac/employees/{id}/scopes`), ACLs (`/rbac/acl/{type}/{id}`), custom employee permissions |
+| **RBAC** | `/api/v1/rbac/*` | Roles and the permission catalog/matrix (read-only), employee roles, custom permission grants, data scopes (`/rbac/employees/{id}/scopes`), ACLs (`/rbac/acl/{type}/{id}`) |
 | **Notifications** | `/api/v1/notifications/*` | Current-user inbox (`/me`), unread count, mark all read, SSE stream (`/stream-ticket`, `/stream/me`), preferences (`/preferences/me`) |
 | **Dashboard** | `/api/v1/dashboard/*` | Role-specific dashboard data; `/me` picks the dashboard for the signed-in user |
 | **Metadata** | `/api/v1/meta` | Enum values and labels (`/enums`), allowed file types and size limit (`/file-types`) |
@@ -600,8 +602,8 @@ Interactive API documentation: `http://localhost:8080/swagger-ui.html` (OpenAPI 
 |------|------------|
 | **VIN** | Vehicle Identification Number — unique 17-character code identifying a vehicle |
 | **JWT** | JSON Web Token — a signed, self-contained token used for stateless authentication |
-| **RBAC** | Role-Based Access Control — permissions assigned and enforced through roles |
-| **ACL** | Access Control List — per-record access rules that can override role permissions |
+| **RBAC** | Role-Based Access Control — roles carry permissions; every endpoint checks a permission |
+| **ACL** | Access Control List — per-record grants that extend an employee's permissions for one record |
 | **Data Scope** | Restriction on which records an employee can see (by location, department, or assignment) |
 | **API** | Application Programming Interface — the backend endpoints clients communicate with |
 | **KPI** | Key Performance Indicator — a measurable business metric displayed on dashboards |

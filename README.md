@@ -161,9 +161,10 @@ Five dashboards — Admin, Sales, Inspector, Finance, Store Manager — and `GET
 
 ### Security & RBAC
 - 6 built-in roles: `SUPER_ADMIN`, `ADMIN`, `SALES`, `STORE_MANAGER`, `INSPECTOR`, `FINANCE`
-- `resource:action` permissions and custom per-employee permissions (both are Spring authorities)
+- A fixed catalog of 75 `resource:action` permissions and a role → permission matrix, both in code (`PermissionCode`, `RolePermissions`); custom per-employee grants of catalog permissions
+- Escalation guards: nobody changes their own access; SUPER_ADMIN/ADMIN roles and anything of a SUPER_ADMIN only by a SUPER_ADMIN; last SUPER_ADMIN protected
 - **Data scopes** enforced in every module, in the query (lists, totals, statistics, dashboards) and on by-id calls: LOCATION by the vehicle's storage location, ASSIGNMENT by owner ("my" inquiries, tasks, sales, events, clients, reservations), DEPARTMENT by the owner's department (include/exclude, fail-closed) — see [docs/rbac/README.md](docs/rbac/README.md) §6; **record ACLs** grant access to a single car, client, inquiry, reservation, sale or transaction
-- Endpoint access itself is decided by role (`@PreAuthorize` on every method); data scopes then narrow what each employee sees
+- Endpoint access is decided by permission (`@PreAuthorize("hasAuthority('cars:write')")` on every method, verified by `EndpointAccessMatrixTest`); record ACLs widen it per record and data scopes narrow what each employee sees
 - Stateless JWT; login never reveals whether an email exists; self-service password and profile updates
 - Audit log for every write (REGULAR / HIGH / CRITICAL)
 
@@ -204,8 +205,8 @@ Five dashboards — Admin, Sales, Inspector, Finance, Store Manager — and `GET
 | Notifications | `/notifications` | `NotificationController` |
 | Notification preferences | `/notifications/preferences` | `NotificationPreferenceController` |
 | Notification templates | `/notifications/templates` | `NotificationTemplateController` |
-| Roles | `/rbac/roles` | `RoleController` |
-| Permissions | `/rbac/permissions` | `PermissionController` |
+| Roles (read-only) | `/rbac/roles` | `RoleController` |
+| Permission catalog and matrix (read-only) | `/rbac/permissions`, `/rbac/permissions/matrix` | `PermissionController` |
 | Employee roles | `/rbac/employees/{id}/roles` | `EmployeeRoleController` |
 | Employee permissions | `/rbac/employee-permissions` | `EmployeePermissionController` |
 | Data scopes | `/rbac/employees/{id}/scopes` | `DataScopeController` |
@@ -285,7 +286,7 @@ mvn flyway:migrate -Dflyway.url=jdbc:mysql://other-host:3306/wheelshift_db
 
 ```bash
 mvn clean install                       # compile → test → coverage → architecture rules
-mvn test                                # tests only (648 tests)
+mvn test                                # tests only (666 tests)
 mvn install -DskipTests                 # fast iteration
 mvn test -Dtest=ArchitectureRulesTest   # architecture rules only
 mvn test jacoco:report                  # coverage report → target/site/jacoco/index.html
@@ -310,7 +311,7 @@ See [postman/README.md](postman/README.md) for import steps and the full Newman 
 | Module | Status |
 |--------|--------|
 | Core business APIs | ✅ Complete |
-| RBAC (roles, permissions, custom permissions, data scopes, ACLs) | ✅ Complete — data scopes enforced in every module and dashboard; ⚠️ an ADMIN can still grant `SUPER_ADMIN` (see known gaps) |
+| RBAC (roles, permissions, custom permissions, data scopes, ACLs) | ✅ Complete — every endpoint gated by a catalog permission, custom grants enforced, escalation guards, data scopes in every module and dashboard |
 | Method security on every endpoint | ✅ Complete |
 | Unified API contract (envelope, paging/sorting, JSON actions, allowedActions) | ✅ Complete |
 | Notification system (Kafka, delivery rules, SSE with ticket auth) | ✅ Complete |
@@ -325,12 +326,12 @@ See [postman/README.md](postman/README.md) for import steps and the full Newman 
 | Observability (Actuator, Prometheus, X-Request-Id) | ✅ Complete |
 | Distributed scheduling (ShedLock) | ✅ Complete |
 | OpenAPI export | ✅ Script; Maven profile not yet run in CI |
-| Unit tests | 🔄 In progress (648 passing) |
+| Unit tests | 🔄 In progress (666 passing) |
 | Postman collections (24 modules, Newman-ready) | ✅ See [postman/README.md](postman/README.md) |
 | Integration tests (Testcontainers) | 📋 Planned |
 | End-to-end tests (REST Assured) | 📋 Planned |
 
-Known gaps (**security:** any ADMIN can assign the SUPER_ADMIN role, including to themselves, and edit their own data scopes; ACL grants only widen GET/PUT by id; task transition enforcement; token revocation; VIN search filter; ledger payment-method and by-sale queries fail; inspection queue stub; create-time VIN/year/price validation) are tracked in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md#known-gaps).
+Known gaps (ACL grants only widen GET/PUT by id; file downloads not checked against the parent record; task transition enforcement; token revocation; VIN search filter; ledger payment-method and by-sale queries fail; inspection queue stub; create-time VIN/year/price validation) are tracked in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md#known-gaps).
 
 ---
 
@@ -346,7 +347,7 @@ Known gaps (**security:** any ADMIN can assign the SUPER_ADMIN role, including t
 | [docs/PRODUCT_DOCUMENTATION.md](docs/PRODUCT_DOCUMENTATION.md) | Product overview |
 | [docs/AI_SERVICE_OVERVIEW.md](docs/AI_SERVICE_OVERVIEW.md) | AI service architecture and roadmap |
 | [docs/auth/README.md](docs/auth/README.md) | Authentication, session and error codes |
-| [docs/rbac/README.md](docs/rbac/README.md) | RBAC: what is enforced, roles and permissions, helper services, securing data, admin API |
+| [docs/rbac/README.md](docs/rbac/README.md) | RBAC: authorization layers, permission catalog, role matrix, endpoint → permission table, escalation guards, data scopes, admin API, developer checklist |
 | [docs/caching/REDIS_CACHING_GUIDE.md](docs/caching/REDIS_CACHING_GUIDE.md) | Redis caching and other Redis uses |
 | [docs/file-handling/README.md](docs/file-handling/README.md) | File storage, signed URLs and S3 migration |
 | [docs/features/notifications/README.md](docs/features/notifications/README.md) | Notification system and SSE |
