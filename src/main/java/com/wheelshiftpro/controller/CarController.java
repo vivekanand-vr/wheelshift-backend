@@ -13,6 +13,7 @@ import com.wheelshiftpro.dto.response.PageResponse;
 import com.wheelshiftpro.enums.CarStatus;
 import com.wheelshiftpro.service.CarService;
 import com.wheelshiftpro.validation.OnCreate;
+import com.wheelshiftpro.security.Perm;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -37,7 +38,7 @@ public class CarController {
     private final VehicleMovementService vehicleMovementService;
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
+    @PreAuthorize("hasAuthority('" + Perm.CARS_WRITE + "')")
     @Operation(summary = "Create a new car", description = "Adds a new car to the inventory")
     public ResponseEntity<ApiResponse<CarResponse>> createCar(
             @Validated(OnCreate.class) @RequestBody CarRequest request) {
@@ -47,7 +48,7 @@ public class CarController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("(hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')) or @recordAccess.canWrite('CAR', #id)")
+    @PreAuthorize("hasAuthority('" + Perm.CARS_WRITE + "') or @recordAccess.canWrite('CAR', #id)")
     @Operation(summary = "Update a car", description = "Updates an existing car by ID")
     public ResponseEntity<ApiResponse<CarResponse>> updateCar(
             @Parameter(description = "Car ID") @PathVariable Long id,
@@ -57,7 +58,7 @@ public class CarController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.CARS_READ + "')")
     @Operation(summary = "Get car by ID", description = "Retrieves a specific car by its ID")
     public ResponseEntity<ApiResponse<CarResponse>> getCarById(
             @Parameter(description = "Car ID") @PathVariable Long id) {
@@ -67,7 +68,7 @@ public class CarController {
     }
 
     @GetMapping
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.CARS_READ + "')")
     @Operation(summary = "Get all cars", description = "Retrieves all cars with pagination")
     public ResponseEntity<ApiResponse<PageResponse<CarResponse>>> getAllCars(
             @Parameter(description = "Page number (0-indexed)") @RequestParam(defaultValue = "0") int page,
@@ -77,7 +78,7 @@ public class CarController {
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.CARS_DELETE + "')")
     @Operation(summary = "Delete a car", description = "Deletes a car by ID")
     public ResponseEntity<ApiResponse<Void>> deleteCar(
             @Parameter(description = "Car ID") @PathVariable Long id) {
@@ -86,7 +87,7 @@ public class CarController {
     }
 
     @GetMapping("/search")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.CARS_READ + "')")
     @Operation(summary = "Search cars", description = "Search cars with multiple filter criteria")
     public ResponseEntity<ApiResponse<PageResponse<CarResponse>>> searchCars(
             @Parameter(description = "VIN filter") @RequestParam(required = false) String vin,
@@ -106,7 +107,7 @@ public class CarController {
     }
 
     @GetMapping("/status/{status}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.CARS_READ + "')")
     @Operation(summary = "Get cars by status", description = "Retrieves all cars with a specific status")
     public ResponseEntity<ApiResponse<PageResponse<CarResponse>>> getCarsByStatus(
             @Parameter(description = "Car status") @PathVariable CarStatus status,
@@ -117,7 +118,7 @@ public class CarController {
     }
 
     @GetMapping("/location/{locationId}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.CARS_READ + "')")
     @Operation(summary = "Get cars by location", description = "Retrieves all cars at a specific storage location")
     public ResponseEntity<ApiResponse<PageResponse<CarResponse>>> getCarsByLocation(
             @Parameter(description = "Storage Location ID") @PathVariable Long locationId,
@@ -128,7 +129,7 @@ public class CarController {
     }
 
     @GetMapping("/{id}/movements")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.CARS_READ + "')")
     @Operation(summary = "Get car movement history",
                description = "Location moves of the car, newest first (sortable via sort=movedAt,asc)")
     public ResponseEntity<ApiResponse<PageResponse<VehicleMovementResponse>>> getCarMovements(
@@ -140,7 +141,7 @@ public class CarController {
     }
 
     @PostMapping("/{id}/move")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
+    @PreAuthorize("hasAuthority('" + Perm.CARS_WRITE + "')")
     @Operation(summary = "Move car to location", description = "Moves a car to a different storage location")
     public ResponseEntity<ApiResponse<Void>> moveCarToLocation(
             @Parameter(description = "Car ID") @PathVariable Long id,
@@ -152,7 +153,7 @@ public class CarController {
     }
 
     @PutMapping("/{id}/status")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
+    @PreAuthorize("hasAuthority('" + Perm.CARS_WRITE + "')")
     @Operation(summary = "Update car status", description = "Updates the status of a car")
     public ResponseEntity<ApiResponse<Void>> updateCarStatus(
             @Parameter(description = "Car ID") @PathVariable Long id,
@@ -164,7 +165,7 @@ public class CarController {
     }
 
     @GetMapping("/statistics")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
+    @PreAuthorize("hasAuthority('" + Perm.INVENTORY_STATISTICS + "')")
     @Operation(summary = "Get inventory statistics", description = "Retrieves inventory statistics by status")
     public ResponseEntity<ApiResponse<InventoryStatisticsResponse>> getInventoryStatistics() {
         InventoryStatisticsResponse statistics = carService.getInventoryStatistics();
@@ -172,7 +173,7 @@ public class CarController {
     }
 
     @GetMapping("/inventory-value")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.INVENTORY_VALUE + "')")
     @Operation(summary = "Calculate inventory value", description = "Calculates total value of inventory")
     public ResponseEntity<ApiResponse<BigDecimal>> calculateInventoryValue() {
         BigDecimal value = carService.calculateInventoryValue();

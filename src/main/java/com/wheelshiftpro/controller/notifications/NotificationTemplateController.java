@@ -7,6 +7,7 @@ import com.wheelshiftpro.dto.response.notifications.NotificationTemplateResponse
 import com.wheelshiftpro.enums.notifications.NotificationChannel;
 import com.wheelshiftpro.security.EmployeeUserDetails;
 import com.wheelshiftpro.service.notifications.NotificationTemplateService;
+import com.wheelshiftpro.security.Perm;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -30,7 +31,7 @@ public class NotificationTemplateController {
     private final NotificationTemplateService templateService;
     
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.NOTIFICATION_TEMPLATES_WRITE + "')")
     @Operation(summary = "Create template", description = "Creates a new notification template")
     public ResponseEntity<ApiResponse<NotificationTemplateResponse>> createTemplate(
             @Valid @RequestBody NotificationTemplateRequest request,
@@ -42,7 +43,7 @@ public class NotificationTemplateController {
     }
     
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.NOTIFICATION_TEMPLATES_READ + "')")
     @Operation(summary = "Get template by ID", description = "Retrieves a notification template by ID")
     public ResponseEntity<ApiResponse<NotificationTemplateResponse>> getTemplateById(@PathVariable Long id) {
         NotificationTemplateResponse template = templateService.getTemplateById(id);
@@ -50,7 +51,7 @@ public class NotificationTemplateController {
     }
     
     @GetMapping("/latest")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.NOTIFICATION_TEMPLATES_READ + "')")
     @Operation(summary = "Get latest template", description = "Retrieves the latest version of a template")
     public ResponseEntity<ApiResponse<NotificationTemplateResponse>> getLatestTemplate(
             @RequestParam String name,
@@ -61,7 +62,7 @@ public class NotificationTemplateController {
     }
     
     @GetMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.NOTIFICATION_TEMPLATES_READ + "')")
     @Operation(summary = "Get all templates", description = "Retrieves all notification templates")
     public ResponseEntity<ApiResponse<PageResponse<NotificationTemplateResponse>>> getAllTemplates(
             @PageableDefault(size = 20) Pageable pageable) {
@@ -70,7 +71,7 @@ public class NotificationTemplateController {
     }
     
     @GetMapping("/channel/{channel}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.NOTIFICATION_TEMPLATES_READ + "')")
     @Operation(summary = "Get templates by channel", description = "Retrieves templates for a specific channel")
     public ResponseEntity<ApiResponse<PageResponse<NotificationTemplateResponse>>> getTemplatesByChannel(
             @PathVariable NotificationChannel channel,
@@ -80,7 +81,7 @@ public class NotificationTemplateController {
     }
     
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.NOTIFICATION_TEMPLATES_WRITE + "')")
     @Operation(summary = "Update template", description = "Updates a notification template")
     public ResponseEntity<ApiResponse<NotificationTemplateResponse>> updateTemplate(
             @PathVariable Long id,
@@ -90,7 +91,7 @@ public class NotificationTemplateController {
     }
     
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.NOTIFICATION_TEMPLATES_DELETE + "')")
     @Operation(summary = "Delete template", description = "Deletes a notification template")
     public ResponseEntity<ApiResponse<Void>> deleteTemplate(@PathVariable Long id) {
         templateService.deleteTemplate(id);

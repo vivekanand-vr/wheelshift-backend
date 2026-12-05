@@ -494,4 +494,60 @@ class EmployeeServiceImplTest {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(principal, null, Collections.emptyList()));
     }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // SUPER_ADMIN accounts (escalation guard)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    @Nested
+    @DisplayName("SUPER_ADMIN accounts")
+    class SuperAdminAccounts {
+
+        private final Employee superAdmin = com.wheelshiftpro.security.RbacTestSupport.employee(1L,
+                com.wheelshiftpro.enums.rbac.RoleType.SUPER_ADMIN);
+
+        private void actingAs(com.wheelshiftpro.enums.rbac.RoleType role) {
+            com.wheelshiftpro.security.RbacTestSupport.authenticate(
+                    com.wheelshiftpro.security.RbacTestSupport.employee(2L, role));
+        }
+
+        private void assertProtected(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+            assertThatThrownBy(call).isInstanceOf(com.wheelshiftpro.exception.ForbiddenException.class)
+                    .extracting(e -> ((com.wheelshiftpro.exception.ForbiddenException) e).getErrorCode())
+                    .isEqualTo("SUPER_ADMIN_PROTECTED");
+        }
+
+        @Test
+        @DisplayName("an ADMIN cannot edit, re-password, suspend or delete a SUPER_ADMIN (403 SUPER_ADMIN_PROTECTED)")
+        void adminCannotTouchSuperAdmin() {
+            when(employeeRepository.findById(1L)).thenReturn(Optional.of(superAdmin));
+            actingAs(com.wheelshiftpro.enums.rbac.RoleType.ADMIN);
+
+            assertProtected(() -> employeeService.updateEmployee(1L, requestWithPassword("sa@x.com", "pwned")));
+            assertProtected(() -> employeeService.updateEmployeeStatus(1L, EmployeeStatus.SUSPENDED));
+            assertProtected(() -> employeeService.deleteEmployee(1L));
+            verify(employeeRepository, never()).save(any());
+            verify(employeeRepository, never()).delete(any(Employee.class));
+        }
+
+        @Test
+        @DisplayName("the last active SUPER_ADMIN cannot be deactivated (409 LAST_SUPER_ADMIN), another can")
+        void lastActiveSuperAdmin() {
+            superAdmin.setStatus(EmployeeStatus.ACTIVE);
+            when(employeeRepository.findById(1L)).thenReturn(Optional.of(superAdmin));
+            actingAs(com.wheelshiftpro.enums.rbac.RoleType.SUPER_ADMIN);
+            when(employeeRepository.countByRoleAndStatus(com.wheelshiftpro.enums.rbac.RoleType.SUPER_ADMIN,
+                    EmployeeStatus.ACTIVE)).thenReturn(1L);
+
+            assertThatThrownBy(() -> employeeService.updateEmployeeStatus(1L, EmployeeStatus.INACTIVE))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo("LAST_SUPER_ADMIN");
+
+            when(employeeRepository.countByRoleAndStatus(com.wheelshiftpro.enums.rbac.RoleType.SUPER_ADMIN,
+                    EmployeeStatus.ACTIVE)).thenReturn(2L);
+            when(employeeRepository.save(superAdmin)).thenReturn(superAdmin);
+            employeeService.updateEmployeeStatus(1L, EmployeeStatus.INACTIVE);
+            assertThat(superAdmin.getStatus()).isEqualTo(EmployeeStatus.INACTIVE);
+        }
+    }
 }

@@ -18,6 +18,7 @@ import com.wheelshiftpro.enums.EmployeeStatus;
 import com.wheelshiftpro.enums.rbac.RoleType;
 import com.wheelshiftpro.exception.BusinessException;
 import com.wheelshiftpro.exception.DuplicateResourceException;
+import com.wheelshiftpro.exception.ForbiddenException;
 import com.wheelshiftpro.exception.ResourceNotFoundException;
 import com.wheelshiftpro.mapper.EmployeeMapper;
 import com.wheelshiftpro.repository.EmployeeRepository;
@@ -29,6 +30,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import com.wheelshiftpro.security.CurrentEmployee;
 import com.wheelshiftpro.service.rbac.DataScopeFilter;
+import com.wheelshiftpro.service.rbac.RbacAdministrationGuard;
 import com.wheelshiftpro.service.rbac.DepartmentScope;
 import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
@@ -96,6 +98,7 @@ public class EmployeeServiceImpl implements EmployeeService {
         Employee employee = employeeRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", id));
         assertInScope(employee);
+        assertMayManageAccount(employee);
 
         if (request.getEmail() != null &&
                 employeeRepository.existsByEmailAndIdNot(request.getEmail(), id)) {
@@ -154,6 +157,7 @@ public class EmployeeServiceImpl implements EmployeeService {
         Employee employee = employeeRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", id));
         assertInScope(employee);
+        assertMayManageAccount(employee);
 
         // Check if employee has associated sales
         if (!employee.getHandledSales().isEmpty()) {
@@ -232,6 +236,14 @@ public class EmployeeServiceImpl implements EmployeeService {
                     "SELF_STATUS_CHANGE_FORBIDDEN");
         }
 
+        assertMayManageAccount(employee);
+        if (RbacAdministrationGuard.isSuperAdmin(employee) && employee.getStatus() == EmployeeStatus.ACTIVE
+                && status != EmployeeStatus.ACTIVE
+                && employeeRepository.countByRoleAndStatus(RoleType.SUPER_ADMIN, EmployeeStatus.ACTIVE) <= 1) {
+            throw new BusinessException("The last active SUPER_ADMIN cannot be deactivated or suspended",
+                    RbacAdministrationGuard.LAST_SUPER_ADMIN);
+        }
+
         EmployeeStatus previous = employee.getStatus();
         employee.setStatus(status);
         Employee updated = employeeRepository.save(employee);
@@ -241,6 +253,23 @@ public class EmployeeServiceImpl implements EmployeeService {
                 "From " + previous + " to " + status);
         log.info("Updated employee ID: {} status to: {}", id, status);
         return employeeMapper.toResponse(updated);
+    }
+
+    /**
+     * Only a SUPER_ADMIN may edit, re-password, change the status of or delete a SUPER_ADMIN's account
+     * (403 {@code SUPER_ADMIN_PROTECTED}); calls without an authenticated employee (internal) are not limited.
+     */
+    private static void assertMayManageAccount(Employee target) {
+        if (!RbacAdministrationGuard.isSuperAdmin(target)) {
+            return;
+        }
+        CurrentEmployee.get().ifPresent(actor -> {
+            if (!actor.getId().equals(target.getId())
+                    && !CurrentEmployee.hasAuthority("ROLE_" + RoleType.SUPER_ADMIN.name())) {
+                throw new ForbiddenException("Only a SUPER_ADMIN can change a SUPER_ADMIN's account",
+                        RbacAdministrationGuard.SUPER_ADMIN_PROTECTED);
+            }
+        });
     }
 
     @Override

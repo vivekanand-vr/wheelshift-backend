@@ -9,6 +9,7 @@ import com.wheelshiftpro.utils.FileUrlBuilder;
 import com.wheelshiftpro.service.FileStorageService;
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
+import com.wheelshiftpro.security.Perm;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -48,7 +49,7 @@ public class FileStorageController {
     private final FileStorageService fileStorageService;
 
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.FILES_UPLOAD + "')")
     @Operation(
             summary = "Upload a single file",
             description = "Upload a file and get back the file ID and public URL. Files are automatically segregated by type."
@@ -89,7 +90,7 @@ public class FileStorageController {
     }
 
     @PostMapping(value = "/upload/batch", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.FILES_UPLOAD + "')")
     @Operation(
             summary = "Upload multiple files in batch",
             description = "Upload multiple files at once. Returns details about successful and failed uploads."
@@ -125,7 +126,7 @@ public class FileStorageController {
     }
 
     @GetMapping("/{fileId}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.FILES_READ + "')")
     @Operation(
             description = "Download or stream a file using its unique file ID"
     )
@@ -199,7 +200,7 @@ public class FileStorageController {
     }
 
     @GetMapping("/{fileId}/metadata")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.FILES_READ + "')")
     @Operation(
             summary = "Get file metadata",
             description = "Retrieve metadata information for a file without downloading it"
@@ -223,7 +224,7 @@ public class FileStorageController {
     }
 
     @GetMapping
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.FILES_READ + "')")
     @Operation(
             description = "Retrieve all files with pagination"
     )
@@ -236,7 +237,7 @@ public class FileStorageController {
     }
 
     @GetMapping("/type/{fileType}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.FILES_READ + "')")
     @Operation(
             description = "Retrieve files of a specific type (IMAGE, PDF, EXCEL, CSV, DOCUMENT, OTHER)"
     )
@@ -253,7 +254,7 @@ public class FileStorageController {
     }
 
     @GetMapping("/source/{uploadSource}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.FILES_READ + "')")
     @Operation(
             description = "Retrieve files from a specific upload source"
     )
@@ -270,7 +271,7 @@ public class FileStorageController {
     }
 
     @GetMapping("/user/{uploadedBy}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.FILES_READ + "')")
     @Operation(
             description = "Retrieve files uploaded by a specific user"
     )
@@ -287,7 +288,7 @@ public class FileStorageController {
     }
 
     @PostMapping("/batch-metadata")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.FILES_READ + "')")
     @Operation(
             description = "Retrieve metadata for multiple files by their IDs"
     )
@@ -300,7 +301,7 @@ public class FileStorageController {
     }
 
     @DeleteMapping("/{fileId}/soft")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.FILES_DELETE + "')")
     @Operation(
             summary = "Soft delete a file",
             description = "Mark a file as deleted without removing it from storage"
@@ -324,7 +325,7 @@ public class FileStorageController {
     }
 
     @DeleteMapping("/{fileId}/hard")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.FILES_DELETE + "')")
     @Operation(
             summary = "Hard delete a file",
             description = "Permanently delete a file from storage and database"
@@ -348,7 +349,7 @@ public class FileStorageController {
     }
 
     @PutMapping("/{fileId}/archive")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
+    @PreAuthorize("hasAuthority('" + Perm.FILES_ARCHIVE + "')")
     @Operation(
             description = "Mark a file as archived"
     )
@@ -361,7 +362,7 @@ public class FileStorageController {
     }
 
     @PutMapping("/{fileId}/restore")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
+    @PreAuthorize("hasAuthority('" + Perm.FILES_ARCHIVE + "')")
     @Operation(
             description = "Restore a deleted or archived file to active status"
     )
@@ -374,7 +375,7 @@ public class FileStorageController {
     }
 
     @GetMapping("/statistics")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.FILES_ADMIN + "')")
     @Operation(
             description = "Retrieve storage usage statistics including counts and sizes by file type"
     )
@@ -384,7 +385,7 @@ public class FileStorageController {
     }
 
     @PostMapping("/cleanup")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.FILES_ADMIN + "')")
     @Operation(
             description = "Remove files that have been marked as deleted for more than the specified number of days"
     )

@@ -3,121 +3,90 @@ package com.wheelshiftpro.controller.rbac;
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.request.rbac.EmployeePermissionRequest;
 import com.wheelshiftpro.dto.response.rbac.EmployeePermissionResponse;
-import com.wheelshiftpro.security.EmployeeUserDetails;
+import com.wheelshiftpro.security.Perm;
 import com.wheelshiftpro.service.rbac.EmployeePermissionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Set;
 
 /**
- * REST controller for managing custom employee permissions.
- * Only super admins can assign/remove custom permissions to/from employees.
+ * Custom grants: catalog permissions given to one employee on top of their roles. A grant takes effect on
+ * the employee's next request. Granting needs {@code rbac:permissions:grant} (SUPER_ADMIN by default) and
+ * is subject to the rules in {@code RbacAdministrationGuard}.
  */
-@Slf4j
 @RestController
 @RequestMapping("/api/v1/rbac/employee-permissions")
-@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
 @RequiredArgsConstructor
-@Tag(name = "Employee Custom Permissions", description = "APIs for managing custom permissions assigned directly to employees")
+@Tag(name = "Employee Custom Permissions", description = "Grant catalog permissions to individual employees")
 public class EmployeePermissionController {
 
     private final EmployeePermissionService employeePermissionService;
 
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PostMapping("/employees/{employeeId}")
-    @Operation(summary = "Assign custom permission to employee", 
-               description = "Super admin can assign a custom permission to an employee (independent of roles)")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_PERMISSIONS_GRANT + "')")
+    @Operation(summary = "Grant a custom permission",
+               description = "Body {\"permission\": \"clients:read\", \"reason\": \"...\"}. Unknown codes → 422 UNKNOWN_PERMISSION; "
+                       + "not to yourself; rbac:* permissions only by SUPER_ADMIN; others only permissions they hold")
     public ResponseEntity<ApiResponse<EmployeePermissionResponse>> assignPermissionToEmployee(
             @Parameter(description = "Employee ID") @PathVariable Long employeeId,
-            @Valid @RequestBody EmployeePermissionRequest request,
-            @AuthenticationPrincipal EmployeeUserDetails currentUser) {
-        
-        log.info("Admin {} assigning permission to employee {}", currentUser.getId(), employeeId);
-        
-        EmployeePermissionResponse response = employeePermissionService
-                .assignPermissionToEmployee(employeeId, request, currentUser.getId());
-        
+            @Valid @RequestBody EmployeePermissionRequest request) {
+        EmployeePermissionResponse response = employeePermissionService.assignPermissionToEmployee(employeeId, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success("Created successfully", response));
     }
 
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
-    @DeleteMapping("/employees/{employeeId}/permissions/{permissionId}")
-    @Operation(summary = "Remove custom permission from employee", 
-               description = "Remove a custom permission assignment from an employee")
+    @DeleteMapping("/employees/{employeeId}/permissions/{permission}")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_PERMISSIONS_GRANT + "')")
+    @Operation(summary = "Revoke a custom permission",
+               description = "The permission is given by code (clients:read) or by its row id")
     public ResponseEntity<ApiResponse<Void>> removePermissionFromEmployee(
             @Parameter(description = "Employee ID") @PathVariable Long employeeId,
-            @Parameter(description = "Permission ID") @PathVariable Long permissionId) {
-        
-        log.info("Removing permission {} from employee {}", permissionId, employeeId);
-        
-        employeePermissionService.removePermissionFromEmployee(employeeId, permissionId);
-        
+            @Parameter(description = "Permission code or ID") @PathVariable String permission) {
+        employeePermissionService.removePermissionFromEmployee(employeeId, permission);
         return ResponseEntity.ok(ApiResponse.<Void>success("Deleted successfully", null));
     }
 
     @GetMapping("/employees/{employeeId}")
-    @Operation(summary = "Get employee's custom permissions", 
-               description = "Get all custom permissions assigned to an employee")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_READ + "')")
+    @Operation(summary = "Get employee's custom permissions",
+               description = "All custom grants of an employee, with who granted them and why")
     public ResponseEntity<ApiResponse<List<EmployeePermissionResponse>>> getEmployeeCustomPermissions(
             @Parameter(description = "Employee ID") @PathVariable Long employeeId) {
-        
-        log.debug("Fetching custom permissions for employee {}", employeeId);
-        
-        List<EmployeePermissionResponse> permissions = employeePermissionService
-                .getEmployeeCustomPermissions(employeeId);
-        
-        return ResponseEntity.ok(ApiResponse.success(permissions));
+        return ResponseEntity.ok(ApiResponse.success(employeePermissionService.getEmployeeCustomPermissions(employeeId)));
     }
 
     @GetMapping("/employees/{employeeId}/permission-names")
-    @Operation(summary = "Get employee's custom permission names", 
-               description = "Get custom permission names (e.g., 'cars:write') for an employee")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_READ + "')")
+    @Operation(summary = "Get employee's custom permission codes",
+               description = "Custom permission codes (e.g. 'clients:read') of an employee")
     public ResponseEntity<ApiResponse<Set<String>>> getEmployeeCustomPermissionNames(
             @Parameter(description = "Employee ID") @PathVariable Long employeeId) {
-        
-        log.debug("Fetching custom permission names for employee {}", employeeId);
-        
-        Set<String> permissionNames = employeePermissionService
-                .getEmployeeCustomPermissionNames(employeeId);
-        
-        return ResponseEntity.ok(ApiResponse.success(permissionNames));
+        return ResponseEntity.ok(ApiResponse.success(employeePermissionService.getEmployeeCustomPermissionNames(employeeId)));
     }
 
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @DeleteMapping("/employees/{employeeId}")
-    @Operation(summary = "Remove all custom permissions from employee", 
-               description = "Remove all custom permission assignments from an employee")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_PERMISSIONS_GRANT + "')")
+    @Operation(summary = "Revoke all custom permissions of an employee",
+               description = "Removes every custom grant of the employee (same rules as revoking one)")
     public ResponseEntity<ApiResponse<Void>> removeAllCustomPermissions(
             @Parameter(description = "Employee ID") @PathVariable Long employeeId) {
-        
-        log.info("Removing all custom permissions from employee {}", employeeId);
-        
         employeePermissionService.removeAllCustomPermissions(employeeId);
-        
         return ResponseEntity.ok(ApiResponse.<Void>success("Deleted successfully", null));
     }
 
     @GetMapping("/{id}")
-    @Operation(summary = "Get employee permission by ID", 
-               description = "Get a specific employee permission assignment by ID")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_READ + "')")
+    @Operation(summary = "Get a custom grant by ID", description = "One custom grant by its id")
     public ResponseEntity<ApiResponse<EmployeePermissionResponse>> getEmployeePermissionById(
             @Parameter(description = "Employee Permission ID") @PathVariable Long id) {
-        
-        log.debug("Fetching employee permission {}", id);
-        
-        EmployeePermissionResponse response = employeePermissionService.getEmployeePermissionById(id);
-        
-        return ResponseEntity.ok(ApiResponse.success(response));
+        return ResponseEntity.ok(ApiResponse.success(employeePermissionService.getEmployeePermissionById(id)));
     }
 }

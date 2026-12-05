@@ -6,6 +6,7 @@ import com.wheelshiftpro.dto.response.CarModelResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
 import com.wheelshiftpro.enums.FuelType;
 import com.wheelshiftpro.service.CarModelService;
+import com.wheelshiftpro.security.Perm;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -27,7 +28,7 @@ public class CarModelController {
     private final CarModelService carModelService;
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.VEHICLE_MODELS_WRITE + "')")
     @Operation(summary = "Create a new car model", description = "Creates a new car model with specified details")
     public ResponseEntity<ApiResponse<CarModelResponse>> createCarModel(
             @Valid @RequestBody CarModelRequest request) {
@@ -37,7 +38,7 @@ public class CarModelController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.VEHICLE_MODELS_WRITE + "')")
     @Operation(summary = "Update a car model", description = "Updates an existing car model by ID")
     public ResponseEntity<ApiResponse<CarModelResponse>> updateCarModel(
             @Parameter(description = "Car Model ID") @PathVariable Long id,
@@ -47,7 +48,7 @@ public class CarModelController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.VEHICLE_MODELS_READ + "')")
     @Operation(summary = "Get car model by ID", description = "Retrieves a specific car model by its ID")
     public ResponseEntity<ApiResponse<CarModelResponse>> getCarModelById(
             @Parameter(description = "Car Model ID") @PathVariable Long id) {
@@ -56,7 +57,7 @@ public class CarModelController {
     }
 
     @GetMapping
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.VEHICLE_MODELS_READ + "')")
     @Operation(summary = "Get all car models", description = "Retrieves all car models with pagination")
     public ResponseEntity<ApiResponse<PageResponse<CarModelResponse>>> getAllCarModels(
             @Parameter(description = "Page number (0-indexed)") @RequestParam(defaultValue = "0") int page,
@@ -66,7 +67,7 @@ public class CarModelController {
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.VEHICLE_MODELS_DELETE + "')")
     @Operation(summary = "Delete a car model", description = "Deletes a car model by ID if no cars are associated")
     public ResponseEntity<ApiResponse<Void>> deleteCarModel(
             @Parameter(description = "Car Model ID") @PathVariable Long id) {
@@ -75,7 +76,7 @@ public class CarModelController {
     }
 
     @GetMapping("/search")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.VEHICLE_MODELS_READ + "')")
     @Operation(summary = "Search car models", description = "Search car models with multiple filter criteria")
     public ResponseEntity<ApiResponse<PageResponse<CarModelResponse>>> searchCarModels(
             @Parameter(description = "Make filter") @RequestParam(required = false) String make,
@@ -90,7 +91,7 @@ public class CarModelController {
     }
 
     @GetMapping("/makes")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.VEHICLE_MODELS_READ + "')")
     @Operation(summary = "Get all makes", description = "Retrieves all distinct car makes")
     public ResponseEntity<ApiResponse<List<String>>> getAllMakes() {
         List<String> makes = carModelService.getAllMakes();
@@ -98,7 +99,7 @@ public class CarModelController {
     }
 
     @GetMapping("/models")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.VEHICLE_MODELS_READ + "')")
     @Operation(summary = "Get models by make", description = "Retrieves all models for a specific make")
     public ResponseEntity<ApiResponse<List<String>>> getModelsByMake(
             @Parameter(description = "Car make") @RequestParam String make) {
@@ -107,7 +108,7 @@ public class CarModelController {
     }
 
     @GetMapping("/variants")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.VEHICLE_MODELS_READ + "')")
     @Operation(summary = "Get variants", description = "Retrieves all variants for a specific make and model")
     public ResponseEntity<ApiResponse<List<String>>> getVariantsByMakeAndModel(
             @Parameter(description = "Car make") @RequestParam String make,
@@ -117,7 +118,7 @@ public class CarModelController {
     }
 
     @GetMapping("/fuel-types")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.VEHICLE_MODELS_READ + "')")
     @Operation(summary = "Get all fuel types", description = "Retrieves all available fuel types")
     public ResponseEntity<ApiResponse<List<FuelType>>> getAllFuelTypes() {
         List<FuelType> fuelTypes = carModelService.getAllFuelTypes();
@@ -125,7 +126,7 @@ public class CarModelController {
     }
 
     @GetMapping("/body-types")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.VEHICLE_MODELS_READ + "')")
     @Operation(summary = "Get all body types", description = "Retrieves all available body types")
     public ResponseEntity<ApiResponse<List<String>>> getAllBodyTypes() {
         List<String> bodyTypes = carModelService.getAllBodyTypes();

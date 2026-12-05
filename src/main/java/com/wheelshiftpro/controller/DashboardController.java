@@ -5,6 +5,7 @@ import com.wheelshiftpro.dto.response.dashboard.*;
 import com.wheelshiftpro.exception.ResourceNotFoundException;
 import com.wheelshiftpro.service.DashboardService;
 import com.wheelshiftpro.service.EmployeeService;
+import com.wheelshiftpro.security.Perm;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -35,7 +36,7 @@ public class DashboardController {
      * Get admin dashboard with system-wide metrics
      */
     @GetMapping("/admin")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.DASHBOARDS_ADMIN + "')")
     @Operation(
         summary = "Get admin dashboard",
         description = "Retrieves comprehensive dashboard data for administrators including overview stats, " +
@@ -60,7 +61,7 @@ public class DashboardController {
      * Get sales dashboard with pipeline and performance metrics
      */
     @GetMapping("/sales")
-    @PreAuthorize("hasAnyRole('SALES', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.DASHBOARDS_SALES + "')")
     @Operation(
         summary = "Get sales dashboard",
         description = "Retrieves sales-specific dashboard with personal stats, sales pipeline, performance metrics, " +
@@ -85,7 +86,7 @@ public class DashboardController {
      * Get inspector dashboard with inspection queue and tasks
      */
     @GetMapping("/inspector")
-    @PreAuthorize("hasAnyRole('INSPECTOR', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.DASHBOARDS_INSPECTOR + "')")
     @Operation(
         summary = "Get inspector dashboard",
         description = "Retrieves inspector-specific dashboard with inspection queue, personal statistics, " +
@@ -110,7 +111,7 @@ public class DashboardController {
      * Get finance dashboard with financial metrics and reports
      */
     @GetMapping("/finance")
-    @PreAuthorize("hasAnyRole('FINANCE', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.DASHBOARDS_FINANCE + "')")
     @Operation(
         summary = "Get finance dashboard",
         description = "Retrieves finance-specific dashboard with financial overview, transaction summary, " +
@@ -135,7 +136,7 @@ public class DashboardController {
      * Get store manager dashboard with location and movement metrics
      */
     @GetMapping("/store-manager")
-    @PreAuthorize("hasAnyRole('STORE_MANAGER', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.DASHBOARDS_STORE_MANAGER + "')")
     @Operation(
         summary = "Get store manager dashboard",
         description = "Retrieves store manager dashboard with location overview, vehicle distribution, " +

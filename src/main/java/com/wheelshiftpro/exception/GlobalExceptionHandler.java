@@ -576,6 +576,29 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Handle a well-formed request with an unusable value (unknown permission, scope value, ACL target) — 422 with a code
+     */
+    @ExceptionHandler(InvalidRequestException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidRequestException(
+            InvalidRequestException ex,
+            HttpServletRequest request) {
+
+        log.warn("Invalid request {}: {} ({})", request.getRequestURI(), ex.getMessage(), ex.getErrorCode());
+
+        ErrorResponse errorResponse = ErrorResponse.builder()
+                .type("about:blank")
+                .title("Unprocessable Request")
+                .status(422)
+                .detail(ex.getMessage())
+                .instance(request.getRequestURI())
+                .code(ex.getErrorCode())
+                .timestamp(LocalDateTime.now())
+                .build();
+
+        return new ResponseEntity<>(errorResponse, HttpStatus.valueOf(422));
+    }
+
+    /**
      * Handle a record-level denial (ownership, ACL, data scope) — 403 with a specific code
      */
     @ExceptionHandler(ForbiddenException.class)

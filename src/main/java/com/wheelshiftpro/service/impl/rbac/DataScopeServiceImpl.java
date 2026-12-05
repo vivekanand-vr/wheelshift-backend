@@ -10,13 +10,16 @@ import com.wheelshiftpro.enums.notifications.NotificationEventType;
 import com.wheelshiftpro.enums.rbac.ScopeEffect;
 import com.wheelshiftpro.enums.rbac.ScopeType;
 import com.wheelshiftpro.exception.DuplicateResourceException;
+import com.wheelshiftpro.exception.InvalidRequestException;
 import com.wheelshiftpro.exception.ResourceNotFoundException;
 import com.wheelshiftpro.repository.EmployeeRepository;
+import com.wheelshiftpro.repository.StorageLocationRepository;
 import com.wheelshiftpro.repository.rbac.EmployeeDataScopeRepository;
 import com.wheelshiftpro.security.EmployeeUserDetails;
 import com.wheelshiftpro.service.AuditService;
 import com.wheelshiftpro.service.notifications.NotificationEventHelper;
 import com.wheelshiftpro.service.rbac.DataScopeService;
+import com.wheelshiftpro.service.rbac.RbacAdministrationGuard;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
@@ -30,7 +33,10 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Service implementation for Employee Data Scope operations
+ * Employee data scopes. Writes are guarded by {@link RbacAdministrationGuard} (nobody edits their own scopes,
+ * only a SUPER_ADMIN edits a SUPER_ADMIN's) and values are validated per type:
+ * LOCATION = id of an existing storage location, DEPARTMENT = non-blank text (trimmed),
+ * ASSIGNMENT = {@code OWN}. Invalid values → 422 {@value #INVALID_SCOPE_VALUE}.
  */
 @Service
 @Slf4j
@@ -42,6 +48,12 @@ public class DataScopeServiceImpl implements DataScopeService {
     private final EmployeeRepository employeeRepository;
     private final AuditService auditService;
     private final NotificationEventHelper notificationEventHelper;
+    private final StorageLocationRepository storageLocationRepository;
+    private final RbacAdministrationGuard guard;
+
+    public static final String INVALID_SCOPE_VALUE = "INVALID_SCOPE_VALUE";
+    public static final String SCOPE_TYPE_VALUE_IMMUTABLE = "SCOPE_TYPE_VALUE_IMMUTABLE";
+    public static final String ASSIGNMENT_OWN = "OWN";
 
     @Override
     public DataScopeResponse addScopeToEmployee(Long employeeId, DataScopeRequest request) {
@@ -49,20 +61,22 @@ public class DataScopeServiceImpl implements DataScopeService {
 
         Employee employee = employeeRepository.findById(employeeId)
                 .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", employeeId));
+        guard.assertMayModify(employee, "data scopes");
+        String value = normalizeValue(request.getScopeType(), request.getScopeValue());
 
         // Check if scope already exists
         EmployeeDataScope existing = dataScopeRepository.findByEmployeeIdAndScopeTypeAndScopeValue(
-                employeeId, request.getScopeType(), request.getScopeValue());
+                employeeId, request.getScopeType(), value);
 
         if (existing != null) {
             throw new DuplicateResourceException(
-                    "DataScope", request.getScopeType() + ":" + request.getScopeValue(), employeeId);
+                    "DataScope", request.getScopeType() + ":" + value, employeeId);
         }
 
         EmployeeDataScope scope = EmployeeDataScope.builder()
                 .employee(employee)
                 .scopeType(request.getScopeType())
-                .scopeValue(request.getScopeValue())
+                .scopeValue(value)
                 .effect(request.getEffect())
                 .description(request.getDescription())
                 .build();
@@ -72,7 +86,7 @@ public class DataScopeServiceImpl implements DataScopeService {
 
         auditService.log(AuditCategory.EMPLOYEE, scope.getId(), "CREATE_DATA_SCOPE",
                 AuditLevel.CRITICAL, resolveCurrentEmployee(),
-                "Employee " + employeeId + " — " + request.getScopeType() + " (" + request.getEffect() + ")");
+                "Employee " + employeeId + " — " + request.getScopeType() + "=" + value + " (" + request.getEffect() + ")");
 
         notificationEventHelper.notifyEmployee(employeeId, NotificationEventType.DATA_SCOPE_CHANGED,
                 "EmployeeDataScope", scope.getId(), java.util.Map.of(
@@ -88,6 +102,12 @@ public class DataScopeServiceImpl implements DataScopeService {
 
         EmployeeDataScope scope = dataScopeRepository.findById(scopeId)
                 .orElseThrow(() -> new ResourceNotFoundException("EmployeeDataScope", "id", scopeId));
+        guard.assertMayModify(scope.getEmployee(), "data scopes");
+        if (request.getScopeType() != scope.getScopeType()
+                || !normalizeValue(request.getScopeType(), request.getScopeValue()).equals(scope.getScopeValue())) {
+            throw new InvalidRequestException("Only the effect and description of a scope can change; "
+                    + "remove it and add a new one to change its type or value", SCOPE_TYPE_VALUE_IMMUTABLE);
+        }
 
         scope.setEffect(request.getEffect());
         scope.setDescription(request.getDescription());
@@ -108,6 +128,7 @@ public class DataScopeServiceImpl implements DataScopeService {
 
         EmployeeDataScope scope = dataScopeRepository.findById(scopeId)
                 .orElseThrow(() -> new ResourceNotFoundException("EmployeeDataScope", "id", scopeId));
+        guard.assertMayModify(scope.getEmployee(), "data scopes");
 
         Long employeeId = scope.getEmployee().getId();
         dataScopeRepository.delete(scope);
@@ -177,6 +198,44 @@ public class DataScopeServiceImpl implements DataScopeService {
                 .filter(scope -> scope.getEffect() == effect)
                 .map(EmployeeDataScope::getScopeValue)
                 .collect(Collectors.toSet());
+    }
+
+    /**
+     * Canonical stored value: LOCATION → the id of an existing storage location ("3"), ASSIGNMENT → "OWN",
+     * DEPARTMENT → the trimmed name.
+     */
+    private String normalizeValue(ScopeType type, String raw) {
+        String value = raw == null ? "" : raw.trim();
+        switch (type) {
+            case LOCATION -> {
+                long id;
+                try {
+                    id = Long.parseLong(value);
+                } catch (NumberFormatException e) {
+                    throw new InvalidRequestException("A LOCATION scope value must be a storage-location id, got '"
+                            + value + "'", INVALID_SCOPE_VALUE);
+                }
+                if (id <= 0 || !storageLocationRepository.existsById(id)) {
+                    throw new InvalidRequestException("No storage location with id " + value, INVALID_SCOPE_VALUE);
+                }
+                return Long.toString(id);
+            }
+            case ASSIGNMENT -> {
+                if (!ASSIGNMENT_OWN.equalsIgnoreCase(value)) {
+                    throw new InvalidRequestException("An ASSIGNMENT scope value must be OWN, got '" + value + "'",
+                            INVALID_SCOPE_VALUE);
+                }
+                return ASSIGNMENT_OWN;
+            }
+            case DEPARTMENT -> {
+                if (value.isEmpty()) {
+                    throw new InvalidRequestException("A DEPARTMENT scope value must name a department",
+                            INVALID_SCOPE_VALUE);
+                }
+                return value;
+            }
+            default -> throw new InvalidRequestException("Unsupported scope type " + type, INVALID_SCOPE_VALUE);
+        }
     }
 
     private Employee resolveCurrentEmployee() {

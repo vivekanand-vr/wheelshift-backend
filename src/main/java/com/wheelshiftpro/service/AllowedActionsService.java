@@ -10,7 +10,7 @@ import java.util.List;
 
 /**
  * Computes the actions the <b>current employee</b> may perform on a record, given its state and
- * the employee's roles. Returned as {@code allowedActions} on detail responses so the frontend
+ * the employee's permissions (role matrix + custom grants — the same checks as the endpoints). Returned as {@code allowedActions} on detail responses so the frontend
  * renders exactly the buttons that will succeed.
  *
  * <p>Vocabulary (status changes carry the target: {@code CHANGE_STATUS:MAINTENANCE}):
@@ -23,7 +23,7 @@ import java.util.List;
  * </ul>
  *
  * <p>The lists are advisory and never more permissive than the server: every write endpoint still
- * enforces its own role and business-rule checks.
+ * enforces its own permission and business-rule checks.
  */
 public interface AllowedActionsService {
 

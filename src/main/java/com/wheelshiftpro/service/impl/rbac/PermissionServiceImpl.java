@@ -1,235 +1,128 @@
 package com.wheelshiftpro.service.impl.rbac;
 
-import com.wheelshiftpro.dto.request.rbac.PermissionRequest;
 import com.wheelshiftpro.dto.response.rbac.PermissionResponse;
 import com.wheelshiftpro.entity.Employee;
 import com.wheelshiftpro.entity.rbac.Permission;
-import com.wheelshiftpro.enums.AuditCategory;
-import com.wheelshiftpro.enums.AuditLevel;
-import com.wheelshiftpro.exception.BusinessException;
-import com.wheelshiftpro.exception.DuplicateResourceException;
+import com.wheelshiftpro.entity.rbac.Role;
+import com.wheelshiftpro.enums.rbac.PermissionCode;
+import com.wheelshiftpro.enums.rbac.RoleType;
+import com.wheelshiftpro.exception.InvalidRequestException;
 import com.wheelshiftpro.exception.ResourceNotFoundException;
 import com.wheelshiftpro.repository.EmployeeRepository;
 import com.wheelshiftpro.repository.rbac.EmployeePermissionRepository;
 import com.wheelshiftpro.repository.rbac.PermissionRepository;
-import com.wheelshiftpro.security.EmployeeUserDetails;
-import com.wheelshiftpro.service.AuditService;
+import com.wheelshiftpro.repository.rbac.RoleRepository;
+import com.wheelshiftpro.security.RolePermissions;
 import com.wheelshiftpro.service.rbac.PermissionService;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
-
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.HashSet;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * Service implementation for Permission operations
+ * Catalog and matrix come from code; the database rows only contribute their ids (and timestamps), which
+ * custom grants reference.
  */
 @Service
 @Slf4j
 @RequiredArgsConstructor
-@Transactional(rollbackFor = Exception.class)
+@Transactional(readOnly = true)
 public class PermissionServiceImpl implements PermissionService {
 
+    public static final String UNKNOWN_PERMISSION = "UNKNOWN_PERMISSION";
+
     private final PermissionRepository permissionRepository;
+    private final RoleRepository roleRepository;
     private final EmployeeRepository employeeRepository;
     private final EmployeePermissionRepository employeePermissionRepository;
-    private final AuditService auditService;
 
     @Override
-    public PermissionResponse createPermission(PermissionRequest request) {
-        log.info("Creating new permission: {}:{}", request.getResource(), request.getAction());
-
-        String permissionName = Permission.buildPermissionName(request.getResource(), request.getAction());
-
-        if (permissionRepository.existsByName(permissionName)) {
-            throw new DuplicateResourceException("Permission", "name", permissionName);
-        }
-
-        Permission permission = Permission.builder()
-                .resource(request.getResource())
-                .action(request.getAction())
-                .name(permissionName)
-                .description(request.getDescription())
-                .build();
-
-        permission = permissionRepository.save(permission);
-        log.info("Permission created successfully with ID: {}", permission.getId());
-
-        auditService.log(AuditCategory.EMPLOYEE, permission.getId(), "CREATE_PERMISSION",
-                AuditLevel.CRITICAL, resolveCurrentEmployee(),
-                "Permission: " + permission.getName());
-
-        return mapToResponse(permission);
-    }
-
-    @Override
-    public PermissionResponse updatePermission(Long permissionId, PermissionRequest request) {
-        log.info("Updating permission with ID: {}", permissionId);
-
-        Permission permission = getPermissionEntityById(permissionId);
-
-        permission.setDescription(request.getDescription());
-        permission = permissionRepository.save(permission);
-
-        log.info("Permission updated successfully: {}", permissionId);
-
-        auditService.log(AuditCategory.EMPLOYEE, permissionId, "UPDATE_PERMISSION",
-                AuditLevel.CRITICAL, resolveCurrentEmployee(),
-                "Permission: " + permission.getName());
-
-        return mapToResponse(permission);
-    }
-
-    @Override
-    public void deletePermission(Long permissionId) {
-        log.info("Deleting permission with ID: {}", permissionId);
-
-        Permission permission = getPermissionEntityById(permissionId);
-
-        if (!permission.getRoles().isEmpty()) {
-            throw new BusinessException(
-                    "Cannot delete permission " + permission.getName() + " because it is assigned to roles",
-                    "PERMISSION_HAS_ROLES");
-        }
-
-        String permissionName = permission.getName();
-        permissionRepository.delete(permission);
-        log.info("Permission deleted successfully: {}", permissionId);
-
-        auditService.log(AuditCategory.EMPLOYEE, permissionId, "DELETE_PERMISSION",
-                AuditLevel.CRITICAL, resolveCurrentEmployee(),
-                "Permission: " + permissionName);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public PermissionResponse getPermissionById(Long permissionId) {
-        log.debug("Fetching permission with ID: {}", permissionId);
-        return mapToResponse(getPermissionEntityById(permissionId));
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public PermissionResponse getPermissionByName(String name) {
-        log.debug("Fetching permission with name: {}", name);
-        Permission permission = permissionRepository.findByName(name)
-                .orElseThrow(() -> new ResourceNotFoundException("Permission", "name", name));
-        return mapToResponse(permission);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
     public List<PermissionResponse> getAllPermissions() {
-        log.debug("Fetching all permissions");
-        return permissionRepository.findAll().stream()
-                .map(this::mapToResponse)
-                .collect(Collectors.toList());
+        return describe(EnumSet.allOf(PermissionCode.class));
     }
 
     @Override
-    @Transactional(readOnly = true)
-    public Set<PermissionResponse> getPermissionsByRoleId(Long roleId) {
-        log.debug("Fetching permissions for role ID: {}", roleId);
-        return permissionRepository.findByRoleId(roleId).stream()
-                .map(this::mapToResponse)
-                .collect(Collectors.toSet());
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public Set<PermissionResponse> getPermissionsByEmployeeId(Long employeeId) {
-        log.debug("Fetching permissions for employee ID: {}", employeeId);
-        return permissionRepository.findByEmployeeId(employeeId).stream()
-                .map(this::mapToResponse)
-                .collect(Collectors.toSet());
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public Permission getPermissionEntityById(Long permissionId) {
-        return permissionRepository.findById(permissionId)
+    public PermissionResponse getPermissionById(Long permissionId) {
+        Permission row = permissionRepository.findById(permissionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Permission", "id", permissionId));
+        PermissionCode code = PermissionCode.fromCode(row.getName())
+                .orElseThrow(() -> new ResourceNotFoundException("Permission", "id", permissionId));
+        return toResponse(code, row);
     }
 
     @Override
-    @Transactional(readOnly = true)
-    public boolean hasPermission(Long employeeId, String permissionName) {
-        log.debug("Checking if employee {} has permission {}", employeeId, permissionName);
+    public PermissionResponse getPermissionByName(String name) {
+        PermissionCode code = PermissionCode.fromCode(name)
+                .orElseThrow(() -> new ResourceNotFoundException("Permission", "name", name));
+        return describe(List.of(code)).get(0);
+    }
 
+    @Override
+    public List<PermissionResponse> getPermissionsByRoleId(Long roleId) {
+        Role role = roleRepository.findById(roleId)
+                .orElseThrow(() -> new ResourceNotFoundException("Role", "id", roleId));
+        return describe(RolePermissions.of(role.getName()));
+    }
+
+    @Override
+    public List<PermissionResponse> getPermissionsByEmployeeId(Long employeeId) {
+        return describe(getEmployeePermissions(employeeId).stream()
+                .map(c -> PermissionCode.fromCode(c).orElseThrow())
+                .collect(Collectors.toCollection(() -> EnumSet.noneOf(PermissionCode.class))));
+    }
+
+    @Override
+    public Set<String> getEmployeePermissions(Long employeeId) {
         Employee employee = employeeRepository.findById(employeeId)
                 .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", employeeId));
-        log.debug("Checking permissions for employee ID: {}", employee.getId());
-        
-        // Check role-based permissions
-        Set<Permission> rolePermissions = permissionRepository.findByEmployeeId(employeeId);
-        boolean hasRolePermission = rolePermissions.stream()
-                .anyMatch(p -> p.getName().equals(permissionName));
-        
-        if (hasRolePermission) {
-            log.debug("Employee {} has permission {} through roles", employeeId, permissionName);
-            return true;
-        }
-        
-        // Check custom employee permissions
-        Set<String> customPermissions = new HashSet<>(employeePermissionRepository.findPermissionNamesByEmployeeId(employeeId));
-        boolean hasCustomPermission = customPermissions.contains(permissionName);
-        
-        if (hasCustomPermission) {
-            log.debug("Employee {} has custom permission {}", employeeId, permissionName);
-        }
-        
-        return hasCustomPermission;
+        Set<RoleType> roles = employee.getRoles().stream().map(Role::getName)
+                .collect(Collectors.toCollection(() -> EnumSet.noneOf(RoleType.class)));
+        return RolePermissions.effective(roles, employeePermissionRepository.findPermissionNamesByEmployeeId(employeeId));
     }
 
     @Override
-    @Transactional(readOnly = true)
-    public Set<String> getEmployeePermissions(Long employeeId) {
-        log.debug("Fetching permission names for employee ID: {}", employeeId);
-        
-        // Verify employee exists
-        employeeRepository.findById(employeeId)
-                .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", employeeId));
-        
-        // Get role-based permissions
-        Set<Permission> rolePermissions = permissionRepository.findByEmployeeId(employeeId);
-        Set<String> allPermissions = rolePermissions.stream()
-                .map(Permission::getName)
-                .collect(Collectors.toCollection(HashSet::new));
-        
-        // Add custom employee permissions
-        Set<String> customPermissions = new HashSet<>(employeePermissionRepository.findPermissionNamesByEmployeeId(employeeId));
-        allPermissions.addAll(customPermissions);
-        
-        log.debug("Employee {} has {} total permissions ({} from roles, {} custom)", 
-                  employeeId, allPermissions.size(), rolePermissions.size(), customPermissions.size());
-        
-        return allPermissions;
+    public Map<RoleType, List<String>> getRolePermissionMatrix() {
+        Map<RoleType, List<String>> matrix = new EnumMap<>(RoleType.class);
+        Arrays.stream(RoleType.values()).forEach(role -> matrix.put(role,
+                RolePermissions.of(role).stream().map(PermissionCode::code).toList()));
+        return matrix;
     }
 
-    private Employee resolveCurrentEmployee() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.getPrincipal() instanceof EmployeeUserDetails u) {
-            return employeeRepository.getReferenceById(u.getId());
-        }
-        return null;
+    @Override
+    public List<PermissionResponse> describe(Collection<PermissionCode> codes) {
+        Map<String, Permission> rows = permissionRepository.findAll().stream()
+                .collect(Collectors.toMap(Permission::getName, Function.identity(), (a, b) -> a));
+        EnumSet<PermissionCode> ordered = codes.isEmpty() ? EnumSet.noneOf(PermissionCode.class) : EnumSet.copyOf(codes);
+        return ordered.stream().map(code -> toResponse(code, rows.get(code.code()))).toList();
     }
 
-    private PermissionResponse mapToResponse(Permission permission) {
+    @Override
+    public PermissionCode requireCatalogPermission(String code) {
+        return PermissionCode.fromCode(code).orElseThrow(() -> new InvalidRequestException(
+                "Unknown permission '" + code + "': only permissions from the catalog (GET /api/v1/rbac/permissions) can be granted",
+                UNKNOWN_PERMISSION));
+    }
+
+    static PermissionResponse toResponse(PermissionCode code, Permission row) {
         return PermissionResponse.builder()
-                .id(permission.getId())
-                .resource(permission.getResource())
-                .action(permission.getAction())
-                .name(permission.getName())
-                .description(permission.getDescription())
-                .createdAt(permission.getCreatedAt())
-                .updatedAt(permission.getUpdatedAt())
+                .id(row != null ? row.getId() : null)
+                .resource(code.resource())
+                .action(code.action())
+                .name(code.code())
+                .group(code.group())
+                .description(code.description())
+                .createdAt(row != null ? row.getCreatedAt() : null)
+                .updatedAt(row != null ? row.getUpdatedAt() : null)
                 .build();
     }
 }

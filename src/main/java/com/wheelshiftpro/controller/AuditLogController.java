@@ -6,6 +6,7 @@ import com.wheelshiftpro.dto.response.PageResponse;
 import com.wheelshiftpro.enums.AuditCategory;
 import com.wheelshiftpro.enums.AuditLevel;
 import com.wheelshiftpro.service.AuditService;
+import com.wheelshiftpro.security.Perm;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -26,7 +27,7 @@ public class AuditLogController {
     private final AuditService auditService;
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.AUDIT_LOGS_READ + "')")
     @Operation(
             summary = "Get audit logs",
             description = "Returns a paginated, filterable list of all audit records. "

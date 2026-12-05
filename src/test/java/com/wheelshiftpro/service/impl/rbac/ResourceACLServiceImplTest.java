@@ -12,22 +12,32 @@ import com.wheelshiftpro.enums.rbac.ResourceType;
 import com.wheelshiftpro.enums.rbac.RoleType;
 import com.wheelshiftpro.enums.rbac.SubjectType;
 import com.wheelshiftpro.exception.DuplicateResourceException;
+import com.wheelshiftpro.exception.ForbiddenException;
+import com.wheelshiftpro.exception.InvalidRequestException;
 import com.wheelshiftpro.exception.ResourceNotFoundException;
+import com.wheelshiftpro.repository.CarRepository;
+import com.wheelshiftpro.repository.ClientRepository;
 import com.wheelshiftpro.repository.EmployeeRepository;
+import com.wheelshiftpro.repository.FinancialTransactionRepository;
+import com.wheelshiftpro.repository.InquiryRepository;
+import com.wheelshiftpro.repository.ReservationRepository;
+import com.wheelshiftpro.repository.SaleRepository;
 import com.wheelshiftpro.repository.rbac.ResourceACLRepository;
-import com.wheelshiftpro.security.EmployeeUserDetails;
+import com.wheelshiftpro.repository.rbac.RoleRepository;
+import com.wheelshiftpro.security.RbacTestSupport;
 import com.wheelshiftpro.service.AuditService;
+import com.wheelshiftpro.service.rbac.RbacAdministrationGuard;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 
 import java.util.Collections;
 import java.util.HashSet;
@@ -35,35 +45,57 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
+import static com.wheelshiftpro.security.RbacTestSupport.employee;
+import static com.wheelshiftpro.security.RbacTestSupport.role;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 @DisplayName("ResourceACLServiceImpl Tests")
 class ResourceACLServiceImplTest {
 
     @Mock private ResourceACLRepository aclRepository;
     @Mock private EmployeeRepository employeeRepository;
     @Mock private AuditService auditService;
+    @Mock private RoleRepository roleRepository;
+    @Mock private CarRepository carRepository;
+    @Mock private ClientRepository clientRepository;
+    @Mock private InquiryRepository inquiryRepository;
+    @Mock private ReservationRepository reservationRepository;
+    @Mock private SaleRepository saleRepository;
+    @Mock private FinancialTransactionRepository financialTransactionRepository;
 
-    @InjectMocks private ResourceACLServiceImpl aclService;
+    private ResourceACLServiceImpl aclService;
+
+    private final Employee admin = employee(2L, RoleType.ADMIN);
+
+    @BeforeEach
+    void setUp() {
+        aclService = new ResourceACLServiceImpl(aclRepository, employeeRepository, auditService, roleRepository,
+                new RbacAdministrationGuard(employeeRepository), carRepository, clientRepository, inquiryRepository,
+                reservationRepository, saleRepository, financialTransactionRepository);
+        when(carRepository.existsById(100L)).thenReturn(true);
+        when(clientRepository.existsById(1L)).thenReturn(true);
+        when(employeeRepository.findById(5L)).thenReturn(Optional.of(employee(5L, RoleType.SALES)));
+        when(employeeRepository.findById(1L)).thenReturn(Optional.of(employee(1L, RoleType.SUPER_ADMIN)));
+        when(employeeRepository.findById(2L)).thenReturn(Optional.of(admin));
+        for (RoleType t : RoleType.values()) {
+            when(roleRepository.findById((long) t.ordinal() + 1)).thenReturn(Optional.of(role(t)));
+        }
+        when(employeeRepository.getReferenceById(anyLong())).thenAnswer(inv -> employee(inv.getArgument(0)));
+        when(aclRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        RbacTestSupport.authenticate(admin);
+    }
 
     @AfterEach
     void clearSecurityContext() {
-        SecurityContextHolder.clearContext();
-    }
-
-    private void setUpAuthenticatedEmployee(Long employeeId) {
-        Employee e = new Employee();
-        e.setId(employeeId);
-        EmployeeUserDetails principal = mock(EmployeeUserDetails.class);
-        when(principal.getId()).thenReturn(employeeId);
-        SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(principal, null, Collections.emptyList()));
-        when(employeeRepository.getReferenceById(employeeId)).thenReturn(e);
+        RbacTestSupport.clear();
     }
 
     private ResourceACLRequest buildRequest(SubjectType subjectType, Long subjectId, AccessLevel access) {
@@ -89,95 +121,88 @@ class ResourceACLServiceImplTest {
                 .build();
     }
 
+    private static void assertForbidden(Runnable call, String code) {
+        assertThatThrownBy(call::run).isInstanceOf(ForbiddenException.class)
+                .extracting(e -> ((ForbiddenException) e).getErrorCode()).isEqualTo(code);
+    }
+
     // -------------------------------------------------------------------------
     @Nested
     @DisplayName("addACL")
     class AddACL {
 
         @Test
-        @DisplayName("should add ACL entry and log CRITICAL audit")
+        @DisplayName("adds the grant with grantedBy = the authenticated employee, audited CRITICAL")
         void happyPath() {
-            ResourceACLRequest request = buildRequest(SubjectType.EMPLOYEE, 5L, AccessLevel.READ);
+            ResourceACLResponse result = aclService.addACL(ResourceType.CAR, 100L,
+                    buildRequest(SubjectType.EMPLOYEE, 5L, AccessLevel.READ));
 
-            when(aclRepository.findByResourceTypeAndResourceIdAndSubjectTypeAndSubjectIdAndAccess(
-                    ResourceType.CAR, 100L, SubjectType.EMPLOYEE, 5L, AccessLevel.READ))
-                    .thenReturn(Optional.empty());
-
-            ResourceACL saved = buildACL(20L, ResourceType.CAR, 100L, SubjectType.EMPLOYEE, 5L, AccessLevel.READ);
-            when(aclRepository.save(any(ResourceACL.class))).thenReturn(saved);
-
-            ResourceACLResponse result = aclService.addACL(ResourceType.CAR, 100L, request, 1L);
-
-            assertThat(result).isNotNull();
-            assertThat(result.getResourceType()).isEqualTo(ResourceType.CAR);
+            assertThat(result.getGrantedBy()).isEqualTo(2L);
             assertThat(result.getAccess()).isEqualTo(AccessLevel.READ);
-
-            verify(auditService).log(eq(AuditCategory.SYSTEM), eq(20L), eq("CREATE_ACL"),
-                    eq(AuditLevel.CRITICAL), any(), any());
+            ArgumentCaptor<Employee> by = ArgumentCaptor.forClass(Employee.class);
+            verify(auditService).log(eq(AuditCategory.SYSTEM), any(), eq("CREATE_ACL"), eq(AuditLevel.CRITICAL),
+                    by.capture(), anyString());
+            assertThat(by.getValue().getId()).isEqualTo(2L);
         }
 
         @Test
-        @DisplayName("should throw DuplicateResourceException when identical ACL already exists")
-        void duplicateACL_throws() {
-            ResourceACLRequest request = buildRequest(SubjectType.EMPLOYEE, 5L, AccessLevel.READ);
-
-            ResourceACL existing = buildACL(10L, ResourceType.CAR, 100L, SubjectType.EMPLOYEE, 5L, AccessLevel.READ);
+        @DisplayName("identical grant → 409")
+        void duplicate() {
             when(aclRepository.findByResourceTypeAndResourceIdAndSubjectTypeAndSubjectIdAndAccess(
                     ResourceType.CAR, 100L, SubjectType.EMPLOYEE, 5L, AccessLevel.READ))
-                    .thenReturn(Optional.of(existing));
+                    .thenReturn(Optional.of(buildACL(1L, ResourceType.CAR, 100L, SubjectType.EMPLOYEE, 5L, AccessLevel.READ)));
 
-            assertThatThrownBy(() -> aclService.addACL(ResourceType.CAR, 100L, request, 1L))
+            assertThatThrownBy(() -> aclService.addACL(ResourceType.CAR, 100L,
+                    buildRequest(SubjectType.EMPLOYEE, 5L, AccessLevel.READ)))
                     .isInstanceOf(DuplicateResourceException.class);
+        }
 
+        @Test
+        @DisplayName("the record must exist (404) for every resource type")
+        void recordMustExist() {
+            for (ResourceType type : ResourceType.values()) {
+                assertThatThrownBy(() -> aclService.addACL(type, 999L, buildRequest(SubjectType.EMPLOYEE, 5L, AccessLevel.READ)))
+                        .as(type.name()).isInstanceOf(ResourceNotFoundException.class);
+            }
             verify(aclRepository, never()).save(any());
-            verifyNoInteractions(auditService);
         }
 
         @Test
-        @DisplayName("audit level must be CRITICAL")
-        void auditLevelCritical() {
-            ResourceACLRequest request = buildRequest(SubjectType.ROLE, 2L, AccessLevel.WRITE);
-
-            when(aclRepository.findByResourceTypeAndResourceIdAndSubjectTypeAndSubjectIdAndAccess(
-                    any(), any(), any(), any(), any())).thenReturn(Optional.empty());
-            when(aclRepository.save(any())).thenReturn(buildACL(1L, ResourceType.CLIENT, 1L, SubjectType.ROLE, 2L, AccessLevel.WRITE));
-
-            aclService.addACL(ResourceType.CLIENT, 1L, request, 1L);
-
-            verify(auditService).log(any(), any(), any(), eq(AuditLevel.CRITICAL), any(), any());
+        @DisplayName("the recipient must exist (422 ACL_SUBJECT_NOT_FOUND)")
+        void recipientMustExist() {
+            assertThatThrownBy(() -> aclService.addACL(ResourceType.CAR, 100L, buildRequest(SubjectType.EMPLOYEE, 77L, AccessLevel.READ)))
+                    .isInstanceOf(InvalidRequestException.class)
+                    .extracting(e -> ((InvalidRequestException) e).getErrorCode()).isEqualTo(ResourceACLServiceImpl.ACL_SUBJECT_NOT_FOUND);
+            assertThatThrownBy(() -> aclService.addACL(ResourceType.CAR, 100L, buildRequest(SubjectType.ROLE, 77L, AccessLevel.READ)))
+                    .isInstanceOf(InvalidRequestException.class);
         }
 
         @Test
-        @DisplayName("audit performedBy is populated when authenticated")
-        void auditFieldPopulatedWhenAuthenticated() {
-            setUpAuthenticatedEmployee(50L);
-
-            ResourceACLRequest request = buildRequest(SubjectType.EMPLOYEE, 5L, AccessLevel.READ);
-            when(aclRepository.findByResourceTypeAndResourceIdAndSubjectTypeAndSubjectIdAndAccess(
-                    any(), any(), any(), any(), any())).thenReturn(Optional.empty());
-            when(aclRepository.save(any())).thenReturn(buildACL(1L, ResourceType.CAR, 1L, SubjectType.EMPLOYEE, 5L, AccessLevel.READ));
-
-            aclService.addACL(ResourceType.CAR, 1L, request, 1L);
-
-            ArgumentCaptor<Employee> empCaptor = ArgumentCaptor.forClass(Employee.class);
-            verify(auditService).log(any(), any(), any(), any(), empCaptor.capture(), any());
-            assertThat(empCaptor.getValue()).isNotNull();
-            assertThat(empCaptor.getValue().getId()).isEqualTo(50L);
+        @DisplayName("no self-grant: not to yourself, not to a role you hold (403 SELF_MODIFICATION_FORBIDDEN)")
+        void noSelfGrant() {
+            assertForbidden(() -> aclService.addACL(ResourceType.CAR, 100L, buildRequest(SubjectType.EMPLOYEE, 2L, AccessLevel.WRITE)),
+                    RbacAdministrationGuard.SELF_MODIFICATION_FORBIDDEN);
+            long adminRoleId = RoleType.ADMIN.ordinal() + 1;
+            assertForbidden(() -> aclService.addACL(ResourceType.CAR, 100L, buildRequest(SubjectType.ROLE, adminRoleId, AccessLevel.WRITE)),
+                    RbacAdministrationGuard.SELF_MODIFICATION_FORBIDDEN);
         }
 
         @Test
-        @DisplayName("audit performedBy is null when unauthenticated")
-        void auditFieldNullWhenUnauthenticated() {
-            ResourceACLRequest request = buildRequest(SubjectType.EMPLOYEE, 5L, AccessLevel.READ);
-            when(aclRepository.findByResourceTypeAndResourceIdAndSubjectTypeAndSubjectIdAndAccess(
-                    any(), any(), any(), any(), any())).thenReturn(Optional.empty());
-            when(aclRepository.save(any())).thenReturn(buildACL(1L, ResourceType.CAR, 1L, SubjectType.EMPLOYEE, 5L, AccessLevel.READ));
+        @DisplayName("ADMIN cannot grant to a SUPER_ADMIN or the SUPER_ADMIN role (403 SUPER_ADMIN_PROTECTED)")
+        void superAdminProtected() {
+            assertForbidden(() -> aclService.addACL(ResourceType.CAR, 100L, buildRequest(SubjectType.EMPLOYEE, 1L, AccessLevel.READ)),
+                    RbacAdministrationGuard.SUPER_ADMIN_PROTECTED);
+            long saRoleId = RoleType.SUPER_ADMIN.ordinal() + 1;
+            assertForbidden(() -> aclService.addACL(ResourceType.CAR, 100L, buildRequest(SubjectType.ROLE, saRoleId, AccessLevel.READ)),
+                    RbacAdministrationGuard.SUPER_ADMIN_PROTECTED);
+        }
 
-            aclService.addACL(ResourceType.CAR, 1L, request, 1L);
-
-            ArgumentCaptor<Employee> empCaptor = ArgumentCaptor.forClass(Employee.class);
-            verify(auditService).log(any(), any(), any(), any(), empCaptor.capture(), any());
-            assertThat(empCaptor.getValue()).isNull();
+        @Test
+        @DisplayName("grant to another role is fine")
+        void otherRole() {
+            long salesRoleId = RoleType.SALES.ordinal() + 1;
+            assertThat(aclService.addACL(ResourceType.CLIENT, 1L, buildRequest(SubjectType.ROLE, salesRoleId, AccessLevel.WRITE)))
+                    .isNotNull();
         }
     }
 
@@ -187,44 +212,44 @@ class ResourceACLServiceImplTest {
     class RemoveACL {
 
         @Test
-        @DisplayName("should remove ACL entry and log CRITICAL audit")
+        @DisplayName("removes the grant and audits CRITICAL")
         void happyPath() {
-            ResourceACL acl = buildACL(20L, ResourceType.CAR, 100L, SubjectType.EMPLOYEE, 5L, AccessLevel.READ);
-            when(aclRepository.findById(20L)).thenReturn(Optional.of(acl));
+            when(aclRepository.findById(20L)).thenReturn(Optional.of(buildACL(20L, ResourceType.CAR, 100L, SubjectType.EMPLOYEE, 5L, AccessLevel.READ)));
 
             aclService.removeACL(20L);
 
-            verify(aclRepository).delete(acl);
-            verify(auditService).log(eq(AuditCategory.SYSTEM), eq(20L), eq("DELETE_ACL"),
-                    eq(AuditLevel.CRITICAL), any(), any());
+            verify(aclRepository).delete(any(ResourceACL.class));
+            verify(auditService).log(eq(AuditCategory.SYSTEM), eq(20L), eq("DELETE_ACL"), eq(AuditLevel.CRITICAL), any(), anyString());
         }
 
         @Test
-        @DisplayName("should throw ResourceNotFoundException when ACL entry not found")
-        void notFound_throws() {
-            when(aclRepository.findById(99L)).thenReturn(Optional.empty());
+        @DisplayName("unknown grant → 404")
+        void notFound() {
+            assertThatThrownBy(() -> aclService.removeACL(99L)).isInstanceOf(ResourceNotFoundException.class);
+        }
 
-            assertThatThrownBy(() -> aclService.removeACL(99L))
-                    .isInstanceOf(ResourceNotFoundException.class)
-                    .hasMessageContaining("ResourceACL");
+        @Test
+        @DisplayName("not your own grant, not a SUPER_ADMIN's")
+        void guarded() {
+            when(aclRepository.findById(21L)).thenReturn(Optional.of(buildACL(21L, ResourceType.CAR, 100L, SubjectType.EMPLOYEE, 2L, AccessLevel.READ)));
+            when(aclRepository.findById(22L)).thenReturn(Optional.of(buildACL(22L, ResourceType.CAR, 100L, SubjectType.EMPLOYEE, 1L, AccessLevel.READ)));
 
+            assertForbidden(() -> aclService.removeACL(21L), RbacAdministrationGuard.SELF_MODIFICATION_FORBIDDEN);
+            assertForbidden(() -> aclService.removeACL(22L), RbacAdministrationGuard.SUPER_ADMIN_PROTECTED);
             verify(aclRepository, never()).delete(any());
-            verifyNoInteractions(auditService);
         }
 
         @Test
-        @DisplayName("audit level must be CRITICAL for delete")
-        void auditLevelCritical() {
-            ResourceACL acl = buildACL(5L, ResourceType.CLIENT, 1L, SubjectType.ROLE, 2L, AccessLevel.WRITE);
-            when(aclRepository.findById(5L)).thenReturn(Optional.of(acl));
+        @DisplayName("a grant whose recipient no longer exists can still be removed")
+        void orphan() {
+            when(aclRepository.findById(23L)).thenReturn(Optional.of(buildACL(23L, ResourceType.CAR, 100L, SubjectType.EMPLOYEE, 404L, AccessLevel.READ)));
 
-            aclService.removeACL(5L);
+            aclService.removeACL(23L);
 
-            verify(auditService).log(any(), any(), any(), eq(AuditLevel.CRITICAL), any(), any());
+            verify(aclRepository).delete(any(ResourceACL.class));
         }
     }
 
-    // -------------------------------------------------------------------------
     @Nested
     @DisplayName("getACLByResource")
     class GetACLByResource {

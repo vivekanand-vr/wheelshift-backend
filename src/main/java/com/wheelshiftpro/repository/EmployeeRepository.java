@@ -43,6 +43,13 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long>, JpaSp
     long countByRolesName(@Param("roleName") com.wheelshiftpro.enums.rbac.RoleType roleName);
 
     /**
+     * Count employees with a role and a status (e.g. ACTIVE SUPER_ADMINs).
+     */
+    @Query("SELECT COUNT(e) FROM Employee e JOIN e.roles r WHERE r.name = :roleName AND e.status = :status")
+    long countByRoleAndStatus(@Param("roleName") com.wheelshiftpro.enums.rbac.RoleType roleName,
+                              @Param("status") EmployeeStatus status);
+
+    /**
      * Find employees by status.
      */
     Page<Employee> findByStatus(EmployeeStatus status, Pageable pageable);

@@ -12,11 +12,11 @@ import com.wheelshiftpro.enums.InquiryStatus;
 import com.wheelshiftpro.enums.MotorcycleStatus;
 import com.wheelshiftpro.enums.ReservationStatus;
 import com.wheelshiftpro.enums.TaskStatus;
-import com.wheelshiftpro.enums.rbac.RoleType;
 import com.wheelshiftpro.repository.CarRepository;
 import com.wheelshiftpro.repository.MotorcycleRepository;
 import com.wheelshiftpro.security.CurrentEmployee;
 import com.wheelshiftpro.security.EmployeeUserDetails;
+import com.wheelshiftpro.security.Perm;
 import com.wheelshiftpro.service.AllowedActionsService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -30,29 +30,15 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import static com.wheelshiftpro.enums.rbac.RoleType.ADMIN;
-import static com.wheelshiftpro.enums.rbac.RoleType.FINANCE;
-import static com.wheelshiftpro.enums.rbac.RoleType.INSPECTOR;
-import static com.wheelshiftpro.enums.rbac.RoleType.SALES;
-import static com.wheelshiftpro.enums.rbac.RoleType.STORE_MANAGER;
-import static com.wheelshiftpro.enums.rbac.RoleType.SUPER_ADMIN;
-
 /**
- * Role sets mirror the {@code @PreAuthorize} rules of the corresponding write endpoints; state
- * rules mirror BUSINESS_LOGIC.md and the service-layer validations.
+ * Each action requires the same permission as the endpoint that performs it (see the {@code @PreAuthorize}
+ * of that endpoint), read from the current employee's authorities — so roles, custom grants and the UI
+ * buttons always agree with the server. State rules mirror BUSINESS_LOGIC.md and the service validations.
  */
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class AllowedActionsServiceImpl implements AllowedActionsService {
-
-    private static final Set<RoleType> INVENTORY_WRITERS = EnumSet.of(SUPER_ADMIN, ADMIN, STORE_MANAGER);
-    private static final Set<RoleType> ADMINS = EnumSet.of(SUPER_ADMIN, ADMIN);
-    private static final Set<RoleType> SALES_TEAM = EnumSet.of(SUPER_ADMIN, ADMIN, SALES);
-    private static final Set<RoleType> INSPECTION_CREATORS = EnumSet.of(SUPER_ADMIN, ADMIN, INSPECTOR, STORE_MANAGER);
-    private static final Set<RoleType> LEAD_SCORERS = EnumSet.of(SUPER_ADMIN, ADMIN, SALES, STORE_MANAGER);
-    private static final Set<RoleType> DEPOSIT_UPDATERS = EnumSet.of(SUPER_ADMIN, ADMIN, SALES, FINANCE);
-    private static final Set<RoleType> TASK_MANAGERS = EnumSet.of(SUPER_ADMIN, ADMIN, STORE_MANAGER);
 
     /** Manual car status changes (BL: RESERVED/SOLD only via reservation and sale workflows). */
     private static final Set<CarStatus> MANUAL_CAR_STATUSES = EnumSet.of(CarStatus.AVAILABLE, CarStatus.MAINTENANCE);
@@ -82,13 +68,13 @@ public class AllowedActionsServiceImpl implements AllowedActionsService {
 
     @Override
     public List<String> forCar(CarResponse car) {
-        Set<RoleType> roles = currentRoles();
+        Set<String> perms = currentPermissions();
         CarStatus status = car.getStatus();
         List<String> actions = new ArrayList<>();
         if (status == CarStatus.SOLD) {
             return actions; // terminal: read-only
         }
-        if (hasAny(roles, INVENTORY_WRITERS)) {
+        if (perms.contains(Perm.CARS_WRITE)) {
             actions.add(EDIT);
             actions.add(MOVE);
             if (status != CarStatus.RESERVED) {
@@ -97,16 +83,16 @@ public class AllowedActionsServiceImpl implements AllowedActionsService {
                         .forEach(s -> actions.add(AllowedActionsService.changeStatus(s)));
             }
         }
-        if (hasAny(roles, ADMINS) && status != CarStatus.RESERVED) {
+        if (perms.contains(Perm.CARS_DELETE) && status != CarStatus.RESERVED) {
             actions.add(DELETE);
         }
-        if (hasAny(roles, SALES_TEAM)) {
-            if (status == CarStatus.AVAILABLE) {
-                actions.add(CREATE_RESERVATION);
-            }
+        if (perms.contains(Perm.RESERVATIONS_WRITE) && status == CarStatus.AVAILABLE) {
+            actions.add(CREATE_RESERVATION);
+        }
+        if (perms.contains(Perm.INQUIRIES_WRITE)) {
             actions.add(CREATE_INQUIRY);
         }
-        if (hasAny(roles, INSPECTION_CREATORS)) {
+        if (perms.contains(Perm.INSPECTIONS_CREATE)) {
             actions.add(CREATE_INSPECTION);
         }
         return actions;
@@ -114,13 +100,13 @@ public class AllowedActionsServiceImpl implements AllowedActionsService {
 
     @Override
     public List<String> forMotorcycle(MotorcycleResponse motorcycle) {
-        Set<RoleType> roles = currentRoles();
+        Set<String> perms = currentPermissions();
         MotorcycleStatus status = motorcycle.getStatus();
         List<String> actions = new ArrayList<>();
         if (status == MotorcycleStatus.SOLD) {
             return actions;
         }
-        if (hasAny(roles, INVENTORY_WRITERS)) {
+        if (perms.contains(Perm.MOTORCYCLES_WRITE)) {
             actions.add(EDIT);
             actions.add(MOVE);
             if (status != MotorcycleStatus.RESERVED) {
@@ -129,16 +115,16 @@ public class AllowedActionsServiceImpl implements AllowedActionsService {
                         .forEach(s -> actions.add(AllowedActionsService.changeStatus(s)));
             }
         }
-        if (hasAny(roles, ADMINS) && status != MotorcycleStatus.RESERVED) {
+        if (perms.contains(Perm.MOTORCYCLES_DELETE) && status != MotorcycleStatus.RESERVED) {
             actions.add(DELETE);
         }
-        if (hasAny(roles, SALES_TEAM)) {
-            if (status == MotorcycleStatus.AVAILABLE) {
-                actions.add(CREATE_RESERVATION);
-            }
+        if (perms.contains(Perm.RESERVATIONS_WRITE) && status == MotorcycleStatus.AVAILABLE) {
+            actions.add(CREATE_RESERVATION);
+        }
+        if (perms.contains(Perm.INQUIRIES_WRITE)) {
             actions.add(CREATE_INQUIRY);
         }
-        if (hasAny(roles, INSPECTION_CREATORS)) {
+        if (perms.contains(Perm.INSPECTIONS_CREATE)) {
             actions.add(CREATE_INSPECTION);
         }
         return actions;
@@ -148,16 +134,18 @@ public class AllowedActionsServiceImpl implements AllowedActionsService {
 
     @Override
     public List<String> forInquiry(InquiryResponse inquiry) {
-        Set<RoleType> roles = currentRoles();
+        Set<String> perms = currentPermissions();
         InquiryStatus status = inquiry.getStatus();
         List<String> actions = new ArrayList<>();
-        boolean salesTeam = hasAny(roles, SALES_TEAM);
+        boolean writer = perms.contains(Perm.INQUIRIES_WRITE);
 
-        if (salesTeam && status != InquiryStatus.CLOSED) {
+        if (writer && status != InquiryStatus.CLOSED) {
             actions.add(EDIT);
+        }
+        if (perms.contains(Perm.INQUIRIES_ASSIGN) && status != InquiryStatus.CLOSED) {
             actions.add(ASSIGN);
         }
-        if (salesTeam && status != null) {
+        if (writer && status != null) {
             boolean hasResponse = inquiry.getResponse() != null && !inquiry.getResponse().isBlank();
             INQUIRY_TRANSITIONS.getOrDefault(status, Set.of()).stream()
                     // BL 9.3: RESPONDED requires response text
@@ -165,15 +153,15 @@ public class AllowedActionsServiceImpl implements AllowedActionsService {
                     .sorted()
                     .forEach(target -> actions.add(AllowedActionsService.changeStatus(target)));
         }
-        if (salesTeam
+        if (perms.contains(Perm.INQUIRIES_CONVERT)
                 && (status == InquiryStatus.OPEN || status == InquiryStatus.IN_PROGRESS)
                 && inquiryVehicleAvailable(inquiry)) {
             actions.add(CONVERT_TO_RESERVATION);
         }
-        if (hasAny(roles, LEAD_SCORERS)) {
+        if (perms.contains(Perm.LEAD_SCORING_READ)) {
             actions.add(SCORE_LEAD);
         }
-        if (hasAny(roles, ADMINS)) {
+        if (perms.contains(Perm.INQUIRIES_DELETE)) {
             actions.add(DELETE);
         }
         return actions;
@@ -199,21 +187,21 @@ public class AllowedActionsServiceImpl implements AllowedActionsService {
 
     @Override
     public List<String> forReservation(ReservationResponse reservation) {
-        Set<RoleType> roles = currentRoles();
+        Set<String> perms = currentPermissions();
         ReservationStatus status = reservation.getStatus();
         boolean active = status == ReservationStatus.PENDING || status == ReservationStatus.CONFIRMED;
         boolean depositPaid = Boolean.TRUE.equals(reservation.getDepositPaid());
         List<String> actions = new ArrayList<>();
 
-        if (active && hasAny(roles, SALES_TEAM)) {
+        if (active && perms.contains(Perm.RESERVATIONS_WRITE)) {
             actions.add(EDIT);
             actions.add(CANCEL);
         }
-        if (active && hasAny(roles, DEPOSIT_UPDATERS)) {
+        if (active && perms.contains(Perm.RESERVATIONS_DEPOSIT)) {
             actions.add(depositPaid ? MARK_DEPOSIT_UNPAID : MARK_DEPOSIT_PAID);
         }
         // BL 10.5: only CONFIRMED reservations with the deposit paid can become a sale
-        if (status == ReservationStatus.CONFIRMED && depositPaid && hasAny(roles, SALES_TEAM)) {
+        if (status == ReservationStatus.CONFIRMED && depositPaid && perms.contains(Perm.RESERVATIONS_CONVERT)) {
             actions.add(CONVERT_TO_SALE);
         }
         return actions;
@@ -223,17 +211,17 @@ public class AllowedActionsServiceImpl implements AllowedActionsService {
 
     @Override
     public List<String> forTask(TaskResponse task) {
-        Set<RoleType> roles = currentRoles();
+        Set<String> perms = currentPermissions();
         Long currentId = CurrentEmployee.get().map(EmployeeUserDetails::getId).orElse(null);
-        boolean manager = hasAny(roles, TASK_MANAGERS);
+        boolean manager = perms.contains(Perm.TASKS_ASSIGN); // task managers: may assign and move to any status
         boolean assignee = currentId != null && Objects.equals(currentId, task.getAssigneeId());
         TaskStatus status = task.getStatus();
         List<String> actions = new ArrayList<>();
 
-        if (manager || assignee) {
+        if (perms.contains(Perm.TASKS_WRITE) && (manager || assignee)) {
             actions.add(EDIT);
         }
-        if (status != null) {
+        if (status != null && perms.contains(Perm.TASKS_WRITE)) {
             Set<TaskStatus> targets = manager
                     ? EnumSet.complementOf(EnumSet.of(status))                    // BL 13.2: managers may move to any status
                     : assignee ? ASSIGNEE_TASK_TRANSITIONS.getOrDefault(status, Set.of())
@@ -243,36 +231,21 @@ public class AllowedActionsServiceImpl implements AllowedActionsService {
         }
         if (manager) {
             actions.add(ASSIGN);
-            if (status != TaskStatus.DONE) { // BL 13.4: DONE tasks cannot be deleted
-                actions.add(DELETE);
-            }
+        }
+        if (perms.contains(Perm.TASKS_DELETE) && status != TaskStatus.DONE) { // BL 13.4: DONE tasks cannot be deleted
+            actions.add(DELETE);
         }
         return actions;
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────
 
-    private static Set<RoleType> currentRoles() {
+    /** Permission codes (and ROLE_ authorities) of the current employee; empty when unauthenticated. */
+    private static Set<String> currentPermissions() {
         return CurrentEmployee.get()
                 .map(p -> p.getAuthorities().stream()
                         .map(a -> a.getAuthority())
-                        .filter(a -> a.startsWith("ROLE_"))
-                        .map(a -> a.substring("ROLE_".length()))
-                        .map(AllowedActionsServiceImpl::toRoleType)
-                        .filter(Objects::nonNull)
-                        .collect(Collectors.toCollection(() -> EnumSet.noneOf(RoleType.class))))
-                .orElseGet(() -> EnumSet.noneOf(RoleType.class));
-    }
-
-    private static RoleType toRoleType(String name) {
-        try {
-            return RoleType.valueOf(name);
-        } catch (IllegalArgumentException e) {
-            return null; // custom roles carry no built-in privileges
-        }
-    }
-
-    private static boolean hasAny(Set<RoleType> roles, Set<RoleType> required) {
-        return roles.stream().anyMatch(required::contains);
+                        .collect(Collectors.toSet()))
+                .orElseGet(Set::of);
     }
 }

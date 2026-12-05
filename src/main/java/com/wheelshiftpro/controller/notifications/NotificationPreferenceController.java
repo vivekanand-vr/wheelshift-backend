@@ -8,6 +8,7 @@ import com.wheelshiftpro.dto.response.notifications.NotificationPreferenceRespon
 import com.wheelshiftpro.enums.PrincipalType;
 import com.wheelshiftpro.security.CurrentEmployee;
 import com.wheelshiftpro.service.notifications.NotificationPreferenceService;
+import com.wheelshiftpro.security.Perm;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -106,7 +107,7 @@ public class NotificationPreferenceController {
     // ── Admin ────────────────────────────────────────────────────────────────
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.NOTIFICATIONS_ADMIN + "')")
     @Operation(summary = "Get all preferences", description = "Retrieves all notification preferences")
     public ResponseEntity<ApiResponse<PageResponse<NotificationPreferenceResponse>>> getAllPreferences(
             @ParameterObject @PageableDefault(size = 20) Pageable pageable) {
@@ -115,6 +116,6 @@ public class NotificationPreferenceController {
     }
 
     private void assertCanAccessPrincipal(PrincipalType principalType, Long principalId) {
-        CurrentEmployee.assertSelfOrAdmin(principalType == PrincipalType.EMPLOYEE, principalId);
+        CurrentEmployee.assertSelfOr(Perm.NOTIFICATIONS_ADMIN, principalType == PrincipalType.EMPLOYEE, principalId);
     }
 }

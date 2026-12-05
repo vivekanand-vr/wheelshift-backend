@@ -15,7 +15,7 @@ public interface ResourceACLService {
     /**
      * Add an ACL entry for a resource
      */
-    ResourceACLResponse addACL(ResourceType resourceType, Long resourceId, ResourceACLRequest request, Long grantedBy);
+    ResourceACLResponse addACL(ResourceType resourceType, Long resourceId, ResourceACLRequest request);
 
     /**
      * Remove an ACL entry

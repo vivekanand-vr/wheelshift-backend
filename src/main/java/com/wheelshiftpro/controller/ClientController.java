@@ -9,6 +9,7 @@ import com.wheelshiftpro.dto.response.ClientResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
 import com.wheelshiftpro.enums.ClientStatus;
 import com.wheelshiftpro.service.ClientService;
+import com.wheelshiftpro.security.Perm;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -30,7 +31,7 @@ public class ClientController {
     private final ClientService clientService;
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
+    @PreAuthorize("hasAuthority('" + Perm.CLIENTS_WRITE + "')")
     @Operation(summary = "Create a new client", description = "Registers a new client in the system")
     public ResponseEntity<ApiResponse<ClientResponse>> createClient(
             @Valid @RequestBody ClientRequest request) {
@@ -40,7 +41,7 @@ public class ClientController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("(hasAnyRole('SUPER_ADMIN','ADMIN','SALES')) or @recordAccess.canWrite('CLIENT', #id)")
+    @PreAuthorize("hasAuthority('" + Perm.CLIENTS_WRITE + "') or @recordAccess.canWrite('CLIENT', #id)")
     @Operation(summary = "Update a client", description = "Updates an existing client by ID")
     public ResponseEntity<ApiResponse<ClientResponse>> updateClient(
             @Parameter(description = "Client ID") @PathVariable Long id,
@@ -50,7 +51,7 @@ public class ClientController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.CLIENTS_READ + "')")
     @Operation(summary = "Get client by ID", description = "Retrieves a specific client by their ID")
     public ResponseEntity<ApiResponse<ClientResponse>> getClientById(
             @Parameter(description = "Client ID") @PathVariable Long id) {
@@ -59,7 +60,7 @@ public class ClientController {
     }
 
     @GetMapping
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.CLIENTS_READ + "')")
     @Operation(summary = "Get all clients", description = "Retrieves all clients with pagination")
     public ResponseEntity<ApiResponse<PageResponse<ClientResponse>>> getAllClients(
             @Parameter(description = "Page number (0-indexed)") @RequestParam(defaultValue = "0") int page,
@@ -69,7 +70,7 @@ public class ClientController {
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.CLIENTS_DELETE + "')")
     @Operation(summary = "Delete a client", description = "Deletes a client by ID")
     public ResponseEntity<ApiResponse<Void>> deleteClient(
             @Parameter(description = "Client ID") @PathVariable Long id) {
@@ -78,7 +79,7 @@ public class ClientController {
     }
 
     @GetMapping("/lookup")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.CLIENTS_READ + "')")
     @Operation(summary = "Client picker lookup",
                description = "Lightweight list (id, name, email, phone, status) for client pickers")
     public ResponseEntity<ApiResponse<PageResponse<ClientLookupResponse>>> lookupClients(
@@ -91,7 +92,7 @@ public class ClientController {
     }
 
     @GetMapping("/search")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.CLIENTS_READ + "')")
     @Operation(summary = "Search clients", description = "Search clients by name, email, or phone")
     public ResponseEntity<ApiResponse<PageResponse<ClientResponse>>> searchClients(
             @Parameter(description = "Search term (name, email, or phone)") @RequestParam String searchTerm,
@@ -102,7 +103,7 @@ public class ClientController {
     }
 
     @GetMapping("/status/{status}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.CLIENTS_READ + "')")
     @Operation(summary = "Get clients by status", description = "Retrieves all clients with a specific status")
     public ResponseEntity<ApiResponse<PageResponse<ClientResponse>>> getClientsByStatus(
             @Parameter(description = "Client status") @PathVariable ClientStatus status,
@@ -113,7 +114,7 @@ public class ClientController {
     }
 
     @GetMapping("/top-buyers")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.CLIENTS_READ + "')")
     @Operation(summary = "Get top buyers", description = "Retrieves the top client buyers")
     public ResponseEntity<ApiResponse<List<ClientResponse>>> getTopBuyers(
             @Parameter(description = "Limit") @RequestParam(defaultValue = "10") int limit) {
@@ -122,7 +123,7 @@ public class ClientController {
     }
 
     @PutMapping("/{id}/status")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
+    @PreAuthorize("hasAuthority('" + Perm.CLIENTS_WRITE + "')")
     @Operation(summary = "Update client status", description = "Updates the status of a client")
     public ResponseEntity<ApiResponse<ClientResponse>> updateClientStatus(
             @Parameter(description = "Client ID") @PathVariable Long id,
@@ -134,7 +135,7 @@ public class ClientController {
     }
 
     @GetMapping("/statistics")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.CLIENTS_STATISTICS + "')")
     @Operation(summary = "Get client statistics", description = "Retrieves client statistics by status")
     public ResponseEntity<ApiResponse<ClientStatisticsResponse>> getClientStatistics() {
         ClientStatisticsResponse statistics = clientService.getClientStatistics();
