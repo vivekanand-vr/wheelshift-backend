@@ -1,5 +1,8 @@
 package com.wheelshiftpro.service.impl;
 
+import org.springframework.context.annotation.Lazy;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.wheelshiftpro.entity.Motorcycle;
 import com.wheelshiftpro.dto.response.dashboard.*;
 import com.wheelshiftpro.dto.response.dashboard.AdminDashboardResponse.*;
 import com.wheelshiftpro.dto.response.dashboard.SalesDashboardResponse.*;
@@ -51,8 +54,16 @@ public class DashboardServiceImpl implements DashboardService {
     private final StorageLocationRepository storageLocationRepository;
     private final TaskRepository taskRepository;
     private final NotificationService notificationService;
+
+    /**
+     * This bean through its Spring proxy. {@code /dashboard/me} must call the role dashboards via the proxy,
+     * otherwise {@code @Cacheable} is bypassed (self-invocation).
+     */
+    @Autowired
+    @Lazy
+    private DashboardService self;
     
-    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
+    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'");
     
     @Override
     @Cacheable(value = "adminDashboard", key = "#employeeId")
@@ -150,15 +161,15 @@ public class DashboardServiceImpl implements DashboardService {
 
         return switch (roleType) {
             case SUPER_ADMIN, ADMIN -> currentUserDashboard(CurrentUserDashboardResponse.DashboardType.ADMIN,
-                    roleType, getAdminDashboard(employeeId));
+                    roleType, self.getAdminDashboard(employeeId));
             case SALES -> currentUserDashboard(CurrentUserDashboardResponse.DashboardType.SALES,
-                    roleType, getSalesDashboard(employeeId));
+                    roleType, self.getSalesDashboard(employeeId));
             case INSPECTOR -> currentUserDashboard(CurrentUserDashboardResponse.DashboardType.INSPECTOR,
-                    roleType, getInspectorDashboard(employeeId));
+                    roleType, self.getInspectorDashboard(employeeId));
             case FINANCE -> currentUserDashboard(CurrentUserDashboardResponse.DashboardType.FINANCE,
-                    roleType, getFinanceDashboard(employeeId));
+                    roleType, self.getFinanceDashboard(employeeId));
             case STORE_MANAGER -> currentUserDashboard(CurrentUserDashboardResponse.DashboardType.STORE_MANAGER,
-                    roleType, getStoreManagerDashboard(employeeId));
+                    roleType, self.getStoreManagerDashboard(employeeId));
         };
     }
 
@@ -305,8 +316,10 @@ public class DashboardServiceImpl implements DashboardService {
         recentSales.forEach(sale -> activities.add(ActivityLog.builder()
                 .id(sale.getId())
                 .type("SALE")
-                .description(String.format("Car %s sold for $%,.2f", 
-                        sale.getCar().getVinNumber(), sale.getSalePrice()))
+                .description(String.format("%s %s sold for $%,.2f",
+                        sale.getMotorcycle() != null ? "Motorcycle" : "Car",
+                        sale.getMotorcycle() != null ? sale.getMotorcycle().getVinNumber() : sale.getCar().getVinNumber(),
+                        sale.getSalePrice()))
                 .entityType("SALE")
                 .entityId(sale.getId().toString())
                 .timestamp(sale.getSaleDate().format(DATE_FORMATTER))
@@ -725,8 +738,11 @@ public class DashboardServiceImpl implements DashboardService {
         
         for (Sale sale : allSales) {
             Car car = sale.getCar();
-            BigDecimal purchasePrice = car.getPurchasePrice() != null ? 
-                    car.getPurchasePrice() : BigDecimal.ZERO;
+            Motorcycle motorcycle = sale.getMotorcycle();
+            BigDecimal vehiclePurchasePrice = car != null ? car.getPurchasePrice()
+                    : motorcycle != null ? motorcycle.getPurchasePrice() : null;
+            BigDecimal purchasePrice = vehiclePurchasePrice != null ?
+                    vehiclePurchasePrice : BigDecimal.ZERO;
             BigDecimal sellingPrice = sale.getSalePrice();
             BigDecimal profit = sellingPrice.subtract(purchasePrice);
             
@@ -740,10 +756,13 @@ public class DashboardServiceImpl implements DashboardService {
             
             if (vehicleProfitability.size() < 10) {
                 vehicleProfitability.add(VehicleProfitability.builder()
-                        .carId(car.getId())
-                        .vinNumber(car.getVinNumber())
-                        .make(car.getCarModel().getMake())
-                        .model(car.getCarModel().getModel())
+                        .carId(car != null ? car.getId() : motorcycle != null ? motorcycle.getId() : null)
+                        .vehicleType(car != null ? "CAR" : "MOTORCYCLE")
+                        .vinNumber(car != null ? car.getVinNumber() : motorcycle != null ? motorcycle.getVinNumber() : null)
+                        .make(car != null ? car.getCarModel().getMake()
+                                : motorcycle != null ? motorcycle.getMotorcycleModel().getMake() : null)
+                        .model(car != null ? car.getCarModel().getModel()
+                                : motorcycle != null ? motorcycle.getMotorcycleModel().getModel() : null)
                         .purchasePrice(purchasePrice)
                         .sellingPrice(sellingPrice)
                         .profit(profit)

@@ -1,5 +1,17 @@
 # Redis Dependencies - Add to pom.xml
 
+> **Status (December 2026):** These dependencies are already in the project's `pom.xml` (Spring Boot **4.0.3**, Java 17). This page is kept as a reference. What the project actually declares for Redis:
+>
+> | Artifact | Purpose |
+> |----------|---------|
+> | `spring-boot-starter-data-redis` | Lettuce client, `RedisTemplate`/`StringRedisTemplate`, Pub/Sub listener container |
+> | `spring-boot-starter-cache` | Spring cache abstraction (`@EnableCaching`, `RedisCacheManager`) |
+> | `net.javacrumbs.shedlock:shedlock-spring` + `shedlock-provider-redis-spring` (`${shedlock.version}` = 5.13.0) | Redis-backed distributed locks for `@Scheduled` jobs (`config/ShedLockConfig.java`) |
+>
+> No explicit `lettuce-core`, `jedis` or Jackson artifacts are declared; Lettuce and the Jackson 2 modules used by `RedisConfig`'s `GenericJackson2JsonRedisSerializer` come in transitively. No connection-pool properties are configured.
+>
+> Besides caching, Redis also backs SSE tickets (`sse:ticket:*`), notification Pub/Sub fan-out (`notification:*:*`) and ShedLock - see [REDIS_CACHING_GUIDE.md](REDIS_CACHING_GUIDE.md#other-redis-uses-non-cache).
+
 Add these dependencies to your `pom.xml` file if not already present:
 
 ```xml
@@ -52,35 +64,28 @@ Check that there are no dependency conflicts in the build output.
 
 ## application.properties
 
-Add Redis configuration:
+The project uses the Spring Boot 3+/4 `spring.data.redis.*` namespace (the old `spring.redis.*` keys are no longer read). Actual configuration in `application.properties`:
 
 ```properties
 # Redis Configuration
-spring.redis.host=localhost
-spring.redis.port=6379
-spring.redis.password=
-spring.redis.database=0
-spring.redis.timeout=2000ms
-
-# Connection Pool (Lettuce)
-spring.redis.lettuce.pool.max-active=8
-spring.redis.lettuce.pool.max-idle=8
-spring.redis.lettuce.pool.min-idle=0
-spring.redis.lettuce.pool.max-wait=-1ms
-
-# OR Connection Pool (Jedis) - uncomment if using Jedis
-# spring.redis.jedis.pool.max-active=8
-# spring.redis.jedis.pool.max-idle=8
-# spring.redis.jedis.pool.min-idle=0
-# spring.redis.jedis.pool.max-wait=-1ms
-
-# Cache Configuration
+spring.data.redis.host=${REDIS_HOST:localhost}
+spring.data.redis.port=${REDIS_PORT:6379}
+spring.data.redis.password=${REDIS_PASSWORD:}
 spring.cache.type=redis
-spring.cache.redis.time-to-live=30m
-spring.cache.redis.cache-null-values=false
+spring.cache.redis.time-to-live=600000
+```
 
-# Enable caching
-spring.cache.cache-names=adminDashboard,salesDashboard,inspectorDashboard,financeDashboard,storeManagerDashboard,cars,carDetails,carModels,carStatistics,clients,employees,sales,financialTransactions,revenueMetrics,inquiries,reservations,storageLocations,locationCapacity,tasks,events,inspections,roles,permissions,employeeRoles,notifications,notificationTemplates
+Production (`application-prod.properties`) requires `REDIS_HOST` and `REDIS_PASSWORD` and sets `spring.data.redis.ssl.enabled=true`. The test profile sets `spring.cache.type=none`.
+
+Cache names and TTLs are **not** set via `spring.cache.cache-names`; they are defined in code in `config/RedisConfig.java` (26 regions, 30-minute default, nulls not cached), which also overrides `spring.cache.redis.time-to-live`.
+
+Optional pool/timeout tuning (not currently set; Lettuce pooling additionally requires `org.apache.commons:commons-pool2`):
+
+```properties
+# spring.data.redis.timeout=2000ms
+# spring.data.redis.lettuce.pool.max-active=8
+# spring.data.redis.lettuce.pool.max-idle=8
+# spring.data.redis.lettuce.pool.min-idle=0
 ```
 
 ## Testing Redis Connection
@@ -90,8 +95,8 @@ Create a simple test:
 ```java
 @SpringBootTest
 @TestPropertySource(properties = {
-    "spring.redis.host=localhost",
-    "spring.redis.port=6379"
+    "spring.data.redis.host=localhost",
+    "spring.data.redis.port=6379"
 })
 class RedisConnectionTest {
     
@@ -126,13 +131,13 @@ docker-compose up -d redis
 
 ### Issue: Could not find spring-boot-starter-data-redis
 
-**Solution:** Update Spring Boot version in pom.xml:
+**Solution:** Update Spring Boot version in pom.xml (the project uses 4.0.3):
 
 ```xml
 <parent>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-parent</artifactId>
-    <version>3.2.0</version> <!-- or later -->
+    <version>4.0.3</version>
 </parent>
 ```
 
@@ -169,6 +174,8 @@ docker-compose up -d redis
 
 ## Complete pom.xml Example
 
+Abbreviated; see the repository `pom.xml` for the full list.
+
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -180,7 +187,7 @@ docker-compose up -d redis
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.2.0</version>
+        <version>4.0.3</version>
     </parent>
     
     <groupId>com.wheelshiftpro</groupId>
@@ -218,6 +225,18 @@ docker-compose up -d redis
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-cache</artifactId>
+        </dependency>
+        
+        <!-- Distributed scheduler locks (Redis) -->
+        <dependency>
+            <groupId>net.javacrumbs.shedlock</groupId>
+            <artifactId>shedlock-spring</artifactId>
+            <version>${shedlock.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>net.javacrumbs.shedlock</groupId>
+            <artifactId>shedlock-provider-redis-spring</artifactId>
+            <version>${shedlock.version}</version>
         </dependency>
         
         <!-- Other dependencies... -->

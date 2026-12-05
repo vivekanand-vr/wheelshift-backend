@@ -1,5 +1,11 @@
 package com.wheelshiftpro.service.impl;
 
+import java.util.Optional;
+import org.springframework.data.jpa.domain.Specification;
+import com.wheelshiftpro.utils.ScopeSpecifications;
+import com.wheelshiftpro.enums.rbac.ResourceType;
+import com.wheelshiftpro.service.rbac.LocationScope;
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
 import com.wheelshiftpro.dto.request.MotorcycleRequest;
 import com.wheelshiftpro.dto.response.MotorcycleResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -54,11 +60,14 @@ public class MotorcycleServiceImpl implements MotorcycleService {
     private final EmployeeRepository employeeRepository;
     private final MotorcycleMapper motorcycleMapper;
     private final AuditService auditService;
+    private final DataScopeFilter dataScopeFilter;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public MotorcycleResponse createMotorcycle(MotorcycleRequest request) {
         log.debug("Creating motorcycle with VIN: {}", request.getVinNumber());
+
+        dataScopeFilter.assertLocationAllowed(request.getStorageLocationId(), null, null);
 
         if (motorcycleRepository.existsByVinNumber(request.getVinNumber())) {
             throw new DuplicateResourceException("Motorcycle", "VIN", request.getVinNumber());
@@ -108,6 +117,8 @@ public class MotorcycleServiceImpl implements MotorcycleService {
         Motorcycle motorcycle = motorcycleRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Motorcycle", "id", id));
 
+        assertMotorcycleInScope(motorcycle);
+
         return motorcycleMapper.toResponse(motorcycle);
     }
 
@@ -118,6 +129,8 @@ public class MotorcycleServiceImpl implements MotorcycleService {
 
         Motorcycle motorcycle = motorcycleRepository.findByVinNumber(vinNumber)
                 .orElseThrow(() -> new ResourceNotFoundException("Motorcycle", "vinNumber", vinNumber));
+
+        assertMotorcycleInScope(motorcycle);
 
         return motorcycleMapper.toResponse(motorcycle);
     }
@@ -130,17 +143,21 @@ public class MotorcycleServiceImpl implements MotorcycleService {
         Motorcycle motorcycle = motorcycleRepository.findByRegistrationNumber(registrationNumber)
                 .orElseThrow(() -> new ResourceNotFoundException("Motorcycle", "registrationNumber", registrationNumber));
 
+        assertMotorcycleInScope(motorcycle);
+
         return motorcycleMapper.toResponse(motorcycle);
     }
 
     @Override
     @Transactional(readOnly = true)
     public PageResponse<MotorcycleResponse> getAllMotorcycles(int page, int size, String sortBy, String sortDir) {
-        log.debug("Fetching all motorcycles - page: {}, size: {}, sortBy: {}, sortDir: {}", page, size, sortBy, sortDir);
-
         Sort.Direction direction = sortDir.equalsIgnoreCase("desc") ? Sort.Direction.DESC : Sort.Direction.ASC;
         Pageable pageable = PageRequests.of(page, size, Sort.by(direction, sortBy != null ? sortBy : "createdAt"));
-        Page<Motorcycle> motorcyclesPage = motorcycleRepository.findAll(pageable);
+
+        Optional<LocationScope> scope = dataScopeFilter.locationRestriction();
+        Page<Motorcycle> motorcyclesPage = scope.isPresent()
+                ? motorcycleRepository.findAll(ScopeSpecifications.<Motorcycle>locationScope(scope.get()), pageable)
+                : motorcycleRepository.findAll(pageable);
 
         return buildPageResponse(motorcyclesPage);
     }
@@ -150,7 +167,7 @@ public class MotorcycleServiceImpl implements MotorcycleService {
     public List<MotorcycleResponse> getMotorcyclesByStatus(MotorcycleStatus status) {
         log.debug("Fetching motorcycles with status: {}", status);
 
-        List<Motorcycle> motorcycles = motorcycleRepository.findByStatus(status);
+        List<Motorcycle> motorcycles = inScope(motorcycleRepository.findByStatus(status));
         return motorcycleMapper.toResponseList(motorcycles);
     }
 
@@ -159,7 +176,7 @@ public class MotorcycleServiceImpl implements MotorcycleService {
     public List<MotorcycleResponse> getMotorcyclesByStorageLocation(Long storageLocationId) {
         log.debug("Fetching motorcycles at location ID: {}", storageLocationId);
 
-        List<Motorcycle> motorcycles = motorcycleRepository.findByStorageLocationId(storageLocationId);
+        List<Motorcycle> motorcycles = inScope(motorcycleRepository.findByStorageLocationId(storageLocationId));
         return motorcycleMapper.toResponseList(motorcycles);
     }
 
@@ -168,16 +185,29 @@ public class MotorcycleServiceImpl implements MotorcycleService {
     public List<MotorcycleResponse> getMotorcyclesByModel(Long motorcycleModelId) {
         log.debug("Fetching motorcycles by model ID: {}", motorcycleModelId);
 
-        List<Motorcycle> motorcycles = motorcycleRepository.findByMotorcycleModelId(motorcycleModelId);
+        List<Motorcycle> motorcycles = inScope(motorcycleRepository.findByMotorcycleModelId(motorcycleModelId));
         return motorcycleMapper.toResponseList(motorcycles);
     }
 
     @Override
     @Transactional(readOnly = true)
     public PageResponse<MotorcycleResponse> searchMotorcycles(String searchTerm, int page, int size) {
-        log.debug("Searching motorcycles with term: {}", searchTerm);
+        log.debug("Searching motorcycles: {}", searchTerm);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
+
+        Optional<LocationScope> scope = dataScopeFilter.locationRestriction();
+        if (scope.isPresent()) {
+            String pattern = "%" + (searchTerm == null ? "" : searchTerm.toLowerCase()) + "%";
+            Specification<Motorcycle> spec = ScopeSpecifications.<Motorcycle>locationScope(scope.get())
+                    .and((root, q, cb) -> cb.or(
+                            cb.like(cb.lower(root.get("vinNumber")), pattern),
+                            cb.like(cb.lower(root.get("registrationNumber")), pattern),
+                            cb.like(cb.lower(root.get("motorcycleModel").get("make")), pattern),
+                            cb.like(cb.lower(root.get("motorcycleModel").get("model")), pattern)));
+            return buildPageResponse(motorcycleRepository.findAll(spec, pageable));
+        }
+
         Page<Motorcycle> motorcyclesPage = motorcycleRepository.searchMotorcycles(searchTerm, pageable);
 
         return buildPageResponse(motorcyclesPage);
@@ -187,9 +217,15 @@ public class MotorcycleServiceImpl implements MotorcycleService {
     @Transactional(readOnly = true)
     public PageResponse<MotorcycleResponse> getMotorcyclesByPriceRange(
             BigDecimal minPrice, BigDecimal maxPrice, int page, int size) {
-        log.debug("Fetching motorcycles in price range: {} - {}", minPrice, maxPrice);
-
         Pageable pageable = PageRequests.of(page, size, Sort.by("sellingPrice").ascending());
+
+        Optional<LocationScope> scope = dataScopeFilter.locationRestriction();
+        if (scope.isPresent()) {
+            Specification<Motorcycle> spec = ScopeSpecifications.<Motorcycle>locationScope(scope.get())
+                    .and((root, q, cb) -> cb.between(root.get("sellingPrice"), minPrice, maxPrice));
+            return buildPageResponse(motorcycleRepository.findAll(spec, pageable));
+        }
+
         Page<Motorcycle> motorcyclesPage = motorcycleRepository.findByPriceRange(minPrice, maxPrice, pageable);
 
         return buildPageResponse(motorcyclesPage);
@@ -200,7 +236,7 @@ public class MotorcycleServiceImpl implements MotorcycleService {
     public List<MotorcycleResponse> getAvailableMotorcycles() {
         log.debug("Fetching available motorcycles");
 
-        List<Motorcycle> motorcycles = motorcycleRepository.findByStatus(MotorcycleStatus.AVAILABLE);
+        List<Motorcycle> motorcycles = inScope(motorcycleRepository.findByStatus(MotorcycleStatus.AVAILABLE));
         return motorcycleMapper.toResponseList(motorcycles);
     }
 
@@ -209,18 +245,22 @@ public class MotorcycleServiceImpl implements MotorcycleService {
     public List<MotorcycleResponse> getMotorcyclesNeedingAttention() {
         log.debug("Fetching motorcycles needing attention");
 
-        List<Motorcycle> motorcycles = motorcycleRepository.findMotorcyclesNeedingAttention();
+        List<Motorcycle> motorcycles = inScope(motorcycleRepository.findMotorcyclesNeedingAttention());
         return motorcycleMapper.toResponseList(motorcycles);
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<MotorcycleResponse> getRecentlyAddedMotorcycles(int limit) {
-        log.debug("Fetching recently added motorcycles, limit: {}", limit);
+        Optional<LocationScope> scope = dataScopeFilter.locationRestriction();
+        if (scope.isPresent()) {
+            Pageable scoped = PageRequest.of(0, limit, Sort.by(Sort.Direction.DESC, "createdAt"));
+            return motorcycleMapper.toResponseList(motorcycleRepository
+                    .findAll(ScopeSpecifications.<Motorcycle>locationScope(scope.get()), scoped).getContent());
+        }
 
         Pageable pageable = PageRequest.of(0, limit);
         Page<Motorcycle> motorcyclesPage = motorcycleRepository.findRecentlyAdded(pageable);
-        
         return motorcycleMapper.toResponseList(motorcyclesPage.getContent());
     }
 
@@ -231,6 +271,8 @@ public class MotorcycleServiceImpl implements MotorcycleService {
 
         Motorcycle motorcycle = motorcycleRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Motorcycle", "id", id));
+
+        assertMotorcycleInScope(motorcycle);
 
         // Guard VIN uniqueness when it is being changed
         if (request.getVinNumber() != null && !request.getVinNumber().equals(motorcycle.getVinNumber()) &&
@@ -279,6 +321,8 @@ public class MotorcycleServiceImpl implements MotorcycleService {
         Motorcycle motorcycle = motorcycleRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Motorcycle", "id", id));
 
+        assertMotorcycleInScope(motorcycle);
+
         MotorcycleStatus previousStatus = motorcycle.getStatus();
 
         // Validate status transitions
@@ -300,6 +344,8 @@ public class MotorcycleServiceImpl implements MotorcycleService {
 
         Motorcycle motorcycle = motorcycleRepository.findById(motorcycleId)
                 .orElseThrow(() -> new ResourceNotFoundException("Motorcycle", "id", motorcycleId));
+
+        assertMotorcycleInScope(motorcycle);
 
         applyMotorcycleMove(motorcycle, locationId);
 
@@ -354,6 +400,8 @@ public class MotorcycleServiceImpl implements MotorcycleService {
 
         Motorcycle motorcycle = motorcycleRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Motorcycle", "id", id));
+
+        assertMotorcycleInScope(motorcycle);
 
         if (motorcycle.getStatus() == MotorcycleStatus.RESERVED ||
                 motorcycle.getStatus() == MotorcycleStatus.SOLD) {
@@ -444,6 +492,24 @@ public class MotorcycleServiceImpl implements MotorcycleService {
             return employeeRepository.getReferenceById(userDetails.getId());
         }
         return null;
+    }
+
+    /** 403 {@code DATA_SCOPE_DENIED} unless the location is in the employee's scope (or an ACL grants READ). */
+    private void assertMotorcycleInScope(Motorcycle motorcycle) {
+        Long locationId = motorcycle.getStorageLocation() != null ? motorcycle.getStorageLocation().getId() : null;
+        // Motorcycles are not an ACL resource type, so there is no per-record exception
+        dataScopeFilter.assertLocationAllowed(locationId, null, null);
+    }
+
+    /** Keeps only the motorcycles at locations the current employee may see. */
+    private List<Motorcycle> inScope(List<Motorcycle> motorcycles) {
+        Optional<LocationScope> scope = dataScopeFilter.locationRestriction();
+        if (scope.isEmpty()) {
+            return motorcycles;
+        }
+        return motorcycles.stream()
+                .filter(m -> scope.get().allows(m.getStorageLocation() != null ? m.getStorageLocation().getId() : null))
+                .toList();
     }
 
     private PageResponse<MotorcycleResponse> buildPageResponse(Page<Motorcycle> page) {

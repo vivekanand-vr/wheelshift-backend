@@ -43,7 +43,7 @@ public class SaleController {
 
     @PutMapping("/{id}")
     @Operation(summary = "Update a sale", description = "Updates an existing sale by ID")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("(hasAnyRole('SUPER_ADMIN','ADMIN')) or @recordAccess.canWrite('SALE', #id)")
     public ResponseEntity<ApiResponse<SaleResponse>> updateSale(
             @Parameter(description = "Sale ID") @PathVariable Long id,
             @Valid @RequestBody SaleRequest request) {
@@ -53,7 +53,7 @@ public class SaleController {
 
     @GetMapping("/{id}")
     @Operation(summary = "Get sale by ID", description = "Retrieves a specific sale by its ID")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','FINANCE')")
+    @PreAuthorize("(hasAnyRole('SUPER_ADMIN','ADMIN','SALES','FINANCE')) or @recordAccess.canRead('SALE', #id)")
     public ResponseEntity<ApiResponse<SaleResponse>> getSaleById(
             @Parameter(description = "Sale ID") @PathVariable Long id) {
         SaleResponse response = saleService.getSaleById(id);

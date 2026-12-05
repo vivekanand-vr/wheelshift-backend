@@ -21,9 +21,29 @@ docs/features/
 
 ❌ **Avoid:**
 - Multiple files (IMPLEMENTATION.md, API_RESPONSES.md, QUICK_START.md, etc.)
-- Verbose architecture diagrams
+- Verbose ASCII architecture diagrams (use a rendered image instead — see [Diagrams](#diagrams))
 - Frontend framework-specific examples (we use Swagger for API docs)
 - Lengthy prose explanations
+
+### Diagrams
+
+Diagrams (flows, state machines, ERDs) are **PNG images rendered from Graphviz** and stored centrally in
+`docs/images/` — not inside the feature folder. Embed them with a relative path and a short caption:
+
+```markdown
+![Task status state machine](../../images/task-status-fsm.png)
+
+*One-line caption explaining what the diagram shows.*
+```
+
+| Doc location | Relative path |
+|--------------|---------------|
+| `docs/features/<feature>/README.md` | `../../images/<name>.png` |
+| `docs/features/*.md` | `../images/<name>.png` |
+| `docs/<area>/*.md` (e.g. `docs/file-handling/`) | `../images/<name>.png` |
+
+Name files in kebab-case after what they show (e.g. `notification-delivery.png`, `task-status-fsm.png`).
+Keep one diagram per concept and update the PNG when the flow changes.
 
 ## Standard Sections
 
@@ -92,6 +112,7 @@ List enums with values and descriptions in table format
 **TaskStatus:**
 - `TODO` - Pending, not started
 - `IN_PROGRESS` - Currently being worked on
+- `REVIEW` - Completed, awaiting review
 - `DONE` - Completed and approved
 
 ### Fields
@@ -139,11 +160,11 @@ Clean table format with all endpoints.
 ```markdown
 ## API Endpoints
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/v1/resource` | Create resource |
-| GET | `/api/v1/resource/{id}` | Get by ID |
-| GET | `/api/v1/resource` | Get all (paginated) |
+| Method | Endpoint | Access | Description |
+|--------|----------|--------|-------------|
+| POST | `/api/v1/resource` | SA, AD | Create resource |
+| GET | `/api/v1/resource/{id}` | Authenticated | Get by ID |
+| GET | `/api/v1/resource` | Authenticated | Get all (paginated) |
 
 ### Query Parameters (if applicable)
 List important query parameters with types and descriptions
@@ -153,13 +174,20 @@ List important query parameters with types and descriptions
 ```markdown
 ## API Endpoints
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
+| Method | Endpoint | Access | Description |
+|--------|----------|--------|-------------|
 | **CRUD Operations** |
-| POST | `/api/v1/tasks` | Create task |
-| PUT | `/api/v1/tasks/{id}` | Update task |
-| DELETE | `/api/v1/tasks/{id}` | Delete task |
+| POST | `/api/v1/tasks` | Authenticated | Create task |
+| PUT | `/api/v1/tasks/{id}` | Authenticated | Update task |
+| PUT | `/api/v1/tasks/{id}/status` | Authenticated | Update status — body `{ "status": "REVIEW" }` |
+| DELETE | `/api/v1/tasks/{id}` | SA, AD, SM | Delete task (200) |
 ```
+
+**Guidelines:**
+- State the required roles for every endpoint (match the `@PreAuthorize` in the controller)
+- Action endpoints take JSON bodies (`{ "status": … }`, `{ "employeeId": … }`); don't document query-param variants except as deprecated
+- Paginated endpoints accept `page` (0-based), `size` (default 20, max 100) and `sort=field,asc|desc`
+- Deletes and pure actions return **200** with `ApiResponse<Void>` — never document `204 No Content`
 
 ---
 
@@ -225,29 +253,50 @@ Show standard response structures.
 ```markdown
 ## Response Format
 
-All responses use standard wrapper:
+All successful JSON responses use the standard `ApiResponse` wrapper:
 
 \`\`\`json
 {
   "success": true,
   "message": "Success",
   "data": { /* response data */ },
-  "timestamp": "2025-12-25T10:30:00"
+  "timestamp": "2026-12-04T10:15:30Z"
 }
 \`\`\`
 
-**Paginated Response:**
+**Paginated Response** (`PageResponse` inside `data`):
 \`\`\`json
 {
+  "success": true,
+  "message": "Success",
   "data": {
     "content": [ /* items */ ],
     "pageNumber": 0,
     "pageSize": 20,
-    "totalElements": 150
-  }
+    "totalElements": 150,
+    "totalPages": 8,
+    "first": true,
+    "last": false
+  },
+  "timestamp": "2026-12-04T10:15:30Z"
+}
+\`\`\`
+
+**Delete / action Response** (200, no body data):
+\`\`\`json
+{
+  "success": true,
+  "message": "Deleted successfully",
+  "data": null,
+  "timestamp": "2026-12-04T10:15:30Z"
 }
 \`\`\`
 ```
+
+**Guidelines:**
+- All `LocalDateTime` values are UTC ISO-8601 **with `Z`** (`2026-12-04T10:15:30Z`); `LocalDate` stays `yyyy-MM-dd`
+- Never show a raw Spring `Page` (`pageable`, `sort`, `numberOfElements`…) — lists always return `PageResponse`
+- `*Url` fields (images, documents) are signed, expiring URLs — document them as such
 
 ---
 
@@ -277,8 +326,8 @@ Description
 ### Kanban Board View
 \`\`\`
 Display tasks grouped by status columns
-- Fetch: GET /api/v1/tasks/status/{status} for each column
-- Drag & drop: PUT /api/v1/tasks/{id}/status
+- Fetch: GET /api/v1/tasks/board (all columns + totals in one call)
+- Drag & drop: PUT /api/v1/tasks/{id}/status  { "status": "IN_PROGRESS" }
 \`\`\`
 ```
 
@@ -292,17 +341,41 @@ Common errors with examples.
 
 | Code | Description | Example |
 |------|-------------|---------|
-| 400 | Bad Request | Missing required field |
-| 404 | Not Found | Resource doesn't exist |
-| 500 | Server Error | Database connection issue |
+| 400 | Bad Request | Missing query/action value, malformed JSON or bad enum (`MALFORMED_REQUEST`), `INVALID_SORT_FIELD` |
+| 401 | Unauthorized | `AUTHENTICATION_REQUIRED` (no token), `TOKEN_EXPIRED`, `INVALID_TOKEN`; `SESSION_EXPIRED` on `/auth/me*` |
+| 403 | Forbidden | Role not allowed (`ACCESS_DENIED`, `INSUFFICIENT_PERMISSIONS`); record outside the caller's data scope (`DATA_SCOPE_DENIED`) |
+| 404 | Not Found | Resource doesn't exist (`RESOURCE_NOT_FOUND`) |
+| 409 | Conflict | Business rule violation, duplicate resource |
+| 422 | Unprocessable Entity | `@Valid` request body validation failed (`VALIDATION_ERROR`, with `errors[]`) |
+
+Errors are **not** wrapped in `ApiResponse`; they use the RFC 7807-style `ErrorResponse`.
 
 **Error Response:**
 \`\`\`json
 {
-  "success": false,
-  "message": "Error message",
-  "error": "ErrorType",
-  "timestamp": "2025-12-25T10:30:00"
+  "type": "about:blank",
+  "title": "Resource Not Found",
+  "status": 404,
+  "detail": "Task not found with id: '42'",
+  "instance": "/api/v1/tasks/42",
+  "code": "RESOURCE_NOT_FOUND",
+  "timestamp": "2026-12-04T10:15:30Z"
+}
+\`\`\`
+
+**Validation Error (422):**
+\`\`\`json
+{
+  "type": "about:blank",
+  "title": "Validation Failed",
+  "status": 422,
+  "detail": "One or more fields have validation errors",
+  "instance": "/api/v1/tasks",
+  "code": "VALIDATION_ERROR",
+  "timestamp": "2026-12-04T10:15:30Z",
+  "errors": [
+    { "field": "title", "message": "Title is required", "rejectedValue": "" }
+  ]
 }
 \`\`\`
 ```
@@ -339,7 +412,7 @@ Security considerations.
 
 - **Authentication** - Required for all endpoints
 - **RBAC Applied** - Role-based access control enforced
-- **Data Scopes** - Users see data within their scope
+- **Data Scopes** - Users see data within their scope (enforced for vehicles, storage locations, inquiries and tasks; say explicitly when an endpoint or dashboard is not scoped)
 ```
 
 ---
@@ -391,7 +464,7 @@ public void testFeature() {
 ```markdown
 ## API Documentation
 
-Swagger UI: `http://localhost:8080/api/v1/swagger-ui.html`
+Swagger UI: `http://localhost:8080/swagger-ui.html` (OpenAPI JSON: `/api-docs`)
 ```
 
 ---
@@ -410,7 +483,7 @@ Swagger UI: `http://localhost:8080/api/v1/swagger-ui.html`
 
 ❌ **DON'T:**
 - Write lengthy explanations
-- Include architecture diagrams (unless critical)
+- Draw large ASCII diagrams — use a Graphviz-rendered PNG from `docs/images/` (unless a small inline sketch is clearer)
 - Provide framework-specific frontend examples
 - Duplicate information available in Swagger
 - Create multiple documentation files
@@ -492,9 +565,9 @@ POST /api/v1/endpoint
 
 ## API Endpoints
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/v1/resource` | Create resource |
+| Method | Endpoint | Access | Description |
+|--------|----------|--------|-------------|
+| POST | `/api/v1/resource` | SA, AD | Create resource |
 
 ## Implementation Classes
 
@@ -511,7 +584,7 @@ POST /api/v1/endpoint
 
 ## API Documentation
 
-Swagger UI: `http://localhost:8080/api/v1/swagger-ui.html`
+Swagger UI: `http://localhost:8080/swagger-ui.html` (OpenAPI JSON: `/api-docs`)
 ```
 
 ---
@@ -529,6 +602,9 @@ Before finalizing documentation, verify:
 - [ ] Best practices included (5-10 items)
 - [ ] Code examples are complete and runnable
 - [ ] JSON examples are properly formatted
+- [ ] JSON examples match the real envelope (`ApiResponse`, `PageResponse`, `ErrorResponse`; timestamps with `Z`; 422 + `errors[]` for validation; 200 for deletes)
+- [ ] Endpoint roles match the controller's `@PreAuthorize`
+- [ ] Diagrams embedded from `docs/images/*.png` with relative paths
 - [ ] Tables used for structured data
 - [ ] No verbose prose or unnecessary explanations
 - [ ] Swagger UI link included
@@ -539,13 +615,14 @@ Before finalizing documentation, verify:
 ## Reference Examples
 
 See these feature docs for reference:
-- [Dashboard](./dashboard/README.md) - ~100 lines
-- [Notifications](./notifications/README.md) - ~480 lines  
-- [RBAC](./rbac/README.md) - ~350 lines
-- [Tasks](./tasks/README.md) - ~400 lines
+- [Dashboard](./dashboard/README.md) - ~170 lines
+- [Notifications](./notifications/README.md) - ~900 lines  
+- [RBAC](../rbac/README.md) - ~400 lines
+- [Tasks](./tasks/README.md) - ~500 lines
 
 ---
 
 ## Version History
 
 - **v1.0** (2026-01-10) - Initial documentation standard
+- **v1.1** (2026-12-04) - Envelope/error examples aligned with the API contract (UTC `Z` timestamps, 422 `errors[]`, 200 deletes, `PageResponse`); access column in endpoint tables; diagrams as Graphviz PNGs in `docs/images/`

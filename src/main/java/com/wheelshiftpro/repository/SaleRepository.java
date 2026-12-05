@@ -30,6 +30,16 @@ public interface SaleRepository extends JpaRepository<Sale, Long> {
     boolean existsByCarId(Long carId);
 
     /**
+     * Find sale by motorcycle.
+     */
+    Optional<Sale> findByMotorcycleId(Long motorcycleId);
+
+    /**
+     * Check if sale exists for a motorcycle.
+     */
+    boolean existsByMotorcycleId(Long motorcycleId);
+
+    /**
      * Find sales by client.
      */
     Page<Sale> findByClientId(Long clientId, Pageable pageable);

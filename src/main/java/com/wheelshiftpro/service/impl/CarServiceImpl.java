@@ -1,5 +1,11 @@
 package com.wheelshiftpro.service.impl;
 
+import java.util.Optional;
+import org.springframework.data.jpa.domain.Specification;
+import com.wheelshiftpro.utils.ScopeSpecifications;
+import com.wheelshiftpro.enums.rbac.ResourceType;
+import com.wheelshiftpro.service.rbac.LocationScope;
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
 import java.util.LinkedHashMap;
 import com.wheelshiftpro.dto.response.InventoryStatisticsResponse;
 import com.wheelshiftpro.dto.request.CarRequest;
@@ -56,11 +62,14 @@ public class CarServiceImpl implements CarService {
     private final EmployeeRepository employeeRepository;
     private final CarMapper carMapper;
     private final AuditService auditService;
+    private final DataScopeFilter dataScopeFilter;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public CarResponse createCar(CarRequest request) {
         log.debug("Creating car with VIN: {}", request.getVinNumber());
+
+        dataScopeFilter.assertLocationAllowed(request.getStorageLocationId(), null, null);
 
         if (carRepository.existsByVinNumber(request.getVinNumber())) {
             throw new DuplicateResourceException("Car", "VIN", request.getVinNumber());
@@ -110,6 +119,8 @@ public class CarServiceImpl implements CarService {
         Car car = carRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Car", "id", id));
 
+        assertCarInScope(car);
+
         // Guard VIN uniqueness when it is being changed
         if (request.getVinNumber() != null && !request.getVinNumber().equals(car.getVinNumber())) {
             if (carRepository.existsByVinNumberAndIdNot(request.getVinNumber(), id)) {
@@ -157,6 +168,8 @@ public class CarServiceImpl implements CarService {
         Car car = carRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Car", "id", id));
 
+        assertCarInScope(car);
+
         return carMapper.toResponse(car);
     }
 
@@ -166,7 +179,11 @@ public class CarServiceImpl implements CarService {
         log.debug("Fetching all cars - page: {}, size: {}", page, size);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
-        Page<Car> carsPage = carRepository.findAll(pageable);
+
+        Optional<LocationScope> scope = dataScopeFilter.locationRestriction();
+        Page<Car> carsPage = scope.isPresent()
+                ? carRepository.findAll(ScopeSpecifications.<Car>locationScope(scope.get()), pageable)
+                : carRepository.findAll(pageable);
 
         return buildPageResponse(carsPage);
     }
@@ -178,6 +195,8 @@ public class CarServiceImpl implements CarService {
 
         Car car = carRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Car", "id", id));
+
+        assertCarInScope(car);
 
         if (car.getStatus() == CarStatus.RESERVED || car.getStatus() == CarStatus.SOLD) {
             throw new BusinessException("Cannot delete car with status: " + car.getStatus(), "INVALID_CAR_STATUS");
@@ -207,9 +226,43 @@ public class CarServiceImpl implements CarService {
             String model, Integer minYear, Integer maxYear,
             BigDecimal minPrice, BigDecimal maxPrice,
             int page, int size) {
-        log.debug("Searching cars with filters");
+        log.debug("Searching cars - status: {}, location: {}, make: {}, model: {}", status, locationId, make, model);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
+
+        Optional<LocationScope> scope = dataScopeFilter.locationRestriction();
+        if (scope.isPresent()) {
+            // Same filters as Car searchCars(...), plus the employee's location scope
+            Specification<Car> spec = ScopeSpecifications.<Car>locationScope(scope.get());
+            if (status != null) {
+                spec = spec.and((root, q, cb) -> cb.equal(root.get("status"), status));
+            }
+            if (locationId != null) {
+                spec = spec.and((root, q, cb) -> cb.equal(root.get("storageLocation").get("id"), locationId));
+            }
+            if (make != null) {
+                spec = spec.and((root, q, cb) -> cb.like(cb.lower(root.get("carModel").get("make")),
+                        "%" + make.toLowerCase() + "%"));
+            }
+            if (model != null) {
+                spec = spec.and((root, q, cb) -> cb.like(cb.lower(root.get("carModel").get("model")),
+                        "%" + model.toLowerCase() + "%"));
+            }
+            if (minYear != null) {
+                spec = spec.and((root, q, cb) -> cb.greaterThanOrEqualTo(root.get("year"), minYear));
+            }
+            if (maxYear != null) {
+                spec = spec.and((root, q, cb) -> cb.lessThanOrEqualTo(root.get("year"), maxYear));
+            }
+            if (minPrice != null) {
+                spec = spec.and((root, q, cb) -> cb.greaterThanOrEqualTo(root.get("sellingPrice"), minPrice));
+            }
+            if (maxPrice != null) {
+                spec = spec.and((root, q, cb) -> cb.lessThanOrEqualTo(root.get("sellingPrice"), maxPrice));
+            }
+            return buildPageResponse(carRepository.findAll(spec, pageable));
+        }
+
         Page<Car> carsPage = carRepository.searchCars(status, locationId, make, model, minYear, maxYear,
                 minPrice, maxPrice, pageable);
 
@@ -224,6 +277,8 @@ public class CarServiceImpl implements CarService {
         Car car = carRepository.findByVinNumber(vinNumber)
                 .orElseThrow(() -> new ResourceNotFoundException("Car", "vinNumber", vinNumber));
 
+        assertCarInScope(car);
+
         return carMapper.toResponse(car);
     }
 
@@ -234,6 +289,8 @@ public class CarServiceImpl implements CarService {
 
         Car car = carRepository.findByRegistrationNumber(registrationNumber)
                 .orElseThrow(() -> new ResourceNotFoundException("Car", "registrationNumber", registrationNumber));
+
+        assertCarInScope(car);
 
         return carMapper.toResponse(car);
     }
@@ -246,6 +303,9 @@ public class CarServiceImpl implements CarService {
         Car car = carRepository.findById(carId)
                 .orElseThrow(() -> new ResourceNotFoundException("Car", "id", carId));
 
+        assertCarInScope(car);
+
+        dataScopeFilter.assertLocationAllowed(locationId, null, null);
         applyCarMove(car, locationId);
 
         Car updated = carRepository.save(car);
@@ -299,6 +359,8 @@ public class CarServiceImpl implements CarService {
 
         Car car = carRepository.findById(carId)
                 .orElseThrow(() -> new ResourceNotFoundException("Car", "id", carId));
+
+        assertCarInScope(car);
 
         // Capture old status before mutation for audit detail
         CarStatus previousStatus = car.getStatus();
@@ -372,6 +434,12 @@ public class CarServiceImpl implements CarService {
             return employeeRepository.getReferenceById(userDetails.getId());
         }
         return null;
+    }
+
+    /** 403 {@code DATA_SCOPE_DENIED} unless the car's location is in the employee's scope (or an ACL grants READ). */
+    private void assertCarInScope(Car car) {
+        Long locationId = car.getStorageLocation() != null ? car.getStorageLocation().getId() : null;
+        dataScopeFilter.assertLocationAllowed(locationId, ResourceType.CAR, car.getId());
     }
 
     private PageResponse<CarResponse> buildPageResponse(Page<Car> page) {

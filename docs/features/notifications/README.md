@@ -115,6 +115,12 @@ Five entities make up the notification system. The diagram below shows how they 
 
 How a notification travels from a business event to the recipient:
 
+![Notification delivery flow](../../images/notification-delivery.png)
+
+*Event → job (preferences checked) → Kafka → consumer (quiet hours) → Redis Pub/Sub → SSE emitter → browser (`/stream/me`, authenticated by Bearer header or single-use `?ticket=`).*
+
+Detailed view:
+
 ```
   Business Service  (e.g. InquiryServiceImpl, SaleServiceImpl)
           │
@@ -186,8 +192,8 @@ How a notification travels from a business event to the recipient:
                             │  Browser           │
                             │                    │
                             │  EventSource       │
-                            │  /stream/          │
-                            │  EMPLOYEE/42       │
+                            │  /stream/me        │
+                            │  ?ticket=…         │
                             │                    │
                             │  User reads →      │
                             │  PUT /{id}/read    │
@@ -303,7 +309,7 @@ How Apache Kafka and Redis work together to deliver notifications reliably acros
 
 **SSE suits the notification use-case better than WebSocket:**
 - Notifications are strictly server → client (unidirectional) — no need for bidirectional WebSocket
-- Native browser reconnect via `EventSource` — the client automatically re-establishes the connection after a restart or network blip
+- Native browser `EventSource` support — but because SSE tickets are single-use, the client must request a fresh ticket before every (re)connect (see [Real-time Stream (SSE)](#real-time-stream-sse))
 - Works over plain HTTP/1.1 and HTTP/2; no protocol upgrade required
 - Stateless from the server perspective — each reconnect just registers a fresh emitter
 
@@ -354,6 +360,10 @@ All event types are defined in the `NotificationEventType` enum. The enum name i
 | | `TASK_COMPLETED` | `task_completed` | Task completed |
 | **Payments** | `PAYMENT_RECEIVED` | `payment_received` | Payment received |
 | | `PAYMENT_OVERDUE` | `payment_overdue` | Payment overdue |
+| **Storage** | `LOCATION_NEAR_CAPACITY` | `location_near_capacity` | Storage location near capacity |
+| **Calendar** | `EVENT_REMINDER` | `event_reminder` | Calendar event reminder (currently sent to SM/AD/SA, not attendees) |
+| **RBAC** | `DATA_SCOPE_CHANGED` | `data_scope_changed` | Employee data scope changed |
+| **Digest** | `NOTIFICATION_DIGEST` | `notification_digest` | Hourly digest summary |
 | **Wildcard** | `ALL` | — | Matches any event type in preferences |
 
 ### Adding Custom Events
@@ -447,8 +457,10 @@ notificationService.createNotificationEvent(request);
 
 ### Reading Notifications
 
+Service-level API (the REST layer wraps pages in `PageResponse` and everything in the `ApiResponse` envelope):
+
 ```java
-// Paginated list for a recipient
+// Paginated list for a recipient (controllers convert with PageResponse.from(page))
 Page<NotificationJobResponse> notifications = notificationService
     .getNotificationsForRecipient(
         RecipientType.EMPLOYEE,
@@ -465,7 +477,7 @@ long unreadCount = notificationService
 NotificationStatsResponse stats = notificationService
     .getNotificationStats(RecipientType.EMPLOYEE, employeeId);
 
-// Mark as read
+// Mark as read (recipient or admin only — validated in the service)
 notificationService.markNotificationAsRead(notificationId);
 
 // Mark all as read
@@ -628,6 +640,29 @@ POST /api/v1/notifications/templates
 
 Control which channels are active for a given principal, with quiet hours and frequency options.
 
+**Self-service (recommended for the frontend)** — the principal is taken from the JWT:
+
+```bash
+GET /api/v1/notifications/preferences/me          # all of my preferences
+
+PUT /api/v1/notifications/preferences/me          # upsert one (eventType + channel)
+{
+  "eventType":         "INQUIRY_ASSIGNED",
+  "channel":           "IN_APP",
+  "enabled":           true,
+  "frequency":         "IMMEDIATE",
+  "quietHoursStart":   "22:00",
+  "quietHoursEnd":     "08:00",
+  "severityThreshold": "INFO"
+}
+```
+
+`MyNotificationPreferenceRequest`: `eventType` and `channel` are required; `enabled` defaults to `true`,
+`frequency` to `IMMEDIATE`, `severityThreshold` to `INFO`.
+
+**Generic (admin tooling)** — non-admins may only target their own principal (`EMPLOYEE/<own id>`), otherwise 403.
+Returns **200** (it is an upsert):
+
 ```bash
 POST /api/v1/notifications/preferences
 {
@@ -647,42 +682,99 @@ POST /api/v1/notifications/preferences
 
 ## API Endpoints
 
-### Notifications
+All JSON endpoints return the standard envelope `{ success, message, data, timestamp }` (timestamps are UTC
+ISO-8601 with `Z`, e.g. `2026-12-04T10:15:30Z`). Paginated endpoints return `PageResponse`
+(`content, pageNumber, pageSize, totalElements, totalPages, first, last`) inside `data` and accept
+`page` (0-based), `size` (default 20, max 100) and `sort=field,asc|desc`. Deletes and pure actions return
+**200** with `data: null`.
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/api/v1/notifications/events` | Create a notification event |
-| `POST` | `/api/v1/notifications/jobs` | Create a notification job directly |
-| `GET` | `/api/v1/notifications/recipient/{type}/{id}` | Get notifications for a recipient (param: `channel`) |
-| `GET` | `/api/v1/notifications/{id}` | Get notification by ID |
-| `PUT` | `/api/v1/notifications/{id}/read` | Mark as read |
-| `PUT` | `/api/v1/notifications/recipient/{type}/{id}/read-all` | Mark all as read |
-| `GET` | `/api/v1/notifications/recipient/{type}/{id}/stats` | Get stats |
-| `GET` | `/api/v1/notifications/recipient/{type}/{id}/unread-count` | Get unread count |
-| `GET` | `/api/v1/notifications/events` | List all events (paginated) |
-| `GET` | `/api/v1/notifications/stream/{type}/{id}` | SSE stream — real-time push (text/event-stream) |
+Access shorthand: **Auth** = any authenticated employee; **Self/Admin** = the path must address the caller
+(`EMPLOYEE/<own id>`) unless the caller is `SUPER_ADMIN`/`ADMIN`, otherwise 403 `ACCESS_DENIED`.
+
+### Notifications — current employee (use these from the frontend)
+
+| Method | Endpoint | Access | Description |
+|--------|----------|--------|-------------|
+| `GET` | `/api/v1/notifications/me` | Auth | My notifications, paginated `PageResponse<NotificationJobResponse>` (param: `channel`, default `IN_APP`) |
+| `GET` | `/api/v1/notifications/me/unread-count` | Auth | My unread count (`data` is a number; param: `channel`) |
+| `GET` | `/api/v1/notifications/me/stats` | Auth | My `NotificationStatsResponse` |
+| `PUT` | `/api/v1/notifications/me/read-all` | Auth | Mark all mine as read (param: `channel`) |
+| `POST` | `/api/v1/notifications/stream-ticket` | Auth | Issue a single-use SSE ticket → `{ ticket, expiresAt }` |
+| `GET` | `/api/v1/notifications/stream/me` | Auth (Bearer header or `?ticket=`) | SSE stream — real-time push (`text/event-stream`) |
+| `GET` | `/api/v1/notifications/{id}` | Recipient or admin | Get notification by ID |
+| `PUT` | `/api/v1/notifications/{id}/read` | Recipient or admin | Mark as read (checked in the service: non-recipient → 403 `NOT_NOTIFICATION_RECIPIENT`; admins unaffected) |
+
+### Notifications — by recipient / admin tooling
+
+| Method | Endpoint | Access | Description |
+|--------|----------|--------|-------------|
+| `POST` | `/api/v1/notifications/events` | SA, AD | Create a notification event |
+| `POST` | `/api/v1/notifications/jobs` | SA, AD | Create a notification job directly |
+| `GET` | `/api/v1/notifications/events` | SA, AD | List all events (paginated) |
+| `GET` | `/api/v1/notifications/recipient/{type}/{id}` | Self/Admin | Get notifications for a recipient (param: `channel`) |
+| `PUT` | `/api/v1/notifications/recipient/{type}/{id}/read-all` | Self/Admin | Mark all as read |
+| `GET` | `/api/v1/notifications/recipient/{type}/{id}/stats` | Self/Admin | Get stats |
+| `GET` | `/api/v1/notifications/recipient/{type}/{id}/unread-count` | Self/Admin | Get unread count |
+| `GET` | `/api/v1/notifications/stream/{type}/{id}` | Self/Admin (Bearer only) | SSE stream for an arbitrary recipient; prefer `/stream/me` |
 
 ### Templates
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/api/v1/notifications/templates` | Create template |
-| `GET` | `/api/v1/notifications/templates/{id}` | Get by ID |
-| `GET` | `/api/v1/notifications/templates/latest` | Get latest version |
-| `GET` | `/api/v1/notifications/templates` | List all (paginated) |
-| `GET` | `/api/v1/notifications/templates/channel/{channel}` | List by channel |
-| `PUT` | `/api/v1/notifications/templates/{id}` | Update template |
-| `DELETE` | `/api/v1/notifications/templates/{id}` | Delete template |
+| Method | Endpoint | Access | Description |
+|--------|----------|--------|-------------|
+| `POST` | `/api/v1/notifications/templates` | SA, AD | Create template |
+| `GET` | `/api/v1/notifications/templates/{id}` | SA, AD | Get by ID |
+| `GET` | `/api/v1/notifications/templates/latest` | SA, AD | Get latest version (params: `name`, `channel`, `locale`=`en`) |
+| `GET` | `/api/v1/notifications/templates` | SA, AD | List all (paginated) |
+| `GET` | `/api/v1/notifications/templates/channel/{channel}` | SA, AD | List by channel (paginated) |
+| `PUT` | `/api/v1/notifications/templates/{id}` | SA, AD | Update template |
+| `DELETE` | `/api/v1/notifications/templates/{id}` | SA | Delete template (200) |
 
 ### Preferences
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/api/v1/notifications/preferences` | Create or update preference |
-| `GET` | `/api/v1/notifications/preferences/{id}` | Get by ID |
-| `GET` | `/api/v1/notifications/preferences/principal/{type}/{id}` | Get all for a principal |
-| `GET` | `/api/v1/notifications/preferences` | List all (paginated) |
-| `DELETE` | `/api/v1/notifications/preferences/{id}` | Delete preference |
+| Method | Endpoint | Access | Description |
+|--------|----------|--------|-------------|
+| `GET` | `/api/v1/notifications/preferences/me` | Auth | My preferences (list) |
+| `PUT` | `/api/v1/notifications/preferences/me` | Auth | Upsert my preference (`MyNotificationPreferenceRequest`) |
+| `POST` | `/api/v1/notifications/preferences` | Auth, owner or admin | Create or update preference (200) |
+| `GET` | `/api/v1/notifications/preferences/{id}` | Auth, owner or admin | Get by ID |
+| `GET` | `/api/v1/notifications/preferences/principal/{type}/{id}` | Auth, owner or admin | Get all for a principal |
+| `GET` | `/api/v1/notifications/preferences` | SA, AD | List all (paginated) |
+| `DELETE` | `/api/v1/notifications/preferences/{id}` | Auth, owner or admin | Delete preference (200) |
+
+---
+
+## Real-time Stream (SSE)
+
+A native browser `EventSource` cannot send an `Authorization` header, so the stream supports a short-lived
+**ticket**:
+
+1. `POST /api/v1/notifications/stream-ticket` (with the normal Bearer token) →
+   `{ "ticket": "…", "expiresAt": "2026-12-04T10:16:30Z" }`. The ticket is a random 256-bit URL-safe string stored
+   in Redis as `sse:ticket:<ticket>` with a 60 s TTL (`notification.sse.ticket-ttl-seconds`).
+2. Open `new EventSource('/api/v1/notifications/stream/me?ticket=' + ticket)` within 60 s. The ticket is redeemed
+   with Redis `GETDEL` (single use). `JwtAuthenticationFilter` accepts `?ticket=` **only** on
+   `/api/v1/notifications/stream/me` and rejects tickets of employees that are no longer `ACTIVE`.
+3. Clients that can send headers (e.g. `fetch-event-source`) may call `/stream/me` with `Authorization: Bearer <jwt>` instead.
+
+Stream contents:
+
+| Item | Format | When |
+|------|--------|------|
+| `event: connected` | `data: {"recipient":"EMPLOYEE:42"}` | Once, immediately after subscribing |
+| `event: notification` | `data:` JSON of the notification message (`id` — equal to `jobId`, so it can be treated like a `NotificationJobResponse` id — `jobId`, `eventId`, `eventType`, `entityType`, `entityId`, `recipientType`, `recipientId`, `channel`, `severity`, `title`, `message`, `payload`, `occurredAt`, `createdAt`; there is no `status` field) | Per delivered notification |
+| `:heartbeat` | SSE comment line | Every 25 s (`notification.sse.heartbeat-interval-ms`) to keep proxies from closing the connection; dead emitters are removed |
+
+```javascript
+async function openNotificationStream() {
+  const res = await api.post('/notifications/stream-ticket');      // ApiResponse<{ticket, expiresAt}>
+  const es = new EventSource(`/api/v1/notifications/stream/me?ticket=${res.data.data.ticket}`);
+  es.addEventListener('connected', () => console.log('stream open'));
+  es.addEventListener('notification', (e) => showToast(JSON.parse(e.data)));
+  es.onerror = () => { es.close(); setTimeout(openNotificationStream, 3000); }; // tickets are single-use: get a new one
+}
+```
+
+Emitters have no server-side timeout; the connection lives until the client disconnects or a send fails.
 
 ---
 
@@ -697,6 +789,7 @@ enum NotificationEventType {
     INSPECTION_DUE, INSPECTION_COMPLETED, INSPECTION_FAILED,
     TASK_ASSIGNED, TASK_DUE, TASK_OVERDUE, TASK_COMPLETED,
     PAYMENT_RECEIVED, PAYMENT_OVERDUE,
+    LOCATION_NEAR_CAPACITY, EVENT_REMINDER, DATA_SCOPE_CHANGED, NOTIFICATION_DIGEST,
     ALL;  // wildcard for preferences
 
     // Returns the template table lookup key: INQUIRY_ASSIGNED → "inquiry_assigned"
@@ -752,12 +845,14 @@ Unread detection for IN_APP jobs uses `sentAt IS NULL` — jobs are considered u
 - `NotificationKafkaConsumer` — manual-ack Kafka listener; re-publishes payload to Redis Pub/Sub channel
 - `NotificationJobMessage` — serializable Kafka message payload (includes pre-rendered title + message)
 - `NotificationRedisMessageListener` — Redis Pub/Sub listener; forwards payload to SSE emitters on this instance
-- `NotificationSseEmitterManager` — thread-safe registry of active SSE connections; fans out events to browser tabs
+- `NotificationSseEmitterManager` — thread-safe registry of active SSE connections; sends `connected` on subscribe, fans out `notification` events to browser tabs, and emits a `:heartbeat` comment every 25 s
+- `SseTicketService` / `SseTicketServiceImpl` — issues and redeems single-use SSE tickets (Redis `sse:ticket:*`, 60 s TTL, `GETDEL`)
+- `JwtAuthenticationFilter` — besides Bearer tokens, accepts `?ticket=` on `/api/v1/notifications/stream/me` only
 
 ### Controllers
-- `NotificationController` — notification retrieval, read/unread management, and SSE stream endpoint
-- `NotificationTemplateController` — template CRUD
-- `NotificationPreferenceController` — preference CRUD
+- `NotificationController` — `/me*` endpoints, stream ticket, SSE streams, read/unread management, admin recipient tooling
+- `NotificationTemplateController` — template CRUD (SA, AD; delete SA)
+- `NotificationPreferenceController` — `/me` self-service plus owner-or-admin preference CRUD
 
 ### Repositories
 - `NotificationEventRepository`
@@ -774,12 +869,12 @@ Unread detection for IN_APP jobs uses `sentAt IS NULL` — jobs are considered u
 2. **Use enum constants** — always reference `NotificationEventType.INQUIRY_ASSIGNED` etc.; never pass raw strings
 3. **Consistent variable names** — use the same variable names across events and templates (see Variable Reference above)
 4. **Kafka is non-blocking** — `NotificationKafkaProducer.publishJob()` runs on the `notificationExecutor` thread pool; the calling transaction is unaffected by Kafka failures
-5. **SSE reconnects automatically** — browsers using `EventSource` will reconnect on disconnect; the emitter is registered fresh on each reconnect
-6. **Template versioning** — increment `version` when making significant content changes; the producer always uses the latest template at publish time
+5. **SSE reconnects need a new ticket** — tickets are single-use, so on `error` close the `EventSource`, call `POST /stream-ticket` again and reopen; the emitter is registered fresh on each connect6. **Template versioning** — increment `version` when making significant content changes; the producer always uses the latest template at publish time
 7. **Respect preferences** — the system checks `NotificationPreference` before creating jobs; do not bypass this by creating jobs directly
+8. **Use the `/me` endpoints from the frontend** — never build `/recipient/EMPLOYEE/{id}` URLs for the current user; those paths are self-or-admin admin tooling
 
 ---
 
 ## Swagger UI
 
-`http://localhost:8080/api/v1/swagger-ui.html`
+`http://localhost:8080/swagger-ui.html` (OpenAPI JSON at `http://localhost:8080/api-docs`)

@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
 import com.wheelshiftpro.dto.request.StorageLocationRequest;
 import com.wheelshiftpro.dto.response.CarResponse;
 import com.wheelshiftpro.dto.response.MotorcycleResponse;
@@ -51,6 +52,7 @@ public class StorageLocationServiceImpl implements StorageLocationService {
     private final CarRepository carRepository;
     private final MotorcycleRepository motorcycleRepository;
     private final AuditService auditService;
+    private final DataScopeFilter dataScopeFilter;
 
     @Override
     public StorageLocationResponse createStorageLocation(StorageLocationRequest request) {
@@ -104,6 +106,8 @@ public class StorageLocationServiceImpl implements StorageLocationService {
         
         StorageLocation location = storageLocationRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("StorageLocation", "id", id));
+
+        dataScopeFilter.assertLocationAllowed(location.getId(), null, null);
         
         return storageLocationMapper.toResponse(location);
     }
@@ -152,6 +156,8 @@ public class StorageLocationServiceImpl implements StorageLocationService {
     public PageResponse<CarResponse> getCarsAtLocation(Long locationId, int page, int size) {
         log.debug("Fetching cars at location ID: {}", locationId);
 
+        dataScopeFilter.assertLocationAllowed(locationId, null, null);
+
         if (!storageLocationRepository.existsById(locationId)) {
             throw new ResourceNotFoundException("StorageLocation", "id", locationId);
         }
@@ -174,6 +180,8 @@ public class StorageLocationServiceImpl implements StorageLocationService {
     @Transactional(readOnly = true)
     public PageResponse<MotorcycleResponse> getMotorcyclesAtLocation(Long locationId, int page, int size) {
         log.debug("Fetching motorcycles at location ID: {}", locationId);
+
+        dataScopeFilter.assertLocationAllowed(locationId, null, null);
 
         if (!storageLocationRepository.existsById(locationId)) {
             throw new ResourceNotFoundException("StorageLocation", "id", locationId);

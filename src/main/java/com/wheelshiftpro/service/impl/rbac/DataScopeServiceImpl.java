@@ -160,18 +160,21 @@ public class DataScopeServiceImpl implements DataScopeService {
     @Transactional(readOnly = true)
     public Set<String> getLocationScopes(Long employeeId) {
         log.debug("Fetching location scopes for employee ID: {}", employeeId);
-        return dataScopeRepository.findByEmployeeIdAndScopeType(employeeId, ScopeType.LOCATION).stream()
-                .filter(scope -> scope.getEffect() == ScopeEffect.INCLUDE)
-                .map(EmployeeDataScope::getScopeValue)
-                .collect(Collectors.toSet());
+        return getScopeValues(employeeId, ScopeType.LOCATION, ScopeEffect.INCLUDE);
     }
 
     @Override
     @Transactional(readOnly = true)
     public Set<String> getDepartmentScopes(Long employeeId) {
         log.debug("Fetching department scopes for employee ID: {}", employeeId);
-        return dataScopeRepository.findByEmployeeIdAndScopeType(employeeId, ScopeType.DEPARTMENT).stream()
-                .filter(scope -> scope.getEffect() == ScopeEffect.INCLUDE)
+        return getScopeValues(employeeId, ScopeType.DEPARTMENT, ScopeEffect.INCLUDE);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Set<String> getScopeValues(Long employeeId, ScopeType scopeType, ScopeEffect effect) {
+        return dataScopeRepository.findByEmployeeIdAndScopeType(employeeId, scopeType).stream()
+                .filter(scope -> scope.getEffect() == effect)
                 .map(EmployeeDataScope::getScopeValue)
                 .collect(Collectors.toSet());
     }

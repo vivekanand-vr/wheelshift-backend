@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.enums.rbac.ScopeEffect;
+import com.wheelshiftpro.enums.rbac.ScopeType;
 import com.wheelshiftpro.entity.Employee;
 import com.wheelshiftpro.enums.rbac.AccessLevel;
 import com.wheelshiftpro.enums.rbac.ResourceType;
@@ -84,44 +86,30 @@ public class AuthorizationServiceImpl implements AuthorizationService {
 
     @Override
     public boolean hasLocationAccess(Long employeeId, String locationId) {
-        log.debug("Checking location access for employee {} to location {}", employeeId, locationId);
-
-        // Super admins and admins without scopes have access to all locations
         if (isSuperAdmin(employeeId)) {
             return true;
         }
-
-        // Check if employee has location scopes
-        var locationScopes = dataScopeService.getLocationScopes(employeeId);
-
-        // If no location scopes defined, allow access (not restricted)
-        if (locationScopes.isEmpty()) {
-            return true;
-        }
-
-        // Check if the specific location is in the allowed scopes
-        return locationScopes.contains(locationId);
+        return scopeAllows(employeeId, ScopeType.LOCATION, locationId);
     }
 
     @Override
     public boolean hasDepartmentAccess(Long employeeId, String department) {
-        log.debug("Checking department access for employee {} to department {}", employeeId, department);
-
-        // Super admins have access to all departments
         if (isSuperAdmin(employeeId)) {
             return true;
         }
+        return scopeAllows(employeeId, ScopeType.DEPARTMENT, department);
+    }
 
-        // Check if employee has department scopes
-        var departmentScopes = dataScopeService.getDepartmentScopes(employeeId);
-
-        // If no department scopes defined, allow access (not restricted)
-        if (departmentScopes.isEmpty()) {
-            return true;
+    /**
+     * EXCLUDE always wins; with no INCLUDE values the employee is unrestricted, otherwise the value
+     * must be among the INCLUDE values.
+     */
+    private boolean scopeAllows(Long employeeId, ScopeType type, String value) {
+        if (dataScopeService.getScopeValues(employeeId, type, ScopeEffect.EXCLUDE).contains(value)) {
+            return false;
         }
-
-        // Check if the specific department is in the allowed scopes
-        return departmentScopes.contains(department);
+        var includes = dataScopeService.getScopeValues(employeeId, type, ScopeEffect.INCLUDE);
+        return includes.isEmpty() || includes.contains(value);
     }
 
     @Override
@@ -143,7 +131,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
         log.debug("Checking car access for employee {} to car {} for operation {}", employeeId, carId, operation);
 
         // Build permission name
-        String permissionName = "cars:" + operation;
+        String permissionName = ResourceType.CAR.permission(operation);
 
         // 1. Check if super admin (override)
         if (isSuperAdmin(employeeId)) {
@@ -165,7 +153,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
     public boolean canAccessInquiry(Long employeeId, Long inquiryId, String operation) {
         log.debug("Checking inquiry access for employee {} to inquiry {} for operation {}", employeeId, inquiryId, operation);
 
-        String permissionName = "inquiries:" + operation;
+        String permissionName = ResourceType.INQUIRY.permission(operation);
 
         // 1. Check if super admin (override)
         if (isSuperAdmin(employeeId)) {
@@ -189,7 +177,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
         log.debug("Checking reservation access for employee {} to reservation {} for operation {}",
                 employeeId, reservationId, operation);
 
-        String permissionName = "reservations:" + operation;
+        String permissionName = ResourceType.RESERVATION.permission(operation);
 
         // 1. Check if super admin (override)
         if (isSuperAdmin(employeeId)) {
@@ -211,7 +199,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
         log.debug("Checking transaction access for employee {} to transaction {} for operation {}",
                 employeeId, transactionId, operation);
 
-        String permissionName = "transactions:" + operation;
+        String permissionName = ResourceType.TRANSACTION.permission(operation);
 
         // 1. Check if super admin (override)
         if (isSuperAdmin(employeeId)) {

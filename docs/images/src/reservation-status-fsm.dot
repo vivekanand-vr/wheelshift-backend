@@ -1,0 +1,25 @@
+digraph ReservationStatus {
+  graph [label="Reservation state machine   (notation:  event [guard] / action)", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.7, ranksep=0.75, bgcolor=white];
+  node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=12, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.25,0.12"];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  start [shape=circle, label="", width=0.22, style=filled, fillcolor="#111827", color="#475569"];
+  end   [shape=doublecircle, label="", width=0.16, style=filled, fillcolor="#111827", color="#475569"];
+
+  PENDING   [label="PENDING\nentry / vehicle → RESERVED", fillcolor="#fef3c7"];
+  CONFIRMED [label="CONFIRMED", fillcolor="#dbeafe"];
+  SOLD      [label="Converted to sale\nentry / create Sale (vehicle → SOLD,\nledger SALE tx, client purchases++)", fillcolor="#dcfce7"];
+  CANCELLED [label="CANCELLED\nentry / vehicle → AVAILABLE", fillcolor="#fee2e2", color="#b91c1c"];
+  EXPIRED   [label="EXPIRED\nentry / vehicle → AVAILABLE (if RESERVED)", fillcolor="#ffedd5", color="#c2410c"];
+
+  start -> PENDING [label=" POST /reservations | convert inquiry\n[vehicle AVAILABLE, one active per vehicle,\nexpiry in future, deposit ≥ 0]"];
+  PENDING -> CONFIRMED [label=" PUT /reservations/{id} {status: CONFIRMED}"];
+  PENDING -> PENDING [label=" deposit-status {depositPaid}"];
+  CONFIRMED -> CONFIRMED [label=" deposit-status {depositPaid}"];
+  CONFIRMED -> SOLD [label=" convert-to-sale {employeeId?}\n[depositPaid = true]"];
+  PENDING -> CANCELLED [label=" cancel"];
+  CONFIRMED -> CANCELLED [label=" cancel"];
+  PENDING -> EXPIRED [label=" scheduler [expiryDate < now]", style=dashed];
+  CONFIRMED -> EXPIRED [label=" scheduler [expiryDate < now]", style=dashed];
+  SOLD -> end; CANCELLED -> end; EXPIRED -> end;
+}

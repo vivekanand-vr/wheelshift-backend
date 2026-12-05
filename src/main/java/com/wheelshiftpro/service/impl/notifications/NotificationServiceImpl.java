@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service.impl.notifications;
 
+import com.wheelshiftpro.exception.ForbiddenException;
 import com.wheelshiftpro.dto.request.notifications.CreateNotificationEventRequest;
 import com.wheelshiftpro.dto.request.notifications.CreateNotificationJobRequest;
 import com.wheelshiftpro.dto.response.notifications.NotificationEventResponse;
@@ -214,7 +215,7 @@ public class NotificationServiceImpl implements NotificationService {
                 .anyMatch(a -> a.getAuthority().equals("ROLE_SUPER_ADMIN")
                         || a.getAuthority().equals("ROLE_ADMIN"));
         if (!isAdminOrSuperAdmin && !Objects.equals(job.getRecipientId(), u.getId())) {
-            throw new BusinessException(
+            throw new ForbiddenException(
                     "You can only manage your own notifications", "NOT_NOTIFICATION_RECIPIENT");
         }
     }

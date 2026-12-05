@@ -1,5 +1,9 @@
 package com.wheelshiftpro.service.impl;
 
+import java.util.Optional;
+import com.wheelshiftpro.utils.ScopeSpecifications;
+import com.wheelshiftpro.enums.rbac.ResourceType;
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
 import org.springframework.data.domain.PageRequest;
 import com.wheelshiftpro.dto.response.TaskBoardResponse;
 import java.util.LinkedHashMap;
@@ -53,6 +57,7 @@ public class TaskServiceImpl implements TaskService {
     private final TaskMapper taskMapper;
     private final EmployeeRepository employeeRepository;
     private final AuditService auditService;
+    private final DataScopeFilter dataScopeFilter;
 
     @Override
     public TaskResponse createTask(TaskRequest request) {
@@ -108,6 +113,8 @@ public class TaskServiceImpl implements TaskService {
         Task task = taskRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Task", "id", id));
 
+        assertTaskInScope(task);
+
         // Validate due date if being updated
         if (request.getDueDate() != null && request.getDueDate().isBefore(java.time.LocalDateTime.now())) {
             throw new BusinessException("Due date must be in the future", "INVALID_DUE_DATE");
@@ -149,6 +156,8 @@ public class TaskServiceImpl implements TaskService {
         Task task = taskRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Task", "id", id));
 
+        assertTaskInScope(task);
+
         return taskMapper.toResponse(task);
     }
 
@@ -159,14 +168,18 @@ public class TaskServiceImpl implements TaskService {
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         Page<Task> tasksPage;
-        
-        if (search != null && !search.trim().isEmpty()) {
-            String searchPattern = "%" + search.toLowerCase() + "%";
-            Specification<Task> spec = (root, query, cb) -> cb.or(
-                cb.like(cb.lower(root.get("title")), searchPattern),
-                cb.like(cb.lower(root.get("description")), searchPattern)
-            );
-            tasksPage = taskRepository.findAll(spec, pageable);
+
+        boolean hasSearch = search != null && !search.trim().isEmpty();
+        if (hasSearch || dataScopeFilter.assignmentRestriction().isPresent()) {
+            Specification<Task> spec = (root, query, cb) -> cb.conjunction();
+            if (hasSearch) {
+                String searchPattern = "%" + search.toLowerCase() + "%";
+                spec = spec.and((root, query, cb) -> cb.or(
+                    cb.like(cb.lower(root.get("title")), searchPattern),
+                    cb.like(cb.lower(root.get("description")), searchPattern)
+                ));
+            }
+            tasksPage = taskRepository.findAll(withAssignmentScope(spec), pageable);
         } else {
             tasksPage = taskRepository.findAll(pageable);
         }
@@ -180,6 +193,8 @@ public class TaskServiceImpl implements TaskService {
 
         Task task = taskRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Task", "id", id));
+
+        assertTaskInScope(task);
 
         // Block deletion of DONE tasks (future: check for linked inspection/sale records)
         if (task.getStatus() == TaskStatus.DONE) {
@@ -239,7 +254,7 @@ public class TaskServiceImpl implements TaskService {
             spec = spec.and((root, query, cb) -> cb.lessThan(root.get("createdAt"), endDateTime));
         }
 
-        Page<Task> tasksPage = taskRepository.findAll(spec, pageable);
+        Page<Task> tasksPage = taskRepository.findAll(withAssignmentScope(spec), pageable);
 
         return buildPageResponse(tasksPage);
     }
@@ -266,7 +281,7 @@ public class TaskServiceImpl implements TaskService {
             ));
         }
         
-        Page<Task> tasksPage = taskRepository.findAll(spec, pageable);
+        Page<Task> tasksPage = taskRepository.findAll(withAssignmentScope(spec), pageable);
 
         return buildPageResponse(tasksPage);
     }
@@ -277,7 +292,13 @@ public class TaskServiceImpl implements TaskService {
         log.debug("Fetching tasks by status: {}", status);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
-        Page<Task> tasksPage = taskRepository.findByStatus(status, pageable);
+        Page<Task> tasksPage;
+        if (dataScopeFilter.assignmentRestriction().isPresent()) {
+            Specification<Task> byStatus = (root, query, cb) -> cb.equal(root.get("status"), status);
+            tasksPage = taskRepository.findAll(withAssignmentScope(byStatus), pageable);
+        } else {
+            tasksPage = taskRepository.findByStatus(status, pageable);
+        }
 
         return buildPageResponse(tasksPage);
     }
@@ -288,7 +309,13 @@ public class TaskServiceImpl implements TaskService {
         log.debug("Fetching tasks by priority: {}", priority);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
-        Page<Task> tasksPage = taskRepository.findByPriority(priority, pageable);
+        Page<Task> tasksPage;
+        if (dataScopeFilter.assignmentRestriction().isPresent()) {
+            Specification<Task> byPriority = (root, query, cb) -> cb.equal(root.get("priority"), priority);
+            tasksPage = taskRepository.findAll(withAssignmentScope(byPriority), pageable);
+        } else {
+            tasksPage = taskRepository.findByPriority(priority, pageable);
+        }
 
         return buildPageResponse(tasksPage);
     }
@@ -303,7 +330,7 @@ public class TaskServiceImpl implements TaskService {
                 cb.lessThan(root.get("dueDate"), LocalDateTime.now()),
                 cb.notEqual(root.get("status"), TaskStatus.DONE)
         );
-        Page<Task> tasksPage = taskRepository.findAll(spec, pageable);
+        Page<Task> tasksPage = taskRepository.findAll(withAssignmentScope(spec), pageable);
 
         return buildPageResponse(tasksPage);
     }
@@ -314,6 +341,8 @@ public class TaskServiceImpl implements TaskService {
 
         Task task = taskRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Task", "id", id));
+
+        assertTaskInScope(task);
 
         TaskStatus previousStatus = task.getStatus();
         task.setStatus(status);
@@ -332,6 +361,8 @@ public class TaskServiceImpl implements TaskService {
 
         Task task = taskRepository.findById(taskId)
                 .orElseThrow(() -> new ResourceNotFoundException("Task", "id", taskId));
+
+        assertTaskInScope(task);
 
         if (!employeeRepository.existsById(employeeId)) {
             throw new ResourceNotFoundException("Employee", "id", employeeId);
@@ -354,7 +385,7 @@ public class TaskServiceImpl implements TaskService {
         Map<String, Long> statusCounts = new LinkedHashMap<>();
         for (TaskStatus status : TaskStatus.values()) {
             Specification<Task> spec = (root, query, cb) -> cb.equal(root.get("status"), status);
-            long count = taskRepository.count(spec);
+            long count = taskRepository.count(withAssignmentScope(spec));
             statusCounts.put(status.name(), count);
         }
 
@@ -362,18 +393,20 @@ public class TaskServiceImpl implements TaskService {
         Map<String, Long> priorityCounts = new LinkedHashMap<>();
         for (TaskPriority priority : TaskPriority.values()) {
             Specification<Task> spec = (root, query, cb) -> cb.equal(root.get("priority"), priority);
-            long count = taskRepository.count(spec);
+            long count = taskRepository.count(withAssignmentScope(spec));
             priorityCounts.put(priority.name(), count);
         }
 
-        long totalTasks = taskRepository.count();
+        long totalTasks = dataScopeFilter.assignmentRestriction().isPresent()
+                ? taskRepository.count(withAssignmentScope((root, query, cb) -> cb.conjunction()))
+                : taskRepository.count();
 
         // Get overdue count
         Specification<Task> overdueSpec = (root, query, cb) -> cb.and(
                 cb.lessThan(root.get("dueDate"), LocalDateTime.now()),
                 cb.notEqual(root.get("status"), TaskStatus.DONE)
         );
-        long overdueCount = taskRepository.count(overdueSpec);
+        long overdueCount = taskRepository.count(withAssignmentScope(overdueSpec));
         TaskStatisticsResponse statistics = TaskStatisticsResponse.builder()
                 .totalTasks(totalTasks)
                 .overdueTasks(overdueCount)
@@ -410,6 +443,8 @@ public class TaskServiceImpl implements TaskService {
                 spec = spec.and((root, query, cb) -> cb.equal(root.get("priority"), priority));
             }
 
+            spec = withAssignmentScope(spec);
+
             boolean done = status == TaskStatus.DONE;
             int limit = done ? finishedLimit : openLimit;
             if (limit == 0) {
@@ -431,6 +466,19 @@ public class TaskServiceImpl implements TaskService {
                 .columnLimit(openLimit)
                 .doneLimit(finishedLimit)
                 .build();
+    }
+
+    /** 403 {@code DATA_SCOPE_DENIED} when the employee is limited to assigned tasks and this is not theirs. */
+    private void assertTaskInScope(Task task) {
+        Long assignee = task.getAssignee() != null ? task.getAssignee().getId() : null;
+        // Tasks are not an ACL resource type, so there is no per-record exception
+        dataScopeFilter.assertAssignedToCurrentEmployee(assignee, null, null);
+    }
+
+    private Specification<Task> withAssignmentScope(Specification<Task> spec) {
+        return dataScopeFilter.assignmentRestriction()
+                .map(me -> spec.and(ScopeSpecifications.<Task>assignedTo("assignee", me)))
+                .orElse(spec);
     }
 
     private PageResponse<TaskResponse> buildPageResponse(Page<Task> page) {

@@ -1,5 +1,6 @@
 package com.wheelshiftpro.security;
 
+import com.wheelshiftpro.repository.rbac.EmployeePermissionRepository;
 import com.wheelshiftpro.entity.Employee;
 import com.wheelshiftpro.repository.EmployeeRepository;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class EmployeeUserDetailsService implements UserDetailsService {
 
     private final EmployeeRepository employeeRepository;
+    private final EmployeePermissionRepository employeePermissionRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -24,7 +26,11 @@ public class EmployeeUserDetailsService implements UserDetailsService {
         Employee employee = employeeRepository.findByEmail(email)
                 .orElseThrow(() -> new UsernameNotFoundException("Employee not found with email: " + email));
 
-        return new EmployeeUserDetails(employee);
+        return new EmployeeUserDetails(employee, customPermissions(employee.getId()));
+    }
+
+    private java.util.Set<String> customPermissions(Long employeeId) {
+        return employeePermissionRepository.findPermissionNamesByEmployeeId(employeeId);
     }
 
     /**
@@ -35,6 +41,6 @@ public class EmployeeUserDetailsService implements UserDetailsService {
         Employee employee = employeeRepository.findById(id)
                 .orElseThrow(() -> new UsernameNotFoundException("Employee not found with ID: " + id));
 
-        return new EmployeeUserDetails(employee);
+        return new EmployeeUserDetails(employee, customPermissions(employee.getId()));
     }
 }

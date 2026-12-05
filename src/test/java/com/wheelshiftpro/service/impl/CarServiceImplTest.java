@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
 import com.wheelshiftpro.dto.request.CarRequest;
 import com.wheelshiftpro.dto.response.CarResponse;
 import com.wheelshiftpro.entity.Car;
@@ -53,6 +54,9 @@ class CarServiceImplTest {
     @Mock EmployeeRepository employeeRepository;
     @Mock CarMapper carMapper;
     @Mock AuditService auditService;
+
+    @Mock
+    private DataScopeFilter dataScopeFilter;
 
     @InjectMocks
     CarServiceImpl carService;

@@ -2,6 +2,12 @@
 
 ## Complete Database Schema with Motorcycle Support and File Storage Integration
 
+The overview below shows the core tables and their relationships, including the `event_attendees` join table added in V26. The full Mermaid ERD with every column follows it.
+
+![Core entity-relationship diagram](images/erd-core.png)
+
+> **Time zone:** all `DATETIME` / `TIMESTAMP` values are stored in UTC (`hibernate.jdbc.time_zone=UTC`, JVM default time zone pinned to UTC). The API serializes them as ISO-8601 with `Z`.
+
 ```mermaid
 erDiagram
     %% Core Entities - Cars
@@ -36,8 +42,8 @@ erDiagram
         DATE purchase_date
         DECIMAL selling_price
         VARCHAR primary_image_id "Primary car image"
-        TEXT gallery_image_ids "Gallery images (comma-separated)"
-        TEXT document_file_ids "Documents (comma-separated)"
+        TEXT gallery_image_ids "Gallery images (comma-separated; API returns List)"
+        TEXT document_file_ids "Documents (comma-separated; API returns List)"
         INT doors "Merged from car_detailed_specs"
         INT seats "Merged from car_detailed_specs"
         INT cargo_capacity_liters "Merged from car_detailed_specs"
@@ -91,8 +97,8 @@ erDiagram
         BOOLEAN is_accidental
         TEXT description
         VARCHAR primary_image_id "Primary motorcycle image"
-        TEXT gallery_image_ids "Gallery images (comma-separated)"
-        TEXT document_file_ids "Documents (comma-separated)"
+        TEXT gallery_image_ids "Gallery images (comma-separated; API returns List)"
+        TEXT document_file_ids "Documents (comma-separated; API returns List)"
         VARCHAR engine_type "Merged from motorcycle_detailed_specs"
         DECIMAL max_power_bhp "Merged from motorcycle_detailed_specs"
         DECIMAL max_torque_nm "Merged from motorcycle_detailed_specs"
@@ -273,9 +279,9 @@ erDiagram
     %% Transactions - Sales
     SALES {
         BIGINT id PK
-        BIGINT car_id FK
+        BIGINT car_id FK "Nullable since V25"
         BIGINT motorcycle_id FK
-        VARCHAR vehicle_type
+        VARCHAR vehicle_type "NOT NULL since V25 (CAR or MOTORCYCLE)"
         BIGINT client_id FK
         BIGINT employee_id FK
         DATETIME sale_date
@@ -291,9 +297,9 @@ erDiagram
     %% Financial Transactions
     FINANCIAL_TRANSACTIONS {
         BIGINT id PK
-        BIGINT car_id FK
+        BIGINT car_id FK "Nullable since V24"
         BIGINT motorcycle_id FK
-        VARCHAR vehicle_type
+        VARCHAR vehicle_type "NOT NULL since V24 (CAR or MOTORCYCLE)"
         VARCHAR transaction_type
         DECIMAL amount
         DATETIME transaction_date
@@ -316,8 +322,16 @@ erDiagram
         DATETIME start_time
         DATETIME end_time
         TEXT attachment_file_ids "Event attachments (comma-separated)"
+        BIGINT client_id FK "V26, nullable, ON DELETE SET NULL"
+        VARCHAR location "V26, max 255"
+        TEXT notes "V26"
         TIMESTAMP created_at
         TIMESTAMP updated_at
+    }
+
+    EVENT_ATTENDEES {
+        BIGINT event_id PK, FK "ON DELETE CASCADE"
+        BIGINT employee_id PK, FK "ON DELETE CASCADE"
     }
 
     TASKS {
@@ -564,6 +578,9 @@ erDiagram
     %% Relationships - Events
     EVENTS }o--o| CARS : "related to car"
     EVENTS }o--o| MOTORCYCLES : "related to motorcycle"
+    EVENTS }o--o| CLIENTS : "with client"
+    EVENTS ||--o{ EVENT_ATTENDEES : "has attendee"
+    EVENT_ATTENDEES }o--|| EMPLOYEES : "attended by"
 
     %% Relationships - Inspections
     MOTORCYCLE_INSPECTIONS }o--|| EMPLOYEES : "inspected by"
@@ -639,8 +656,8 @@ erDiagram
 
 ### 6. **Flexible Transactions**
 - Inquiries, Sales, Reservations, and Financial Transactions support both vehicles
-- `vehicle_type` enum distinguishes car vs motorcycle
-- Check constraints ensure only one vehicle reference is set
+- `vehicle_type` enum distinguishes car vs motorcycle (NOT NULL on `sales` and `financial_transactions` since V24/V25)
+- The "exactly one vehicle reference" rule is enforced in the **service layer**. A database CHECK constraint could not be added on `sales` / `financial_transactions` because MySQL rejects CHECK constraints on columns used by FKs with referential actions (error 3823)
 
 ### 7. **RBAC Integration**
 - Role-based permissions apply across all entities
@@ -678,6 +695,8 @@ erDiagram
 | sales | sale_document_ids | Invoice, receipt, agreement |
 | financial_transactions | transaction_file_ids | Receipts, invoices |
 | events | attachment_file_ids | Event-related files |
+
+> These columns stay comma-separated `TEXT` in the database. Since the API contract update, `CarResponse` / `MotorcycleResponse` expose `galleryImageIds` and `documentFileIds` as JSON arrays (`List<String>`). File URLs in responses are never stored: they are generated per request as signed, expiring links (`/api/v1/files/public/{fileId}?exp=…&sig=…`).
 | inquiries | attachment_file_ids | Inquiry attachments |
 | reservations | reservation_document_ids | Deposit receipt, agreement |
 | tasks | attachment_file_ids | Task-related files |
@@ -692,12 +711,13 @@ erDiagram
 | **Reservations** | → Cars OR Motorcycles, Clients |
 | **Sales** | → Cars OR Motorcycles, Clients, Employees |
 | **Financial Transactions** | → Cars OR Motorcycles |
-| **Events** | → Cars OR Motorcycles (optional) |
+| **Events** | → Cars OR Motorcycles, Clients (optional), Employees via Event Attendees |
+| **Event Attendees** | → Events, Employees (join table, V26) |
 | **Storage Locations** | ← Cars, Motorcycles |
 | **Car Movements** | → Cars, Storage Locations, Employees |
 | **Motorcycle Movements** | → Motorcycles, Storage Locations, Employees |
-| **Employees** | ← Inquiries, Sales, Tasks, Inspections, Employee Roles, Employee Permissions, Employee Data Scopes, Movements |
-| **Clients** | ← Inquiries, Reservations, Sales |
+| **Employees** | ← Inquiries, Sales, Tasks, Inspections, Employee Roles, Employee Permissions, Employee Data Scopes, Movements, Event Attendees |
+| **Clients** | ← Inquiries, Reservations, Sales, Events |
 | **File Metadata** | Referenced by all entities with file storage columns (no FK); ← File Access Logs |
 | **Roles** | ← Role Permissions, Employee Roles |
 | **Permissions** | ← Role Permissions, Employee Permissions |
@@ -717,14 +737,15 @@ erDiagram
 
 ### File Storage
 - **Supported File Types**: IMAGE, PDF, EXCEL, CSV, DOCUMENT, OTHER
-- **Max File Sizes**: 10-20 MB depending on type
+- **Max File Size**: 20 MB by default (`file.storage.max-file-size`; published at `GET /api/v1/meta/file-types`)
 - **Storage Segregation**: Files organized by type in separate directories
 - **File Statuses**: ACTIVE, DELETED, ARCHIVED
 
 ### Transactions
 - **Fuel Types**: Petrol, Diesel, Electric, CNG, Hybrid
 - **Transmission Types**: Manual, Automatic, CVT, AMT
-- **Status Types**: AVAILABLE, RESERVED, SOLD, UNDER_INSPECTION, IN_TRANSIT
+- **Car Status Types**: AVAILABLE, RESERVED, SOLD, MAINTENANCE
+- **Motorcycle Status Types**: AVAILABLE, RESERVED, SOLD, MAINTENANCE, INSPECTION_PENDING, ON_HOLD, DAMAGED, TRANSFER_PENDING, EXPORTED
 
 ## S3 Migration Considerations
 
@@ -744,7 +765,7 @@ Entity → File ID (VARCHAR) → File Metadata Table → S3 Storage Path
 
 **Migration Steps:**
 1. Update `file_metadata.storage_path` to S3 paths
-2. Update `file_metadata.public_url` to S3 URLs
+2. Update `file_metadata.public_url` to S3 URLs (note: API responses currently return signed `/files/public/{fileId}` links generated from `file.storage.access-url`, not the stored `public_url`)
 3. Migrate physical files from local storage to S3
 4. Update `FileStorageServiceImpl` to use S3 client
 5. **No changes needed** in entity files or business logic!
@@ -756,7 +777,50 @@ Entity → File ID (VARCHAR) → File Metadata Table → S3 Storage Path
 - Application code remains unchanged
 - URLs updated automatically via file_metadata table
 
-## Recent Schema Changes (V15–V21)
+## Recent Schema Changes (V15–V26)
+
+### V26: Event Client, Attendees, Location and Notes
+**Date:** December 2026
+
+**Changes:**
+1. **Added to `events`:** `client_id BIGINT NULL` (FK `fk_event_client` → `clients.id`, `ON DELETE SET NULL`, index `idx_event_client`), `location VARCHAR(255) NULL`, `notes TEXT NULL`
+2. **New table `event_attendees`** (`event_id`, `employee_id`), composite primary key, both FKs `ON DELETE CASCADE`, index `idx_event_attendee_employee`
+   - Deleting an event or an employee removes the attendee rows, so neither delete is blocked
+   - Deleting a client never fails because of past appointments; the event's `client_id` becomes NULL
+
+**Why:** `GET /events/client/{id}` and `GET /events/employee/{id}` existed but always returned an empty page because events had no client or employee relationship. The API now accepts `clientId`, `attendeeIds[]` (max 50), `location` and `notes`, and returns `clientId`, `clientName`, `attendees[{id, name}]`, `location`, `notes`.
+
+**Rollback:** `src/main/resources/db/rollbacks/rollback_V26.sql`
+
+---
+
+### V25: Make `sales.car_id` Nullable
+
+**Changes:**
+1. `sales.car_id` → `NULL` allowed, so motorcycle-only sale rows can be stored
+2. Back-filled NULL `vehicle_type` rows to `'CAR'`, then made `sales.vehicle_type` `NOT NULL`
+3. No XOR CHECK constraint (MySQL error 3823 with `fk_sale_motorcycle`); the car-or-motorcycle rule is enforced in the service layer
+
+---
+
+### V24: Make `financial_transactions.car_id` Nullable
+
+**Changes:**
+1. `financial_transactions.car_id` → `NULL` allowed, so motorcycle-only transactions can be stored
+2. Back-filled NULL `vehicle_type` rows to `'CAR'`, then made `financial_transactions.vehicle_type` `NOT NULL`
+3. No XOR CHECK constraint (MySQL error 3823 with `fk_transaction_motorcycle`); enforced in the service layer
+
+> Transactions have **no** `payment_method` column; payment method lives on `sales`. (The `/financial-transactions/payment-method/{m}` endpoint and the search `paymentMethod` filter still reference it and currently fail.)
+
+---
+
+### V23: Notification Digest Support
+- Replaced the single-column `idx_scheduled` index on `notification_jobs` with a compound index `idx_notification_jobs_digest (status, scheduled_for)` used by the hourly digest scheduler
+
+### V22: Audit Logs Table
+- New `audit_logs` table (`category`, `entity_id`, `action`, `level` INFO/REGULAR/HIGH/CRITICAL, `performed_by_id` FK → `employees` `ON DELETE SET NULL`, `details`, `created_at`)
+
+---
 
 ### V17: Add Ex-Showroom Prices + Drop seating_capacity
 **Date:** March 25, 2026
@@ -848,5 +912,5 @@ Entity → File ID (VARCHAR) → File Metadata Table → S3 Storage Path
 
 ---
 
-**Last Updated:** March 26, 2026
-**Version:** 2.5 (Added description to cars; capped motorcycles description to VARCHAR(600))
+**Last Updated:** December 4, 2026
+**Version:** 2.6 (V24–V26: nullable vehicle FKs on sales / financial transactions; event client, attendees, location and notes)

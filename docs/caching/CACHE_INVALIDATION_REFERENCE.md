@@ -4,6 +4,22 @@
 
 ---
 
+## Implementation Status (read first)
+
+> The scenarios in this document are the **target design**. As of December 2026 only **dashboard invalidation** is wired (via an aspect, see below); the per-resource calls shown in the example services (`CarServiceImpl`, `SaleServiceImpl`, `ClientServiceImpl`, …) are ⏳ **not yet wired**:
+>
+> - The only populated caches are the 5 dashboard regions (`@Cacheable` in `DashboardServiceImpl`, key `employeeId`, TTL 5 min).
+> - **Dashboards are invalidated on writes** by `config/DashboardCacheEvictionAspect`: after any successful public write-style method (`create*`, `update*`, `delete*`, `move*`, `assign*`, `cancel*`, `convert*`, `expire*`, `mark*`, `increment*`) of `service.impl.*ServiceImpl` and `service.impl.notifications.*ServiceImpl`, it calls `CacheInvalidationService.invalidateDashboards()`, clearing `adminDashboard`, `salesDashboard`, `inspectorDashboard`, `financeDashboard` and `storeManagerDashboard`. It runs after the transaction commits; cache errors are logged and never fail the write. `GET /dashboard/me` goes through the Spring proxy, so it uses the same cache.
+> - No service uses `@CacheEvict`, `@CachePut` or `@Caching`.
+> - Besides `invalidateDashboards()` (called by the aspect), the only production caller of `CacheInvalidationService` is `RoleServiceImpl`, which calls `evictCache("employeePermissions", employeeId)` for every employee holding a role whose permissions changed. No `@Cacheable` populates `employeePermissions`, so this is currently a no-op placeholder.
+> - The 5-minute TTL is therefore only the fallback for dashboards. Every other helper in `CacheInvalidationService` (`invalidateCarCaches()`, `invalidateSaleCaches()`, `invalidateEmployeeDashboards()`, …) is still unused, and the non-dashboard regions are still not cached.
+>
+> When you add `@Cacheable` to a non-dashboard region, add the matching invalidation from the scenarios below in the same change.
+
+![Cache-aside read path and write invalidation](../images/caching-flow.png)
+
+---
+
 ## When to Invalidate Caches
 
 ### Rule of Thumb
@@ -26,6 +42,8 @@ Is the change critical (financial, sales)?
 ---
 
 ## Common Scenarios
+
+> Illustrative code (⏳ not yet wired). Method names are simplified; real action endpoints now take JSON request DTOs (e.g. status changes via `PUT /cars/{id}/status {"status": …}`).
 
 ### 1. Car Operations
 
@@ -355,6 +373,8 @@ public class CarInspectionServiceImpl {
 
 ## CacheInvalidationService API
 
+Source: `src/main/java/com/wheelshiftpro/service/CacheInvalidationService.java`. Every resource-level helper except `invalidateNotificationCaches()` also calls `invalidateDashboards()`.
+
 ### Individual Resource Invalidation
 
 ```java
@@ -382,10 +402,15 @@ cacheInvalidation.invalidateEmployeeDashboards(employeeId);  // Specific employe
 ### Global Operations
 
 ```java
+cacheInvalidation.evictCache("cacheName", key); // Evict a single entry (only method in use today)
 cacheInvalidation.clearCache("cacheName");      // Clear specific cache
 cacheInvalidation.clearAllCaches();             // Nuclear option
 cacheInvalidation.asyncClearAllCaches();        // Async nuclear option
+cacheInvalidation.asyncInvalidateDashboards();  // Async dashboard clear
+cacheInvalidation.logCacheStatistics();         // Log cache names / native cache type
 ```
+
+`clearAllCaches()` only clears Spring cache regions known to the `CacheManager`; it does **not** touch non-cache Redis keys such as SSE tickets (`sse:ticket:*`), ShedLock locks or Pub/Sub channels. Avoid `redis-cli FLUSHALL` on shared environments for the same reason.
 
 ---
 
@@ -404,6 +429,8 @@ cacheInvalidation.asyncClearAllCaches();        // Async nuclear option
 ---
 
 ## Testing Cache Invalidation
+
+> Caching is disabled in the test profile (`spring.cache.type=none`), so cache-behaviour tests must re-enable Redis caching explicitly. The examples below assume `carDetails` has been wired (⏳ not yet).
 
 ### Manual Testing
 
@@ -497,12 +524,14 @@ public void bulkUpdateCars(List<CarUpdateDTO> updates) {
 2. **Cache misses** - If cache doesn't exist, don't try to invalidate
 3. **Failed operations** - If transaction rolls back, cache stays valid
 4. **Background jobs** - May need delayed/async invalidation
+5. **Signed file URLs** - No invalidation needed for URL expiry: `*Url` fields are signed with a time-bucketed expiry (valid ≥ 2 h, stable within the hour), so cached responses with TTL ≤ 1 h never hold expired links
 
 ---
 
 **Related Documentation:**
 - [Redis Caching Guide](REDIS_CACHING_GUIDE.md)
-- [Dashboard Documentation](features/dashboard/README.md)
+- [Redis Implementation Summary](REDIS_IMPLEMENTATION_SUMMARY.md)
+- [Dashboard Documentation](../features/dashboard/README.md)
 
 ---
 
@@ -519,5 +548,5 @@ public void modifyData() {
 
 ---
 
-**Version:** 1.0  
-**Last Updated:** January 2026
+**Version:** 1.1  
+**Last Updated:** December 5, 2026

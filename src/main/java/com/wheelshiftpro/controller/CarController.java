@@ -47,7 +47,7 @@ public class CarController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
+    @PreAuthorize("(hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')) or @recordAccess.canWrite('CAR', #id)")
     @Operation(summary = "Update a car", description = "Updates an existing car by ID")
     public ResponseEntity<ApiResponse<CarResponse>> updateCar(
             @Parameter(description = "Car ID") @PathVariable Long id,

@@ -42,7 +42,7 @@ public class ReservationController {
 
     @PutMapping("/{id}")
     @Operation(summary = "Update a reservation", description = "Updates an existing reservation by ID")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
+    @PreAuthorize("(hasAnyRole('SUPER_ADMIN','ADMIN','SALES')) or @recordAccess.canWrite('RESERVATION', #id)")
     public ResponseEntity<ApiResponse<ReservationResponse>> updateReservation(
             @Parameter(description = "Reservation ID") @PathVariable Long id,
             @Valid @RequestBody ReservationRequest request) {
@@ -52,7 +52,7 @@ public class ReservationController {
 
     @GetMapping("/{id}")
     @Operation(summary = "Get reservation by ID", description = "Retrieves a specific reservation by its ID")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','FINANCE')")
+    @PreAuthorize("(hasAnyRole('SUPER_ADMIN','ADMIN','SALES','FINANCE')) or @recordAccess.canRead('RESERVATION', #id)")
     public ResponseEntity<ApiResponse<ReservationResponse>> getReservationById(
             @Parameter(description = "Reservation ID") @PathVariable Long id) {
         ReservationResponse response = reservationService.getReservationById(id);

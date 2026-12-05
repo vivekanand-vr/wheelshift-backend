@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service.impl.notifications;
 
+import com.wheelshiftpro.exception.ForbiddenException;
 import com.wheelshiftpro.dto.request.notifications.CreateNotificationEventRequest;
 import com.wheelshiftpro.dto.request.notifications.CreateNotificationJobRequest;
 import com.wheelshiftpro.dto.response.notifications.NotificationEventResponse;
@@ -404,7 +405,7 @@ class NotificationServiceImplTest {
         }
 
         @Test
-        @DisplayName("should throw BusinessException (BL 17.3) when caller is not the recipient")
+        @DisplayName("should throw ForbiddenException (403, BL 17.3) when caller is not the recipient")
         void ownershipViolation_throws() {
             NotificationJob job = buildJob(5L, 99L); // owned by employeeId=99
             when(jobRepository.findById(5L)).thenReturn(Optional.of(job));
@@ -412,8 +413,8 @@ class NotificationServiceImplTest {
             setUpAuthenticatedEmployee(42L); // authenticated as employeeId=42, not the owner
 
             assertThatThrownBy(() -> notificationService.markNotificationAsRead(5L))
-                    .isInstanceOf(BusinessException.class)
-                    .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                    .isInstanceOf(ForbiddenException.class)
+                    .extracting(ex -> ((ForbiddenException) ex).getErrorCode())
                     .isEqualTo("NOT_NOTIFICATION_RECIPIENT");
 
             verify(jobRepository, never()).save(any());

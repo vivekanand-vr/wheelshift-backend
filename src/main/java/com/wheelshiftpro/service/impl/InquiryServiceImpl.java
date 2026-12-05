@@ -1,5 +1,9 @@
 package com.wheelshiftpro.service.impl;
 
+import java.util.Optional;
+import com.wheelshiftpro.utils.ScopeSpecifications;
+import com.wheelshiftpro.enums.rbac.ResourceType;
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
 import java.util.LinkedHashMap;
 import com.wheelshiftpro.dto.response.InquiryStatisticsResponse;
 import com.wheelshiftpro.dto.request.InquiryRequest;
@@ -68,6 +72,7 @@ public class InquiryServiceImpl implements InquiryService {
     private final EmployeeRepository employeeRepository;
     private final SaleRepository saleRepository;
     private final AuditService auditService;
+    private final DataScopeFilter dataScopeFilter;
     private final ReservationService reservationService;
 
     @Override
@@ -119,6 +124,8 @@ public class InquiryServiceImpl implements InquiryService {
         Inquiry inquiry = inquiryRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Inquiry", "id", id));
 
+        assertInquiryInScope(inquiry);
+
         // Validate assignedEmployeeId if it's being updated
         if (request.getAssignedEmployeeId() != null &&
                 !employeeRepository.existsById(request.getAssignedEmployeeId())) {
@@ -143,6 +150,8 @@ public class InquiryServiceImpl implements InquiryService {
         Inquiry inquiry = inquiryRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Inquiry", "id", id));
 
+        assertInquiryInScope(inquiry);
+
         return inquiryMapper.toResponse(inquiry);
     }
 
@@ -152,7 +161,11 @@ public class InquiryServiceImpl implements InquiryService {
         log.debug("Fetching all inquiries - page: {}, size: {}", page, size);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
-        Page<Inquiry> inquiriesPage = inquiryRepository.findAll(pageable);
+
+        Optional<Long> restrictedTo = dataScopeFilter.assignmentRestriction();
+        Page<Inquiry> inquiriesPage = restrictedTo.isPresent()
+                ? inquiryRepository.findAll(ScopeSpecifications.<Inquiry>assignedTo("assignedEmployee", restrictedTo.get()), pageable)
+                : inquiryRepository.findAll(pageable);
 
         return buildPageResponse(inquiriesPage);
     }
@@ -164,9 +177,14 @@ public class InquiryServiceImpl implements InquiryService {
         Inquiry inquiry = inquiryRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Inquiry", "id", id));
 
+        assertInquiryInScope(inquiry);
+
         // Block deletion of CLOSED inquiries that led to a sale
         if (inquiry.getStatus() == InquiryStatus.CLOSED) {
-            if (inquiry.getCar() != null && saleRepository.existsByCarId(inquiry.getCar().getId())) {
+            boolean carSold = inquiry.getCar() != null && saleRepository.existsByCarId(inquiry.getCar().getId());
+            boolean motorcycleSold = inquiry.getMotorcycle() != null
+                    && saleRepository.existsByMotorcycleId(inquiry.getMotorcycle().getId());
+            if (carSold || motorcycleSold) {
                 throw new BusinessException("Cannot delete closed inquiry that led to a sale", "INQUIRY_HAS_SALE");
             }
         }
@@ -209,7 +227,7 @@ public class InquiryServiceImpl implements InquiryService {
             spec = spec.and((root, query, cb) -> cb.lessThan(root.get("createdAt"), endDateTime));
         }
 
-        Page<Inquiry> inquiriesPage = inquiryRepository.findAll(spec, pageable);
+        Page<Inquiry> inquiriesPage = inquiryRepository.findAll(withAssignmentScope(spec), pageable);
 
         return buildPageResponse(inquiriesPage);
     }
@@ -220,7 +238,11 @@ public class InquiryServiceImpl implements InquiryService {
         log.debug("Fetching inquiries by status: {}", status);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
-        Page<Inquiry> inquiriesPage = inquiryRepository.findByStatus(status, pageable);
+        Optional<Long> restrictedTo = dataScopeFilter.assignmentRestriction();
+        Page<Inquiry> inquiriesPage = restrictedTo.isPresent()
+                ? inquiryRepository.findAll(ScopeSpecifications.<Inquiry>assignedTo("assignedEmployee", restrictedTo.get())
+                        .and((root, query, cb) -> cb.equal(root.get("status"), status)), pageable)
+                : inquiryRepository.findByStatus(status, pageable);
 
         return buildPageResponse(inquiriesPage);
     }
@@ -235,7 +257,11 @@ public class InquiryServiceImpl implements InquiryService {
         }
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
-        Page<Inquiry> inquiriesPage = inquiryRepository.findByClientId(clientId, pageable);
+        Optional<Long> restrictedTo = dataScopeFilter.assignmentRestriction();
+        Page<Inquiry> inquiriesPage = restrictedTo.isPresent()
+                ? inquiryRepository.findAll(ScopeSpecifications.<Inquiry>assignedTo("assignedEmployee", restrictedTo.get())
+                        .and((root, query, cb) -> cb.equal(root.get("client").get("id"), clientId)), pageable)
+                : inquiryRepository.findByClientId(clientId, pageable);
 
         return buildPageResponse(inquiriesPage);
     }
@@ -246,6 +272,8 @@ public class InquiryServiceImpl implements InquiryService {
 
         Inquiry inquiry = inquiryRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Inquiry", "id", id));
+
+        assertInquiryInScope(inquiry);
 
         // Validate status transitions
         InquiryStatus currentStatus = inquiry.getStatus();
@@ -274,6 +302,8 @@ public class InquiryServiceImpl implements InquiryService {
 
         Inquiry inquiry = inquiryRepository.findById(inquiryId)
                 .orElseThrow(() -> new ResourceNotFoundException("Inquiry", "id", inquiryId));
+
+        assertInquiryInScope(inquiry);
 
         // Validate inquiry status
         if (inquiry.getStatus() != InquiryStatus.OPEN && inquiry.getStatus() != InquiryStatus.IN_PROGRESS) {
@@ -348,6 +378,8 @@ public class InquiryServiceImpl implements InquiryService {
         Inquiry inquiry = inquiryRepository.findById(inquiryId)
                 .orElseThrow(() -> new ResourceNotFoundException("Inquiry", "id", inquiryId));
 
+        assertInquiryInScope(inquiry);
+
         Employee newAssignee = employeeRepository.findById(employeeId)
                 .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", employeeId));
 
@@ -384,6 +416,18 @@ public class InquiryServiceImpl implements InquiryService {
 
         log.info("Retrieved inquiry statistics");
         return statistics;
+    }
+
+    /** 403 {@code DATA_SCOPE_DENIED} when the employee is limited to assigned inquiries and this is not theirs (unless an ACL grants READ). */
+    private void assertInquiryInScope(Inquiry inquiry) {
+        Long assignee = inquiry.getAssignedEmployee() != null ? inquiry.getAssignedEmployee().getId() : null;
+        dataScopeFilter.assertAssignedToCurrentEmployee(assignee, ResourceType.INQUIRY, inquiry.getId());
+    }
+
+    private Specification<Inquiry> withAssignmentScope(Specification<Inquiry> spec) {
+        return dataScopeFilter.assignmentRestriction()
+                .map(me -> spec.and(ScopeSpecifications.<Inquiry>assignedTo("assignedEmployee", me)))
+                .orElse(spec);
     }
 
     private void validateInquiryStatusTransition(InquiryStatus from, InquiryStatus to) {

@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service.impl.rbac;
 
+import com.wheelshiftpro.repository.SaleRepository;
+import com.wheelshiftpro.repository.InquiryRepository;
 import com.wheelshiftpro.entity.Employee;
 import com.wheelshiftpro.enums.rbac.AccessLevel;
 import com.wheelshiftpro.enums.rbac.ResourceType;
@@ -37,6 +39,8 @@ public class AuthorizationHelperServiceImpl implements AuthorizationHelperServic
     private final DataScopeService dataScopeService;
     private final ResourceACLService aclService;
     private final EmployeeRepository employeeRepository;
+    private final InquiryRepository inquiryRepository;
+    private final SaleRepository saleRepository;
 
     // ==================== Permission Checks ====================
 
@@ -145,46 +149,28 @@ public class AuthorizationHelperServiceImpl implements AuthorizationHelperServic
     @Override
     public boolean canReadResource(Long employeeId, ResourceType resourceType, Long resourceId) {
         log.debug("Helper: Checking read access for employee {} to {}:{}", employeeId, resourceType, resourceId);
-        
-        // Check if has permission to read this resource type
-        String resourceName = resourceType.name().toLowerCase().replace("_", "-");
-        if (!authService.hasPermission(employeeId, resourceName + ":read") &&
-            !authService.hasPermission(employeeId, resourceName + ":*")) {
-            return false;
-        }
-        
-        // Check ACL
-        return authService.hasResourceAccess(employeeId, resourceType, resourceId, AccessLevel.READ);
+
+        // A record-level ACL grant OR the role/custom permission (e.g. cars:read) allows reading
+        return authService.hasResourceAccess(employeeId, resourceType, resourceId, AccessLevel.READ)
+                || authService.hasPermission(employeeId, resourceType.permission("read"));
     }
 
     @Override
     public boolean canWriteResource(Long employeeId, ResourceType resourceType, Long resourceId) {
         log.debug("Helper: Checking write access for employee {} to {}:{}", employeeId, resourceType, resourceId);
-        
-        // Check if has permission to write this resource type
-        String resourceName = resourceType.name().toLowerCase().replace("_", "-");
-        if (!authService.hasPermission(employeeId, resourceName + ":write") &&
-            !authService.hasPermission(employeeId, resourceName + ":*")) {
-            return false;
-        }
-        
-        // Check ACL
-        return authService.hasResourceAccess(employeeId, resourceType, resourceId, AccessLevel.WRITE);
+
+        // A WRITE (or ADMIN) ACL grant OR the permission (e.g. cars:write) allows writing
+        return authService.hasResourceAccess(employeeId, resourceType, resourceId, AccessLevel.WRITE)
+                || authService.hasPermission(employeeId, resourceType.permission("write"));
     }
 
     @Override
     public boolean canDeleteResource(Long employeeId, ResourceType resourceType, Long resourceId) {
         log.debug("Helper: Checking delete access for employee {} to {}:{}", employeeId, resourceType, resourceId);
-        
-        // Check if has permission to delete this resource type
-        String resourceName = resourceType.name().toLowerCase().replace("_", "-");
-        if (!authService.hasPermission(employeeId, resourceName + ":delete") &&
-            !authService.hasPermission(employeeId, resourceName + ":*")) {
-            return false;
-        }
-        
-        // Check ACL (needs WRITE or ADMIN)
-        return authService.hasResourceAccess(employeeId, resourceType, resourceId, AccessLevel.WRITE);
+
+        // Deleting needs an ADMIN ACL grant OR the permission (e.g. cars:delete)
+        return authService.hasResourceAccess(employeeId, resourceType, resourceId, AccessLevel.ADMIN)
+                || authService.hasPermission(employeeId, resourceType.permission("delete"));
     }
 
     @Override
@@ -210,15 +196,19 @@ public class AuthorizationHelperServiceImpl implements AuthorizationHelperServic
     @Override
     public boolean hasAssignmentAccess(Long employeeId, ResourceType resourceType, Long resourceId) {
         log.debug("Helper: Checking assignment access for employee {} to {}:{}", employeeId, resourceType, resourceId);
-        
-        // Check if employee has ASSIGNMENT scope
-        if (!hasDataScopes(employeeId, ScopeType.ASSIGNMENT)) {
-            return false;
-        }
-        
-        // This would need to be implemented based on the resource type
-        // For now, we'll check if the employee has ACL access
-        return aclService.hasACLAccess(resourceType, resourceId, employeeId, AccessLevel.READ);
+
+        // Assigned records: an inquiry is assigned to an employee, a sale is handled by one.
+        // Other resource types have no assignment concept.
+        return switch (resourceType) {
+            case INQUIRY -> inquiryRepository.findById(resourceId)
+                    .map(inquiry -> inquiry.getAssignedEmployee() != null
+                            && employeeId.equals(inquiry.getAssignedEmployee().getId()))
+                    .orElse(false);
+            case SALE -> saleRepository.findById(resourceId)
+                    .map(sale -> sale.getEmployee() != null && employeeId.equals(sale.getEmployee().getId()))
+                    .orElse(false);
+            default -> false;
+        };
     }
 
     @Override

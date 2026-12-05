@@ -1,8 +1,27 @@
 # Redis Implementation Summary
 
 **Project:** WheelShift Pro  
-**Date:** January 2026  
-**Status:** ✅ Complete
+**Date:** January 2026 (updated December 2026)  
+**Status:** ✅ Infrastructure complete · ⚠️ Only dashboards are cached · ✅ Dashboards evicted after writes (aspect) · ⏳ Other regions not wired
+
+---
+
+## Current State at a Glance
+
+| Item | Status |
+|------|--------|
+| `RedisConfig` cache manager, 26 regions with TTLs | ✅ Implemented |
+| `@Cacheable` on the 5 role dashboards (`DashboardServiceImpl`) | ✅ Implemented |
+| `@Cacheable`/`@CacheEvict`/`@CachePut`/`@Caching` on any other service | ⏳ Not yet wired (regions configured, unused) |
+| Dashboard invalidation on writes (`DashboardCacheEvictionAspect` → `invalidateDashboards()`) | ✅ Implemented — after any successful `create*`/`update*`/`delete*`/`move*`/`assign*`/`cancel*`/`convert*`/`expire*`/`mark*`/`increment*` service method, post-commit; 5-min TTL is only the fallback |
+| Other `CacheInvalidationService` helpers called from write paths | ⏳ Not wired — only `RoleServiceImpl` calls `evictCache("employeePermissions", id)` |
+| `GET /dashboard/me` served from cache | ✅ Yes — it calls the cached methods through the Spring proxy (`@Lazy` self), sharing the role endpoints' cache |
+| SSE tickets in Redis (`sse:ticket:*`, 60 s, GETDEL) | ✅ Implemented |
+| Redis Pub/Sub fan-out for SSE (`notification:*:*`) | ✅ Implemented |
+| ShedLock distributed scheduler locks (Redis provider) | ✅ Implemented |
+| Signed file URLs safe inside cached responses (≥ 2 h validity, hourly buckets) | ✅ Implemented |
+
+![Cache-aside read path and write invalidation](../images/caching-flow.png)
 
 ---
 
@@ -14,19 +33,21 @@
 
 **Features:**
 - ✅ Spring Cache integration with `@EnableCaching`
-- ✅ Custom cache manager with 25+ cache regions
+- ✅ Custom cache manager with 26 named cache regions (default TTL 30 min for any other name)
 - ✅ Configurable TTL per cache region (5 min - 2 hours)
 - ✅ JSON serialization with Jackson (supports Java 8 time types)
 - ✅ RedisTemplate for manual cache operations
+- ✅ `StringRedisTemplate` + `RedisMessageListenerContainer` (pattern `notification:*:*`) for notification Pub/Sub
 - ✅ Null value handling (disabled)
 
-**Cache Regions Configured:**
+**Cache Regions Configured** (only the dashboard regions are populated today; the rest are ⏳ configured but unused):
 - **Dashboards:** 5 cache regions (5 min TTL each)
-- **Inventory:** Cars, models, specs, statistics
+- **Inventory:** Cars, car details, car models, car statistics
 - **Business:** Clients, employees, sales, transactions
 - **Operations:** Inquiries, reservations, tasks, events
 - **RBAC:** Roles, permissions (2 hour TTL)
 - **Notifications:** Notifications and templates
+- **Storage / inspections:** Storage locations, location capacity, inspections
 
 ### 2. Dashboard Caching Implementation
 
@@ -55,6 +76,8 @@ public FinanceDashboardResponse getFinanceDashboard(Long employeeId) { ... }
 public StoreManagerDashboardResponse getStoreManagerDashboard(Long employeeId) { ... }
 ```
 
+> `getCurrentUserDashboard` (`GET /dashboard/me`) calls these methods through the Spring proxy (`@Lazy self`), so it uses the same cache as the role endpoints. Dashboard entries are evicted by `config/DashboardCacheEvictionAspect` after any successful write-style method of a `service.impl.*ServiceImpl` / `service.impl.notifications.*ServiceImpl` class (post-commit; cache errors are logged, never fail the write). The 5-minute TTL is only the fallback.
+
 ### 3. Cache Invalidation Service
 
 **Location:** `src/main/java/com/wheelshiftpro/service/CacheInvalidationService.java`
@@ -66,6 +89,7 @@ public StoreManagerDashboardResponse getStoreManagerDashboard(Long employeeId) {
 - ✅ Async invalidation support
 - ✅ Cascade invalidation (e.g., car update → invalidate dashboards)
 - ✅ Comprehensive logging
+- ⏳ **Only `invalidateDashboards()` is wired** (called by `DashboardCacheEvictionAspect` after writes); the other helpers are not called from write paths. The only other production caller is `RoleServiceImpl` (`evictCache("employeePermissions", employeeId)` when a role's permissions change); that region is not populated by any `@Cacheable`, so the call is currently a no-op.
 
 **Key Methods:**
 ```java
@@ -92,10 +116,22 @@ clearAllCaches()          // Clear everything
 asyncClearAllCaches()     // Async clear
 ```
 
-### 4. Documentation
+### 4. Other Redis Uses (Non-Cache)
+
+| Use | Keys / Channels | Code |
+|-----|-----------------|------|
+| SSE tickets — single-use, **60 s TTL**, redeemed atomically with **GETDEL**; issued by `POST /notifications/stream-ticket` | `sse:ticket:{ticket}` | `service/impl/notifications/SseTicketServiceImpl.java` |
+| Pub/Sub fan-out of notifications to SSE emitters on every instance (Kafka consumer → `convertAndSend` → listener) | `notification:{RECIPIENT_TYPE}:{id}` | `messaging/NotificationKafkaConsumer.java`, `notification/NotificationRedisMessageListener.java` |
+| ShedLock distributed locks for the 5 `@SchedulerLock` schedulers | `job-lock:wheelshift:{jobName}` | `config/ShedLockConfig.java` |
+
+### 5. Signed File URLs and Caching
+
+All `*Url` fields in responses are signed (`utils/FileUrlSigner`) with a time-bucketed expiry (`file.url.bucket-seconds=3600`, `file.url.ttl-seconds=7200`): every URL is valid for at least 2 hours and stable within the hour, so cached responses with TTL ≤ 1 hour never contain expired links.
+
+### 6. Documentation
 
 **Created:**
-1. ✅ **Redis Caching Guide** (`docs/REDIS_CACHING_GUIDE.md`) - 400+ lines
+1. ✅ **Redis Caching Guide** (`docs/caching/REDIS_CACHING_GUIDE.md`) - 400+ lines
    - Configuration setup
    - Cache regions and TTLs
    - @Cacheable usage examples
@@ -106,7 +142,7 @@ asyncClearAllCaches()     // Async clear
    - Common patterns
    - Troubleshooting
 
-2. ✅ **Cache Invalidation Reference** (`docs/CACHE_INVALIDATION_REFERENCE.md`) - 350+ lines
+2. ✅ **Cache Invalidation Reference** (`docs/caching/CACHE_INVALIDATION_REFERENCE.md`) - 350+ lines
    - Quick decision tree
    - Scenario-based examples for all entities
    - Annotation quick reference
@@ -139,6 +175,8 @@ PONG
 ```
 
 ### Using Caching in Services
+
+> The options below are the intended patterns for extending caching beyond dashboards; none of them is applied to `CarServiceImpl` (or any non-dashboard service) yet.
 
 #### Option 1: Automatic with @Cacheable
 
@@ -199,6 +237,8 @@ public class CarServiceImpl implements CarService {
 
 ### Expected Improvements
 
+> Estimates, not measurements. Only the dashboard row applies today; the others assume the ⏳ regions get wired.
+
 | Operation | Before Caching | After Caching | Improvement |
 |-----------|----------------|---------------|-------------|
 | Dashboard Load | ~2000ms | ~50ms | **97.5% faster** |
@@ -226,6 +266,10 @@ public class CarServiceImpl implements CarService {
 - [x] Add caching to DashboardService
 - [x] Create CacheInvalidationService
 - [x] Add logging for cache operations
+- [x] Evict dashboards after writes (`DashboardCacheEvictionAspect`)
+- [ ] Call the other CacheInvalidationService helpers / `@CacheEvict` from write paths (non-dashboard regions)
+- [ ] Wire `@Cacheable` for non-dashboard regions
+- [x] Make `GET /dashboard/me` hit the cache (avoid self-invocation)
 
 ### Phase 3: Documentation ✅
 - [x] Create Redis Caching Guide
@@ -383,21 +427,21 @@ public class CarDTO { ... }
 
 ```properties
 # Redis Configuration
-spring.redis.host=localhost
-spring.redis.port=6379
-spring.redis.database=0
-spring.redis.timeout=2000ms
-
-# Connection Pool
-spring.redis.jedis.pool.max-active=8
-spring.redis.jedis.pool.max-idle=8
-spring.redis.jedis.pool.min-idle=0
-
-# Cache
+spring.data.redis.host=${REDIS_HOST:localhost}
+spring.data.redis.port=${REDIS_PORT:6379}
+spring.data.redis.password=${REDIS_PASSWORD:}
 spring.cache.type=redis
-spring.cache.redis.time-to-live=30m
-spring.cache.redis.cache-null-values=false
+spring.cache.redis.time-to-live=600000   # ignored: RedisConfig's CacheManager sets 30 min default
+
+# SSE ticket lifetime (seconds)
+# notification.sse.ticket-ttl-seconds=60   (default)
+
+# Signed file URLs (must outlive the longest used cache TTL)
+file.url.ttl-seconds=${FILE_URL_TTL_SECONDS:7200}
+file.url.bucket-seconds=3600
 ```
+
+Prod (`application-prod.properties`) also sets `spring.data.redis.ssl.enabled=true`; tests use `spring.cache.type=none`.
 
 ### docker-compose.yml
 
@@ -407,9 +451,12 @@ redis:
   ports:
     - "6379:6379"
   volumes:
-    - redis-data:/data
-  command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    - redis_data:/data
+  healthcheck:
+    test: ["CMD", "redis-cli", "ping"]
 ```
+
+`docker-compose-dev.yml` runs `redis-server --appendonly yes`. No `maxmemory` policy is configured; if you add one, prefer `volatile-lru` over `allkeys-lru` so non-cache keys (SSE tickets, ShedLock locks) are not evicted early.
 
 ---
 
@@ -427,7 +474,7 @@ redis:
 
 ---
 
-**Implementation Complete:** ✅  
+**Implementation Complete:** ✅ (infrastructure + dashboards; other regions ⏳)  
 **Documentation Complete:** ✅  
 **Ready for Testing:** ✅  
 **Ready for Production:** 🚧 (Pending testing and monitoring setup)

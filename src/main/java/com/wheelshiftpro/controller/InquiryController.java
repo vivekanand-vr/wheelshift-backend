@@ -47,7 +47,7 @@ public class InquiryController {
 
     @PutMapping("/{id}")
     @Operation(summary = "Update an inquiry", description = "Updates an existing inquiry by ID")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
+    @PreAuthorize("(hasAnyRole('SUPER_ADMIN','ADMIN','SALES')) or @recordAccess.canWrite('INQUIRY', #id)")
     public ResponseEntity<ApiResponse<InquiryResponse>> updateInquiry(
             @Parameter(description = "Inquiry ID") @PathVariable Long id,
             @Valid @RequestBody InquiryRequest request) {
@@ -57,7 +57,7 @@ public class InquiryController {
 
     @GetMapping("/{id}")
     @Operation(summary = "Get inquiry by ID", description = "Retrieves a specific inquiry by its ID")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','STORE_MANAGER')")
+    @PreAuthorize("(hasAnyRole('SUPER_ADMIN','ADMIN','SALES','STORE_MANAGER')) or @recordAccess.canRead('INQUIRY', #id)")
     public ResponseEntity<ApiResponse<InquiryResponse>> getInquiryById(
             @Parameter(description = "Inquiry ID") @PathVariable Long id) {
         InquiryResponse response = inquiryService.getInquiryById(id);

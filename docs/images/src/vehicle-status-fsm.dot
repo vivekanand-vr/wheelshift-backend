@@ -1,0 +1,28 @@
+digraph VehicleStatus {
+  graph [label="Vehicle status state machine — cars & motorcycles   (notation:  event [guard] / action)", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.6, ranksep=0.75, bgcolor=white];
+  node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=12, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.25,0.12"];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  start [shape=circle, label="", width=0.22, style=filled, fillcolor="#111827", color="#475569"];
+  end   [shape=doublecircle, label="", width=0.16, style=filled, fillcolor="#111827", color="#475569"];
+
+  AVAILABLE   [label="AVAILABLE"];
+  MAINTENANCE [label="MAINTENANCE", fillcolor="#e0e7ff"];
+  RESERVED    [label="RESERVED\nentry / vehicle held for one client", fillcolor="#fef3c7"];
+  SOLD        [label="SOLD  (terminal)\nentry / decrement location count,\nclient purchases++, SALE transaction", fillcolor="#dcfce7"];
+  MOTO        [label="Motorcycle-only manual states\nINSPECTION_PENDING · ON_HOLD · DAMAGED\nTRANSFER_PENDING · EXPORTED", fillcolor="#fae8ff", fontsize=11];
+
+  start -> AVAILABLE [label=" createVehicle [VIN unique, location has capacity]"];
+  AVAILABLE -> MAINTENANCE [label=" PUT /status {MAINTENANCE}"];
+  MAINTENANCE -> AVAILABLE [label=" PUT /status {AVAILABLE}"];
+  AVAILABLE -> RESERVED [label=" createReservation | convertInquiry\n| TEST_DRIVE event"];
+  RESERVED -> AVAILABLE [label=" cancel | expire (scheduler)"];
+  RESERVED -> SOLD [label=" createSale | convertToSale\n[CONFIRMED & deposit paid]"];
+  AVAILABLE -> SOLD [label=" createSale (direct)"];
+  SOLD -> AVAILABLE [label=" deleteSale [SA only, no ledger tx]", style=dashed];
+  AVAILABLE -> MOTO [label=" PUT /status (motorcycles)", style=dashed, dir=both];
+  SOLD -> end;
+
+  note [shape=note, fillcolor="#fff7ed", color="#c2410c", fontsize=10, label="Manual status changes never set RESERVED or SOLD.\nSOLD vehicles are read-only (allowedActions = []).\nMAINTENANCE → RESERVED is rejected."];
+  SOLD -> note [style=invis];
+}

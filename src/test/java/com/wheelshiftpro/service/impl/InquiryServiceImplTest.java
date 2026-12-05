@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
 import com.wheelshiftpro.dto.request.InquiryRequest;
 import com.wheelshiftpro.dto.response.InquiryResponse;
 import com.wheelshiftpro.dto.response.ReservationResponse;
@@ -78,6 +79,9 @@ class InquiryServiceImplTest {
 
     @Mock
     private ReservationService reservationService;
+
+    @Mock
+    private DataScopeFilter dataScopeFilter;
 
     @InjectMocks
     private InquiryServiceImpl inquiryService;

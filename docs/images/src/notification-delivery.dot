@@ -1,0 +1,30 @@
+digraph NotificationDelivery {
+  graph [label="Notification delivery — event → job → Kafka → rules → Redis Pub/Sub → SSE", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.5, ranksep=0.55, bgcolor=white];
+  node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=12, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.22,0.1"];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  src   [label="Business event\n(INQUIRY_ASSIGNED, SALE_COMPLETED, TASK_OVERDUE, …)\nservice or scheduler", fillcolor="#e0e7ff"];
+  evt   [label="NotificationEvent persisted\n(after DB commit)", fillcolor="#dbeafe"];
+  pref  [label="Preference checks\nopt-out (enabled=false) · severity threshold", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  skip  [label="No job created", shape=note, fillcolor="#f1f5f9"];
+  job   [label="NotificationJob (IN_APP / EMAIL)\ndedup key", fillcolor="#dbeafe"];
+  kafka [label="Kafka  notification.jobs.inapp / .email", shape=cylinder, fillcolor="#ffedd5"];
+  cons  [label="NotificationKafkaConsumer\n(manual ack)", fillcolor="#dbeafe"];
+  quiet [label="Quiet hours\nor DIGEST?", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  sched [label="status = SCHEDULED\nNotificationDigestScheduler (hourly)\nsends one summary", fillcolor="#fef3c7"];
+  pub   [label="Redis Pub/Sub  →  every app instance", shape=cylinder, fillcolor="#fee2e2"];
+  sse   [label="NotificationSseEmitterManager\nevents: connected · notification\n:heartbeat every 25 s", fillcolor="#dcfce7"];
+  ui    [label="Browser (bell, toast)\nGET /notifications/stream/me", shape=oval, fillcolor="#e0e7ff"];
+  tick  [label="POST /notifications/stream-ticket\n→ single-use 60 s ticket (Redis GETDEL)\nfor native EventSource ?ticket=", shape=note, fillcolor="#fff7ed", color="#c2410c"];
+
+  src -> evt -> pref;
+  pref -> skip [label=" opted out / below threshold"];
+  pref -> job [label=" deliver"];
+  job -> kafka -> cons -> quiet;
+  quiet -> sched [label=" yes"];
+  quiet -> pub [label=" no / SENT"];
+  sched -> pub [style=dashed];
+  pub -> sse;
+  sse -> ui [label=" text/event-stream"];
+  tick -> ui [style=dashed, arrowhead=none];
+}

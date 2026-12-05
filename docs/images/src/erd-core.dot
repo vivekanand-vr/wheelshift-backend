@@ -1,0 +1,42 @@
+digraph ErdCore {
+  graph [label="Core data model (Flyway V1–V26) — arrows point from FK to referenced table", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.45, ranksep=0.8, bgcolor=white, rankdir=LR];
+  node  [shape=plain, fontname="Segoe UI", fontsize=11];
+  edge  [color="#64748b", arrowsize=0.7, arrowhead=none, arrowtail=crow, dir=back];
+
+  // helper: header colour per domain
+  storage_locations [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#475569" style="rounded"><tr><td bgcolor="#e2e8f0"><b>storage_locations</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">id · name (unique)&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">total_capacity · current_*_count&#160;&#160;&#160;&#160;</td></tr></table>>];
+  car_models        [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#475569" style="rounded"><tr><td bgcolor="#e2e8f0"><b>car_models</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">id · make · model · variant&#160;&#160;&#160;&#160;</td></tr></table>>];
+  motorcycle_models [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#475569" style="rounded"><tr><td bgcolor="#e2e8f0"><b>motorcycle_models</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">id · make · model · variant&#160;&#160;&#160;&#160;</td></tr></table>>];
+
+  cars        [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#475569" style="rounded"><tr><td bgcolor="#dbeafe"><b>cars</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">id · vin_number (unique) · status&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">car_model_id · storage_location_id&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">gallery_image_ids · document_file_ids&#160;&#160;&#160;&#160;</td></tr></table>>];
+  motorcycles [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#475569" style="rounded"><tr><td bgcolor="#dbeafe"><b>motorcycles</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">id · vin_number (unique) · status&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">motorcycle_model_id · storage_location_id&#160;&#160;&#160;&#160;</td></tr></table>>];
+  car_movements        [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#475569" style="rounded"><tr><td bgcolor="#dbeafe"><b>car_movements</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">car_id · from/to_location_id&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">moved_by_employee_id · moved_at&#160;&#160;&#160;&#160;</td></tr></table>>];
+  motorcycle_movements [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#475569" style="rounded"><tr><td bgcolor="#dbeafe"><b>motorcycle_movements</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">motorcycle_id · from/to_location_id&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">moved_by_employee_id · notes&#160;&#160;&#160;&#160;</td></tr></table>>];
+  car_inspections        [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#475569" style="rounded"><tr><td bgcolor="#dbeafe"><b>car_inspections</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">car_id · inspector · inspection_date&#160;&#160;&#160;&#160;</td></tr></table>>];
+  motorcycle_inspections [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#475569" style="rounded"><tr><td bgcolor="#dbeafe"><b>motorcycle_inspections</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">motorcycle_id · inspector_id&#160;&#160;&#160;&#160;</td></tr></table>>];
+
+  clients   [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#475569" style="rounded"><tr><td bgcolor="#fef3c7"><b>clients</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">id · email (unique) · status&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">total_purchases · last_purchase&#160;&#160;&#160;&#160;</td></tr></table>>];
+  employees [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#475569" style="rounded"><tr><td bgcolor="#fae8ff"><b>employees</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">id · email (unique) · status&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">roles ↔ employee_roles&#160;&#160;&#160;&#160;</td></tr></table>>];
+
+  inquiries    [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#475569" style="rounded"><tr><td bgcolor="#fef3c7"><b>inquiries</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">client_id · assigned_employee_id&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">car_id XOR motorcycle_id · status&#160;&#160;&#160;&#160;</td></tr></table>>];
+  reservations [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#475569" style="rounded"><tr><td bgcolor="#fef3c7"><b>reservations</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">client_id · car_id XOR motorcycle_id&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">status · deposit_amount · deposit_paid&#160;&#160;&#160;&#160;</td></tr></table>>];
+  sales        [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#475569" style="rounded"><tr><td bgcolor="#dcfce7"><b>sales</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">client_id · employee_id&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">car_id XOR motorcycle_id (V25 nullable car)&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">sale_price · commission · payment_method&#160;&#160;&#160;&#160;</td></tr></table>>];
+  financial_transactions [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#475569" style="rounded"><tr><td bgcolor="#dcfce7"><b>financial_transactions</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">car_id / motorcycle_id (V24 nullable)&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">transaction_type · amount&#160;&#160;&#160;&#160;</td></tr></table>>];
+
+  tasks  [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#475569" style="rounded"><tr><td bgcolor="#ffedd5"><b>tasks</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">assignee_id · status · priority · due_date&#160;&#160;&#160;&#160;</td></tr></table>>];
+  events [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#475569" style="rounded"><tr><td bgcolor="#ffedd5"><b>events</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">car_id / motorcycle_id · type · start/end&#160;&#160;&#160;&#160;</td></tr><tr><td align="left"><font color="#c2410c">client_id · location · notes  (V26)</font>&#160;&#160;&#160;&#160;</td></tr></table>>];
+  event_attendees [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" color="#c2410c" style="rounded"><tr><td bgcolor="#ffedd5"><b>event_attendees  (V26)</b>&#160;&#160;&#160;&#160;</td></tr><tr><td align="left">event_id · employee_id  (PK)&#160;&#160;&#160;&#160;</td></tr></table>>];
+
+  car_models -> cars; motorcycle_models -> motorcycles;
+  storage_locations -> cars; storage_locations -> motorcycles;
+  cars -> car_movements; motorcycles -> motorcycle_movements;
+  cars -> car_inspections; motorcycles -> motorcycle_inspections;
+  employees -> motorcycle_inspections;
+  clients -> inquiries; employees -> inquiries; cars -> inquiries; motorcycles -> inquiries;
+  clients -> reservations; cars -> reservations; motorcycles -> reservations;
+  clients -> sales; employees -> sales; cars -> sales; motorcycles -> sales;
+  cars -> financial_transactions; motorcycles -> financial_transactions;
+  employees -> tasks;
+  clients -> events [color="#c2410c"]; cars -> events; motorcycles -> events;
+  events -> event_attendees [color="#c2410c"]; employees -> event_attendees [color="#c2410c"];
+}

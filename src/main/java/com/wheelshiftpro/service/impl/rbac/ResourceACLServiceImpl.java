@@ -112,7 +112,10 @@ public class ResourceACLServiceImpl implements ResourceACLService {
                 .map(role -> role.getId())
                 .collect(Collectors.toList());
 
-        return aclRepository.hasAccess(resourceType, resourceId, employeeId, roleIds, minAccess);
+        // IN :roleIds must not be empty
+        List<Long> roleIdsOrPlaceholder = roleIds.isEmpty() ? List.of(-1L) : roleIds;
+        return aclRepository.hasAccess(resourceType, resourceId, employeeId, roleIdsOrPlaceholder,
+                AccessLevel.atLeast(minAccess));
     }
 
     @Override

@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.enums.MotorcycleStatus;
+import com.wheelshiftpro.repository.MotorcycleRepository;
 import com.wheelshiftpro.dto.request.ReservationRequest;
 import com.wheelshiftpro.dto.request.SaleRequest;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -48,7 +50,11 @@ import java.util.List;
 public class ReservationServiceImpl implements ReservationService {
 
     private final ReservationRepository reservationRepository;
+    private static final List<ReservationStatus> ACTIVE_STATUSES =
+            List.of(ReservationStatus.PENDING, ReservationStatus.CONFIRMED);
+
     private final CarRepository carRepository;
+    private final MotorcycleRepository motorcycleRepository;
     private final ClientRepository clientRepository;
     private final EmployeeRepository employeeRepository;
     private final ReservationMapper reservationMapper;
@@ -57,7 +63,8 @@ public class ReservationServiceImpl implements ReservationService {
 
     @Override
     public ReservationResponse createReservation(ReservationRequest request) {
-        log.debug("Creating reservation for car ID: {}", request.getCarId());
+        log.debug("Creating reservation for car ID: {} / motorcycle ID: {}",
+                request.getCarId(), request.getMotorcycleId());
 
         // Validate expiry date
         if (request.getExpiryDate() != null && request.getExpiryDate().isBefore(LocalDateTime.now())) {
@@ -69,35 +76,68 @@ public class ReservationServiceImpl implements ReservationService {
             throw new BusinessException("Deposit amount cannot be negative", "INVALID_DEPOSIT_AMOUNT");
         }
 
-        Car car = carRepository.findById(request.getCarId())
-                .orElseThrow(() -> new ResourceNotFoundException("Car", "id", request.getCarId()));
+        // Exactly one vehicle (car XOR motorcycle)
+        boolean forMotorcycle = request.getMotorcycleId() != null;
+        if (forMotorcycle && request.getCarId() != null) {
+            throw new BusinessException("Provide either carId or motorcycleId, not both", "SINGLE_VEHICLE_REQUIRED");
+        }
+        if (!forMotorcycle && request.getCarId() == null) {
+            throw new BusinessException("A carId or motorcycleId is required", "VEHICLE_REQUIRED");
+        }
 
-        if (car.getStatus() != CarStatus.AVAILABLE) {
-            throw new BusinessException("Car is not available for reservation. Current status: " + car.getStatus(), 
-                    "CAR_NOT_AVAILABLE");
+        Car car = null;
+        Motorcycle motorcycle = null;
+        if (forMotorcycle) {
+            motorcycle = motorcycleRepository.findById(request.getMotorcycleId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Motorcycle", "id", request.getMotorcycleId()));
+            if (motorcycle.getStatus() != MotorcycleStatus.AVAILABLE) {
+                throw new BusinessException("Motorcycle is not available for reservation. Current status: "
+                        + motorcycle.getStatus(), "MOTORCYCLE_NOT_AVAILABLE");
+            }
+        } else {
+            car = carRepository.findById(request.getCarId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Car", "id", request.getCarId()));
+            if (car.getStatus() != CarStatus.AVAILABLE) {
+                throw new BusinessException("Car is not available for reservation. Current status: " + car.getStatus(),
+                        "CAR_NOT_AVAILABLE");
+            }
         }
 
         Client client = clientRepository.findById(request.getClientId())
                 .orElseThrow(() -> new ResourceNotFoundException("Client", "id", request.getClientId()));
 
-        // Check for existing active reservation
-        if (reservationRepository.existsByCarId(request.getCarId())) {
+        // Check for an existing active reservation
+        if (forMotorcycle) {
+            if (reservationRepository.existsByMotorcycleIdAndStatusIn(motorcycle.getId(), ACTIVE_STATUSES)) {
+                throw new BusinessException("Motorcycle already has an active reservation", "RESERVATION_EXISTS");
+            }
+        } else if (reservationRepository.existsByCarId(request.getCarId())) {
             throw new BusinessException("Car already has an active reservation", "RESERVATION_EXISTS");
         }
 
         Reservation reservation = reservationMapper.toEntity(request);
-        reservation.setCar(car);
         reservation.setClient(client);
         reservation.setStatus(ReservationStatus.CONFIRMED);
 
-        // Update car status
-        car.setStatus(CarStatus.RESERVED);
-        carRepository.save(car);
+        String vehicleLabel;
+        if (forMotorcycle) {
+            reservation.setMotorcycle(motorcycle);
+            reservation.setVehicleType(VehicleType.MOTORCYCLE);
+            motorcycle.setStatus(MotorcycleStatus.RESERVED);
+            motorcycleRepository.save(motorcycle);
+            vehicleLabel = "Motorcycle ID: " + motorcycle.getId();
+        } else {
+            reservation.setCar(car);
+            reservation.setVehicleType(VehicleType.CAR);
+            car.setStatus(CarStatus.RESERVED);
+            carRepository.save(car);
+            vehicleLabel = "Car ID: " + car.getId();
+        }
 
         Reservation saved = reservationRepository.save(reservation);
 
         auditService.log(AuditCategory.RESERVATION, saved.getId(), "CREATE", AuditLevel.REGULAR,
-                resolveCurrentEmployee(), "Car ID: " + car.getId() + ", Client: " + client.getName());
+                resolveCurrentEmployee(), vehicleLabel + ", Client: " + client.getName());
 
         log.info("Created reservation with ID: {}", saved.getId());
         return reservationMapper.toResponse(saved);
@@ -148,11 +188,9 @@ public class ReservationServiceImpl implements ReservationService {
         Reservation reservation = reservationRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation", "id", id));
 
-        // Revert car status if reservation is active
+        // Revert vehicle status if reservation is active
         if (reservation.getStatus() == ReservationStatus.CONFIRMED || reservation.getStatus() == ReservationStatus.PENDING) {
-            Car car = reservation.getCar();
-            car.setStatus(CarStatus.AVAILABLE);
-            carRepository.save(car);
+            releaseVehicle(reservation, false);
         }
 
         auditService.log(AuditCategory.RESERVATION, id, "DELETE", AuditLevel.HIGH,
@@ -209,12 +247,10 @@ public class ReservationServiceImpl implements ReservationService {
         ReservationStatus previousStatus = reservation.getStatus();
         reservation.setStatus(status);
 
-        // Revert car status if cancelled or expired
+        // Revert vehicle status if cancelled or expired
         if (status == ReservationStatus.CANCELLED || status == ReservationStatus.EXPIRED) {
             if (previousStatus == ReservationStatus.CONFIRMED || previousStatus == ReservationStatus.PENDING) {
-                Car car = reservation.getCar();
-                car.setStatus(CarStatus.AVAILABLE);
-                carRepository.save(car);
+                releaseVehicle(reservation, false);
             }
         }
 
@@ -314,10 +350,8 @@ public class ReservationServiceImpl implements ReservationService {
 
         reservation.setStatus(ReservationStatus.CANCELLED);
 
-        // Revert car status
-        Car car = reservation.getCar();
-        car.setStatus(CarStatus.AVAILABLE);
-        carRepository.save(car);
+        // Revert vehicle status
+        releaseVehicle(reservation, false);
 
         Reservation updated = reservationRepository.save(reservation);
 
@@ -338,12 +372,8 @@ public class ReservationServiceImpl implements ReservationService {
         for (Reservation reservation : expiredReservations) {
             reservation.setStatus(ReservationStatus.EXPIRED);
 
-            // Revert car status
-            Car car = reservation.getCar();
-            if (car.getStatus() == CarStatus.RESERVED) {
-                car.setStatus(CarStatus.AVAILABLE);
-                carRepository.save(car);
-            }
+            // Revert vehicle status (only if it is still held by this reservation)
+            releaseVehicle(reservation, true);
 
             reservationRepository.save(reservation);
 
@@ -369,6 +399,28 @@ public class ReservationServiceImpl implements ReservationService {
 
         log.info("Updated deposit status for reservation ID: {}", reservationId);
         return reservationMapper.toResponse(updated);
+    }
+
+    /**
+     * Puts the reserved vehicle (car or motorcycle) back to AVAILABLE.
+     *
+     * @param onlyIfReserved when true, the vehicle is only released if it is still RESERVED
+     *                       (used by the expiry job so a vehicle that was meanwhile sold is untouched)
+     */
+    private void releaseVehicle(Reservation reservation, boolean onlyIfReserved) {
+        if (reservation.getMotorcycle() != null) {
+            Motorcycle motorcycle = reservation.getMotorcycle();
+            if (!onlyIfReserved || motorcycle.getStatus() == MotorcycleStatus.RESERVED) {
+                motorcycle.setStatus(MotorcycleStatus.AVAILABLE);
+                motorcycleRepository.save(motorcycle);
+            }
+        } else if (reservation.getCar() != null) {
+            Car car = reservation.getCar();
+            if (!onlyIfReserved || car.getStatus() == CarStatus.RESERVED) {
+                car.setStatus(CarStatus.AVAILABLE);
+                carRepository.save(car);
+            }
+        }
     }
 
     private PageResponse<ReservationResponse> buildPageResponse(Page<Reservation> page) {

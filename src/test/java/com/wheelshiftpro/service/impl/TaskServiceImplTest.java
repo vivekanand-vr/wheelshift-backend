@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
 import com.wheelshiftpro.dto.request.TaskRequest;
 import com.wheelshiftpro.dto.response.TaskResponse;
 import com.wheelshiftpro.entity.Employee;
@@ -52,6 +53,9 @@ class TaskServiceImplTest {
 
     @Mock
     private AuditService auditService;
+
+    @Mock
+    private DataScopeFilter dataScopeFilter;
 
     @InjectMocks
     private TaskServiceImpl taskService;

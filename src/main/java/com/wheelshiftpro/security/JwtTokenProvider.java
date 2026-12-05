@@ -1,5 +1,6 @@
 package com.wheelshiftpro.security;
 
+import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.*;
 import io.jsonwebtoken.security.Keys;
 import lombok.extern.slf4j.Slf4j;
@@ -95,27 +96,42 @@ public class JwtTokenProvider {
      * Validate JWT token
      */
     public boolean validateToken(String authToken) {
+        return checkToken(authToken) == TokenStatus.VALID;
+    }
+
+    /** Outcome of checking a presented JWT. */
+    public enum TokenStatus { VALID, EXPIRED, INVALID }
+
+    /**
+     * Check a JWT and say <i>why</i> it was rejected, so the API can answer 401 with
+     * {@code TOKEN_EXPIRED} or {@code INVALID_TOKEN} instead of a generic code.
+     */
+    public TokenStatus checkToken(String authToken) {
         try {
             SecretKey key = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
-            
+
             Jwts.parser()
                     .verifyWith(key)
                     .build()
                     .parseSignedClaims(authToken);
-            
-            return true;
-        } catch (SecurityException ex) {
-            log.error("Invalid JWT signature");
-        } catch (MalformedJwtException ex) {
-            log.error("Invalid JWT token");
+
+            return TokenStatus.VALID;
         } catch (ExpiredJwtException ex) {
-            log.error("Expired JWT token");
+            log.warn("Expired JWT token");
+            return TokenStatus.EXPIRED;
+        } catch (SecurityException ex) {
+            log.warn("Invalid JWT signature");
+        } catch (MalformedJwtException ex) {
+            log.warn("Invalid JWT token");
         } catch (UnsupportedJwtException ex) {
-            log.error("Unsupported JWT token");
+            log.warn("Unsupported JWT token");
+        } catch (JwtException ex) {
+            // e.g. io.jsonwebtoken.security.SignatureException (token signed with another key / tampered)
+            log.warn("Invalid JWT token: {}", ex.getMessage());
         } catch (IllegalArgumentException ex) {
-            log.error("JWT claims string is empty");
+            log.warn("JWT claims string is empty");
         }
-        return false;
+        return TokenStatus.INVALID;
     }
 
     /**

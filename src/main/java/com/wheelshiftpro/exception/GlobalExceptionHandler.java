@@ -576,6 +576,29 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Handle a record-level denial (ownership, ACL, data scope) — 403 with a specific code
+     */
+    @ExceptionHandler(ForbiddenException.class)
+    public ResponseEntity<ErrorResponse> handleForbiddenException(
+            ForbiddenException ex,
+            HttpServletRequest request) {
+
+        log.warn("Forbidden {}: {} ({})", request.getRequestURI(), ex.getMessage(), ex.getErrorCode());
+
+        ErrorResponse errorResponse = ErrorResponse.builder()
+                .type("about:blank")
+                .title("Access Denied")
+                .status(HttpStatus.FORBIDDEN.value())
+                .detail(ex.getMessage())
+                .instance(request.getRequestURI())
+                .code(ex.getErrorCode())
+                .timestamp(LocalDateTime.now())
+                .build();
+
+        return new ResponseEntity<>(errorResponse, HttpStatus.FORBIDDEN);
+    }
+
+    /**
      * Handle an invalid or expired signed file URL (403 Forbidden)
      */
     @ExceptionHandler(InvalidFileSignatureException.class)
