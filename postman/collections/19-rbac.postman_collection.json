@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "511f6790-d7a6-5c4f-af7b-f75b3452a478",
     "name": "19 - RBAC",
-    "description": "Roles, permissions, employee roles, employee custom permissions, data scopes (incl. the 'Data scope setup' for the non-admin test employee) and per-record resource ACL grants.",
+    "description": "Fixed roles and the permission catalog/matrix (read-only), employee roles, escalation guards, custom permission grants, data scopes (incl. the 'Data scope setup' for the non-admin test employee) and per-record resource ACL grants.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -175,6 +175,118 @@
           }
         },
         {
+          "name": "Get role by name SUPER_ADMIN — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 200) {",
+                  "  pm.environment.set('superAdminRoleId', String(json.data.id));",
+                  "}",
+                  "pm.test('SUPER_ADMIN carries every permission', function () { pm.expect(json.data.permissions.length).to.be.above(60); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/roles/name/SUPER_ADMIN",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "roles",
+                "name",
+                "SUPER_ADMIN"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get role by name ADMIN — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 200) {",
+                  "  pm.environment.set('adminRoleId', String(json.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/roles/name/ADMIN",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "roles",
+                "name",
+                "ADMIN"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get role by name FINANCE — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 200) {",
+                  "  pm.environment.set('financeRoleId', String(json.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/roles/name/FINANCE",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "roles",
+                "name",
+                "FINANCE"
+              ]
+            }
+          }
+        },
+        {
           "name": "Get role by id — 200",
           "event": [
             {
@@ -185,7 +297,7 @@
                   "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
                   "var json = {}; try { json = pm.response.json(); } catch (e) { }",
                   "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
-                  "pm.test('System role with permissions', function () { pm.expect(json.data.isSystem).to.eql(true); pm.expect(json.data.permissions).to.exist; });"
+                  "pm.test('System role with its permissions from the matrix', function () { pm.expect(json.data.isSystem).to.eql(true); var p = json.data.permissions.map(function (x) { return x.name; }); pm.expect(p).to.include('sales:create'); pm.expect(p).to.not.include('sales:delete'); });"
                 ]
               }
             }
@@ -330,16 +442,16 @@
           }
         },
         {
-          "name": "Create role that already exists — 409 DUPLICATE_RESOURCE",
+          "name": "Create role — removed endpoint — 405 METHOD_NOT_ALLOWED",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "pm.test('Status code is 405', function () { pm.response.to.have.status(405); });",
                   "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Error code is DUPLICATE_RESOURCE', function () { pm.expect(json.code).to.eql('DUPLICATE_RESOURCE'); });",
+                  "pm.test('Error code is METHOD_NOT_ALLOWED', function () { pm.expect(json.code).to.eql('METHOD_NOT_ALLOWED'); });",
                   "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
                 ]
               }
@@ -363,204 +475,6 @@
                 "v1",
                 "rbac",
                 "roles"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"SALES\",\n  \"description\": \"dup\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "description": "RoleType is a closed enum and every value is seeded, so any create is a duplicate."
-          }
-        },
-        {
-          "name": "Create role — missing name — 422",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
-                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Error code is VALIDATION_ERROR', function () { pm.expect(json.code).to.eql('VALIDATION_ERROR'); });",
-                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });",
-                  "pm.test('Field errors include name', function () { var f = (json.errors || []).map(function (e) { return e.field; }); pm.expect(f).to.include.members([\"name\"]); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/rbac/roles",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "rbac",
-                "roles"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"description\": \"x\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "Update a system role — 409 SYSTEM_ROLE_MODIFY",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
-                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Error code is SYSTEM_ROLE_MODIFY', function () { pm.expect(json.code).to.eql('SYSTEM_ROLE_MODIFY'); });",
-                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/rbac/roles/{{salesRoleId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "rbac",
-                "roles",
-                "{{salesRoleId}}"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"SALES\",\n  \"description\": \"changed\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "Delete a system role — 409 SYSTEM_ROLE_DELETE",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
-                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Error code is SYSTEM_ROLE_DELETE', function () { pm.expect(json.code).to.eql('SYSTEM_ROLE_DELETE'); });",
-                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/rbac/roles/{{salesRoleId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "rbac",
-                "roles",
-                "{{salesRoleId}}"
-              ]
-            }
-          }
-        },
-        {
-          "name": "Create role — as ADMIN — 403 ACCESS_DENIED",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "eval(pm.collectionVariables.get('wsAuthLib'));",
-                  "wsAuth.ensureRole('ADMIN');"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
-                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
-                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/rbac/roles",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "rbac",
-                "roles"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{token_ADMIN}}",
-                  "type": "string"
-                }
               ]
             },
             "body": {
@@ -571,7 +485,43 @@
                   "language": "json"
                 }
               }
+            },
+            "description": "Roles are the fixed RoleType enum with permissions defined in code; they cannot be created, edited or deleted."
+          }
+        },
+        {
+          "name": "Add permission to a role — removed endpoint — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is one of 404, 405', function () { pm.expect(pm.response.code).to.be.oneOf([404, 405]); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }"
+                ]
+              }
             }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/roles/{{salesRoleId}}/permissions/1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "roles",
+                "{{salesRoleId}}",
+                "permissions",
+                "1"
+              ]
+            },
+            "description": "The role → permission matrix lives in code (RolePermissions)."
           }
         },
         {
@@ -756,7 +706,7 @@
       "name": "Permissions",
       "item": [
         {
-          "name": "List permissions — 200",
+          "name": "Permission catalog — 200",
           "event": [
             {
               "listen": "test",
@@ -769,7 +719,8 @@
                   "if (pm.response.code === 200) {",
                   "  pm.environment.set('seedPermissionId', String(json.data[0].id));",
                   "  pm.environment.set('seedPermissionName', String(json.data[0].name));",
-                  "}"
+                  "}",
+                  "pm.test('Catalog entries have code, group and description', function () { json.data.forEach(function (p) { pm.expect(p.name).to.match(/^[a-z-]+(:[a-z-]+)+$/); pm.expect(p.group).to.be.a('string'); pm.expect(p.description).to.be.a('string'); }); });"
                 ]
               }
             }
@@ -787,6 +738,40 @@
                 "v1",
                 "rbac",
                 "permissions"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Role → permission matrix — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Every role is in the matrix; FINANCE may update transactions, ADMIN may not', function () { ['SUPER_ADMIN','ADMIN','SALES','INSPECTOR','FINANCE','STORE_MANAGER'].forEach(function (r) { pm.expect(json.data[r]).to.be.an('array'); }); pm.expect(json.data.FINANCE).to.include('transactions:update'); pm.expect(json.data.ADMIN).to.not.include('transactions:update'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/permissions/matrix",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "permissions",
+                "matrix"
               ]
             }
           }
@@ -825,7 +810,7 @@
           }
         },
         {
-          "name": "Get permission by name — 200",
+          "name": "Get permission by code — 200",
           "event": [
             {
               "listen": "test",
@@ -854,6 +839,41 @@
                 "permissions",
                 "name",
                 "{{seedPermissionName}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get permission by unknown code — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/permissions/name/cars:manage",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "permissions",
+                "name",
+                "cars:manage"
               ]
             }
           }
@@ -937,66 +957,16 @@
           }
         },
         {
-          "name": "Create permission — 201",
+          "name": "Create permission — removed endpoint — 405 METHOD_NOT_ALLOWED",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "pm.test('Status code is 405', function () { pm.response.to.have.status(405); });",
                   "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
-                  "if (pm.response.code === 201) {",
-                  "  pm.environment.set('permissionId', String(json.data.id));",
-                  "  pm.environment.set('permissionResource', String(json.data.resource));",
-                  "}"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/rbac/permissions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "rbac",
-                "permissions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"resource\": \"postman_{{uniq}}\",\n  \"action\": \"read\",\n  \"description\": \"Postman test permission\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "Create permission — duplicate — 409 DUPLICATE_RESOURCE",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
-                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Error code is DUPLICATE_RESOURCE', function () { pm.expect(json.code).to.eql('DUPLICATE_RESOURCE'); });",
+                  "pm.test('Error code is METHOD_NOT_ALLOWED', function () { pm.expect(json.code).to.eql('METHOD_NOT_ALLOWED'); });",
                   "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
                 ]
               }
@@ -1020,272 +990,6 @@
                 "v1",
                 "rbac",
                 "permissions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"resource\": \"{{permissionResource}}\",\n  \"action\": \"read\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "Create permission — missing resource/action — 422",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
-                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Error code is VALIDATION_ERROR', function () { pm.expect(json.code).to.eql('VALIDATION_ERROR'); });",
-                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });",
-                  "pm.test('Field errors include resource, action', function () { var f = (json.errors || []).map(function (e) { return e.field; }); pm.expect(f).to.include.members([\"resource\", \"action\"]); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/rbac/permissions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "rbac",
-                "permissions"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"description\": \"x\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "Update permission — 200",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
-                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/rbac/permissions/{{permissionId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "rbac",
-                "permissions",
-                "{{permissionId}}"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"resource\": \"{{permissionResource}}\",\n  \"action\": \"read\",\n  \"description\": \"Updated\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "Add permission to SALES role — 200",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
-                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/rbac/roles/{{salesRoleId}}/permissions/{{permissionId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "rbac",
-                "roles",
-                "{{salesRoleId}}",
-                "permissions",
-                "{{permissionId}}"
-              ]
-            }
-          }
-        },
-        {
-          "name": "Delete permission used by a role — 409 PERMISSION_HAS_ROLES",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
-                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Error code is PERMISSION_HAS_ROLES', function () { pm.expect(json.code).to.eql('PERMISSION_HAS_ROLES'); });",
-                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/rbac/permissions/{{permissionId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "rbac",
-                "permissions",
-                "{{permissionId}}"
-              ]
-            }
-          }
-        },
-        {
-          "name": "Remove permission from SALES role — 200",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
-                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "DELETE",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/rbac/roles/{{salesRoleId}}/permissions/{{permissionId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "rbac",
-                "roles",
-                "{{salesRoleId}}",
-                "permissions",
-                "{{permissionId}}"
-              ]
-            }
-          }
-        },
-        {
-          "name": "Create permission — as ADMIN — 403 ACCESS_DENIED",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "eval(pm.collectionVariables.get('wsAuthLib'));",
-                  "wsAuth.ensureRole('ADMIN');"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
-                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
-                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/rbac/permissions",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "rbac",
-                "permissions"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{token_ADMIN}}",
-                  "type": "string"
-                }
               ]
             },
             "body": {
@@ -1296,67 +1000,12 @@
                   "language": "json"
                 }
               }
-            }
+            },
+            "description": "The permission catalog is defined in code (PermissionCode); new permissions are never created at runtime."
           }
         },
         {
-          "name": "Add permission to role — as ADMIN — 403 ACCESS_DENIED",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "eval(pm.collectionVariables.get('wsAuthLib'));",
-                  "wsAuth.ensureRole('ADMIN');"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
-                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
-                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/rbac/roles/{{salesRoleId}}/permissions/{{permissionId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "rbac",
-                "roles",
-                "{{salesRoleId}}",
-                "permissions",
-                "{{permissionId}}"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{token_ADMIN}}",
-                  "type": "string"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "List permissions as ADMIN — 200",
+          "name": "Matrix as ADMIN — 200",
           "event": [
             {
               "listen": "prerequest",
@@ -1384,6 +1033,60 @@
             "method": "GET",
             "header": [],
             "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/permissions/matrix",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "permissions",
+                "matrix"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_ADMIN}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Permission catalog — as FINANCE — 403 ACCESS_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('FINANCE');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
               "raw": "{{baseUrl}}/api/v1/rbac/permissions",
               "host": [
                 "{{baseUrl}}"
@@ -1400,7 +1103,7 @@
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{token_ADMIN}}",
+                  "value": "{{token_FINANCE}}",
                   "type": "string"
                 }
               ]
@@ -1679,6 +1382,42 @@
           }
         },
         {
+          "name": "Assign SALES again — 409 ROLE_ALREADY_ASSIGNED",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ROLE_ALREADY_ASSIGNED', function () { pm.expect(json.code).to.eql('ROLE_ALREADY_ASSIGNED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{scopedEmployeeId}}/roles/{{salesRoleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{scopedEmployeeId}}",
+                "roles",
+                "{{salesRoleId}}"
+              ]
+            }
+          }
+        },
+        {
           "name": "Remove SALES role from employee — 200",
           "event": [
             {
@@ -1689,6 +1428,42 @@
                   "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
                   "var json = {}; try { json = pm.response.json(); } catch (e) { }",
                   "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{scopedEmployeeId}}/roles/{{salesRoleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{scopedEmployeeId}}",
+                "roles",
+                "{{salesRoleId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Remove SALES again — 409 ROLE_NOT_ASSIGNED",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ROLE_NOT_ASSIGNED', function () { pm.expect(json.code).to.eql('ROLE_NOT_ASSIGNED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
                 ]
               }
             }
@@ -1863,10 +1638,540 @@
       ]
     },
     {
+      "name": "Escalation guards",
+      "item": [
+        {
+          "name": "ADMIN assigns SUPER_ADMIN to an employee — 403 PRIVILEGED_ROLE_FORBIDDEN",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('ADMIN');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is PRIVILEGED_ROLE_FORBIDDEN', function () { pm.expect(json.code).to.eql('PRIVILEGED_ROLE_FORBIDDEN'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{scopedEmployeeId}}/roles/{{superAdminRoleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{scopedEmployeeId}}",
+                "roles",
+                "{{superAdminRoleId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_ADMIN}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Only a SUPER_ADMIN assigns or removes the SUPER_ADMIN and ADMIN roles."
+          }
+        },
+        {
+          "name": "ADMIN assigns ADMIN to an employee — 403 PRIVILEGED_ROLE_FORBIDDEN",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('ADMIN');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is PRIVILEGED_ROLE_FORBIDDEN', function () { pm.expect(json.code).to.eql('PRIVILEGED_ROLE_FORBIDDEN'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{scopedEmployeeId}}/roles/{{adminRoleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{scopedEmployeeId}}",
+                "roles",
+                "{{adminRoleId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_ADMIN}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "ADMIN assigns SUPER_ADMIN to themselves — 403 SELF_MODIFICATION_FORBIDDEN",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('ADMIN');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is SELF_MODIFICATION_FORBIDDEN', function () { pm.expect(json.code).to.eql('SELF_MODIFICATION_FORBIDDEN'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{employeeId_ADMIN}}/roles/{{superAdminRoleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{employeeId_ADMIN}}",
+                "roles",
+                "{{superAdminRoleId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_ADMIN}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "ADMIN assigns FINANCE to themselves — 403 SELF_MODIFICATION_FORBIDDEN",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('ADMIN');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is SELF_MODIFICATION_FORBIDDEN', function () { pm.expect(json.code).to.eql('SELF_MODIFICATION_FORBIDDEN'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{employeeId_ADMIN}}/roles/{{financeRoleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{employeeId_ADMIN}}",
+                "roles",
+                "{{financeRoleId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_ADMIN}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "ADMIN removes SUPER_ADMIN from the super admin — 403 SUPER_ADMIN_PROTECTED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('ADMIN');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is SUPER_ADMIN_PROTECTED', function () { pm.expect(json.code).to.eql('SUPER_ADMIN_PROTECTED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{employeeId_SUPER_ADMIN}}/roles/{{superAdminRoleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{employeeId_SUPER_ADMIN}}",
+                "roles",
+                "{{superAdminRoleId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_ADMIN}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "ADMIN adds a data scope to themselves — 403 SELF_MODIFICATION_FORBIDDEN",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('ADMIN');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is SELF_MODIFICATION_FORBIDDEN', function () { pm.expect(json.code).to.eql('SELF_MODIFICATION_FORBIDDEN'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{employeeId_ADMIN}}/scopes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{employeeId_ADMIN}}",
+                "scopes"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_ADMIN}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scopeType\": \"LOCATION\",\n  \"scopeValue\": \"{{seedLocationId}}\",\n  \"effect\": \"EXCLUDE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "ADMIN adds a data scope to the SUPER_ADMIN — 403 SUPER_ADMIN_PROTECTED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('ADMIN');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is SUPER_ADMIN_PROTECTED', function () { pm.expect(json.code).to.eql('SUPER_ADMIN_PROTECTED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{employeeId_SUPER_ADMIN}}/scopes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{employeeId_SUPER_ADMIN}}",
+                "scopes"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_ADMIN}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scopeType\": \"LOCATION\",\n  \"scopeValue\": \"{{seedLocationId}}\",\n  \"effect\": \"INCLUDE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "SUPER_ADMIN removes their own SUPER_ADMIN role — 403 SELF_MODIFICATION_FORBIDDEN",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is SELF_MODIFICATION_FORBIDDEN', function () { pm.expect(json.code).to.eql('SELF_MODIFICATION_FORBIDDEN'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{employeeId_SUPER_ADMIN}}/roles/{{superAdminRoleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{employeeId_SUPER_ADMIN}}",
+                "roles",
+                "{{superAdminRoleId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Grant custom permission (needs rbac:permissions:grant) — as ADMIN — 403 ACCESS_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('ADMIN');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employee-permissions/employees/{{scopedEmployeeId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employee-permissions",
+                "employees",
+                "{{scopedEmployeeId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_ADMIN}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"permission\": \"clients:read\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "description": "Who may change whose access: no self-modification, SUPER_ADMIN/ADMIN roles and SUPER_ADMIN accounts only by a SUPER_ADMIN."
+    },
+    {
       "name": "Employee custom permissions",
       "item": [
         {
-          "name": "Grant custom permission to employee — 201",
+          "name": "Grant custom permission by code — 201",
           "event": [
             {
               "listen": "test",
@@ -1878,8 +2183,9 @@
                   "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
                   "if (pm.response.code === 201) {",
                   "  pm.environment.set('employeePermissionId', String(json.data.id));",
+                  "  pm.environment.set('permissionId', String(json.data.permissionId));",
                   "}",
-                  "pm.test('Grant echoes ids', function () { pm.expect(json.data.permissionId).to.eql(Number(pm.environment.get('permissionId'))); });"
+                  "pm.test('Grant echoes the code', function () { pm.expect(json.data.permissionName).to.eql('clients:write'); });"
                 ]
               }
             }
@@ -1908,7 +2214,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"permissionId\": {{permissionId}},\n  \"reason\": \"Postman: temporary access for audit\"\n}",
+              "raw": "{\n  \"permission\": \"clients:write\",\n  \"reason\": \"Postman: temporary access for audit\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1957,7 +2263,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"permissionId\": {{permissionId}}\n}",
+              "raw": "{\n  \"permission\": \"clients:write\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1967,7 +2273,7 @@
           }
         },
         {
-          "name": "Grant — missing permissionId — 422",
+          "name": "Grant a permission outside the catalog — 422 UNKNOWN_PERMISSION",
           "event": [
             {
               "listen": "test",
@@ -1976,9 +2282,57 @@
                 "exec": [
                   "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
                   "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Error code is VALIDATION_ERROR', function () { pm.expect(json.code).to.eql('VALIDATION_ERROR'); });",
-                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });",
-                  "pm.test('Field errors include permissionId', function () { var f = (json.errors || []).map(function (e) { return e.field; }); pm.expect(f).to.include.members([\"permissionId\"]); });"
+                  "pm.test('Error code is UNKNOWN_PERMISSION', function () { pm.expect(json.code).to.eql('UNKNOWN_PERMISSION'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employee-permissions/employees/{{scopedEmployeeId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employee-permissions",
+                "employees",
+                "{{scopedEmployeeId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"permission\": \"reports:export\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Grant — no permission given — 422 UNKNOWN_PERMISSION",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is UNKNOWN_PERMISSION', function () { pm.expect(json.code).to.eql('UNKNOWN_PERMISSION'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
                 ]
               }
             }
@@ -2008,6 +2362,55 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"reason\": \"x\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "SUPER_ADMIN grants a permission to themselves — 403 SELF_MODIFICATION_FORBIDDEN",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is SELF_MODIFICATION_FORBIDDEN', function () { pm.expect(json.code).to.eql('SELF_MODIFICATION_FORBIDDEN'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employee-permissions/employees/{{employeeId_SUPER_ADMIN}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employee-permissions",
+                "employees",
+                "{{employeeId_SUPER_ADMIN}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"permission\": \"clients:write\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2051,7 +2454,7 @@
           }
         },
         {
-          "name": "List custom permission names — 200",
+          "name": "List custom permission codes — 200",
           "event": [
             {
               "listen": "test",
@@ -2060,7 +2463,8 @@
                 "exec": [
                   "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
                   "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Contains clients:write', function () { pm.expect(json.data).to.include('clients:write'); });"
                 ]
               }
             }
@@ -2129,7 +2533,7 @@
                   "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
                   "var json = {}; try { json = pm.response.json(); } catch (e) { }",
                   "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
-                  "pm.test('Effective permissions include the custom grant', function () { pm.expect(json.data.permissions.join(',')).to.include(pm.environment.get('permissionResource')); });"
+                  "pm.test('Effective permissions include the custom grant', function () { pm.expect(json.data.permissions).to.include('clients:write'); });"
                 ]
               }
             }
@@ -2160,75 +2564,6 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"{{email_SCOPED}}\",\n  \"password\": \"{{password_SCOPED}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "Grant custom permission — as ADMIN — 403 ACCESS_DENIED",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "eval(pm.collectionVariables.get('wsAuthLib'));",
-                  "wsAuth.ensureRole('ADMIN');"
-                ]
-              }
-            },
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
-                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
-                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/rbac/employee-permissions/employees/{{scopedEmployeeId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "rbac",
-                "employee-permissions",
-                "employees",
-                "{{scopedEmployeeId}}"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{token_ADMIN}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"permissionId\": {{permissionId}}\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2347,7 +2682,7 @@
           }
         },
         {
-          "name": "Revoke custom permission — 200",
+          "name": "Revoke custom permission by id — 200",
           "event": [
             {
               "listen": "test",
@@ -2378,6 +2713,43 @@
                 "{{scopedEmployeeId}}",
                 "permissions",
                 "{{permissionId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Revoke it again — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employee-permissions/employees/{{scopedEmployeeId}}/permissions/clients:write",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employee-permissions",
+                "employees",
+                "{{scopedEmployeeId}}",
+                "permissions",
+                "clients:write"
               ]
             }
           }
@@ -2415,9 +2787,219 @@
               ]
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "Custom grant changes access",
+      "item": [
+        {
+          "name": "INSPECTOR lists inquiries without the permission — 403 ACCESS_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('INSPECTOR');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/inquiries",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "inquiries"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_INSPECTOR}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
         },
         {
-          "name": "Delete the test permission — 200",
+          "name": "Grant INSPECTOR inquiries:read — 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employee-permissions/employees/{{employeeId_INSPECTOR}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employee-permissions",
+                "employees",
+                "{{employeeId_INSPECTOR}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"permission\": \"inquiries:read\",\n  \"reason\": \"Postman: covering the sales desk\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "INSPECTOR lists inquiries with the grant — 200",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('INSPECTOR');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/inquiries",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "inquiries"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_INSPECTOR}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Authorities are rebuilt on every request, so the grant applies without logging in again."
+          }
+        },
+        {
+          "name": "INSPECTOR's /auth/me lists the grant — 200",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('INSPECTOR');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('inquiries:read is effective', function () { pm.expect(json.data.permissions).to.include('inquiries:read'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "me"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_INSPECTOR}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Revoke inquiries:read from INSPECTOR — 200",
           "event": [
             {
               "listen": "test",
@@ -2435,7 +3017,7 @@
             "method": "DELETE",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/rbac/permissions/{{permissionId}}",
+              "raw": "{{baseUrl}}/api/v1/rbac/employee-permissions/employees/{{employeeId_INSPECTOR}}/permissions/inquiries:read",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -2443,13 +3025,69 @@
                 "api",
                 "v1",
                 "rbac",
+                "employee-permissions",
+                "employees",
+                "{{employeeId_INSPECTOR}}",
                 "permissions",
-                "{{permissionId}}"
+                "inquiries:read"
+              ]
+            }
+          }
+        },
+        {
+          "name": "INSPECTOR lists inquiries after revoke — 403 ACCESS_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('INSPECTOR');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/inquiries",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "inquiries"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_INSPECTOR}}",
+                  "type": "string"
+                }
               ]
             }
           }
         }
-      ]
+      ],
+      "description": "Grant INSPECTOR inquiries:read → GET /inquiries works → revoke → 403."
     },
     {
       "name": "Data scope setup",
@@ -2799,6 +3437,202 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"scopeType\": \"REGION\",\n  \"scopeValue\": \"South\",\n  \"effect\": \"INCLUDE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Add scope — LOCATION that is not a storage-location id — 422 INVALID_SCOPE_VALUE",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is INVALID_SCOPE_VALUE', function () { pm.expect(json.code).to.eql('INVALID_SCOPE_VALUE'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{scopedEmployeeId}}/scopes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{scopedEmployeeId}}",
+                "scopes"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scopeType\": \"LOCATION\",\n  \"scopeValue\": \"MG Road\",\n  \"effect\": \"INCLUDE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Add scope — LOCATION id that does not exist — 422 INVALID_SCOPE_VALUE",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is INVALID_SCOPE_VALUE', function () { pm.expect(json.code).to.eql('INVALID_SCOPE_VALUE'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{scopedEmployeeId}}/scopes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{scopedEmployeeId}}",
+                "scopes"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scopeType\": \"LOCATION\",\n  \"scopeValue\": \"999999\",\n  \"effect\": \"INCLUDE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Add scope — ASSIGNMENT other than OWN — 422 INVALID_SCOPE_VALUE",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is INVALID_SCOPE_VALUE', function () { pm.expect(json.code).to.eql('INVALID_SCOPE_VALUE'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{scopedEmployeeId}}/scopes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{scopedEmployeeId}}",
+                "scopes"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scopeType\": \"ASSIGNMENT\",\n  \"scopeValue\": \"ALL\",\n  \"effect\": \"INCLUDE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Change a scope's value — 422 SCOPE_TYPE_VALUE_IMMUTABLE",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is SCOPE_TYPE_VALUE_IMMUTABLE', function () { pm.expect(json.code).to.eql('SCOPE_TYPE_VALUE_IMMUTABLE'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/scopes/{{dataScopeId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "scopes",
+                "{{dataScopeId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scopeType\": \"LOCATION\",\n  \"scopeValue\": \"{{otherLocationId}}\",\n  \"effect\": \"INCLUDE\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -3967,6 +4801,242 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"subjectType\": \"EMPLOYEE\",\n  \"subjectId\": 1,\n  \"access\": \"READ\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Grant on a record that does not exist — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/acl/INQUIRY/999999",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "acl",
+                "INQUIRY",
+                "999999"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subjectType\": \"EMPLOYEE\",\n  \"subjectId\": {{employeeId_INSPECTOR}},\n  \"access\": \"READ\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Grant to an employee that does not exist — 422 ACL_SUBJECT_NOT_FOUND",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACL_SUBJECT_NOT_FOUND', function () { pm.expect(json.code).to.eql('ACL_SUBJECT_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/acl/INQUIRY/{{aclInquiryId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "acl",
+                "INQUIRY",
+                "{{aclInquiryId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subjectType\": \"EMPLOYEE\",\n  \"subjectId\": 999999,\n  \"access\": \"READ\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "ADMIN grants themselves WRITE — 403 SELF_MODIFICATION_FORBIDDEN",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('ADMIN');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is SELF_MODIFICATION_FORBIDDEN', function () { pm.expect(json.code).to.eql('SELF_MODIFICATION_FORBIDDEN'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/acl/INQUIRY/{{aclInquiryId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "acl",
+                "INQUIRY",
+                "{{aclInquiryId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_ADMIN}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subjectType\": \"EMPLOYEE\",\n  \"subjectId\": {{employeeId_ADMIN}},\n  \"access\": \"WRITE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "ADMIN grants the ADMIN role (their own) WRITE — 403 SELF_MODIFICATION_FORBIDDEN",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('ADMIN');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is SELF_MODIFICATION_FORBIDDEN', function () { pm.expect(json.code).to.eql('SELF_MODIFICATION_FORBIDDEN'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/acl/INQUIRY/{{aclInquiryId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "acl",
+                "INQUIRY",
+                "{{aclInquiryId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_ADMIN}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"subjectType\": \"ROLE\",\n  \"subjectId\": {{adminRoleId}},\n  \"access\": \"WRITE\"\n}",
               "options": {
                 "raw": {
                   "language": "json"

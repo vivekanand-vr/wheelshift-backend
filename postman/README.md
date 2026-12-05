@@ -126,19 +126,19 @@ Created ids are saved to environment variables (`carId`, `clientId`, `reservatio
 | 11 | Reservations | 87 | Car and motorcycle reservations (carId XOR motorcycleId: SINGLE_VEHICLE_REQUIRED / VEHICLE_REQUIRED), **reserve → cancel → reserve again**, RESERVATION_EXISTS, CAR/MOTORCYCLE_NOT_AVAILABLE, deposit, DEPOSIT_NOT_PAID, convert to sale, INVALID_EXPIRY_DATE, CLIENT_HAS_ACTIVE_RESERVATIONS, INVALID_CAR_STATUS, **data scope** |
 | 12 | Sales | 85 | Car and motorcycle sales, queries, revenue/commission/performance, CAR/MOTORCYCLE_ALREADY_SOLD, IMMUTABLE_VEHICLE, INVALID_SALE_DATE; **delete rules**: (a) delete → vehicle AVAILABLE and own SALE ledger row removed; (a2) earlier REPAIR doesn't block; (b) REFUND after the sale → 409 HAS_FINANCIAL_TRANSACTIONS; **data scope** |
 | 13 | Financial Transactions | 50 | CRUD, search/type/payment/date-range/totals/summary, INVALID_TRANSACTION_DATE, IMMUTABLE_TRANSACTION (auto SALE row), update = SUPER_ADMIN/FINANCE only |
-| 14 | Employees | 37 | CRUD, list/search/role/lookup/active/performance, status, duplicate email, SELF_STATUS_CHANGE_FORBIDDEN, EMPLOYEE_HAS_TASKS |
+| 14 | Employees | 39 | CRUD, list/search/role/lookup/active/performance, status, duplicate email, SELF_STATUS_CHANGE_FORBIDDEN, SUPER_ADMIN_PROTECTED (ADMIN editing/suspending the super admin), EMPLOYEE_HAS_TASKS |
 | 15 | Tasks | 35 | CRUD, search/board/overdue/statistics, assign, status workflow, INVALID_DUE_DATE, TASK_DONE_CANNOT_DELETE |
 | 16 | Events | 30 | CRUD, by employee/client/date range, upcoming/today/search, INVALID_END_TIME, MULTIPLE_VEHICLES |
 | 17 | Dashboard | 21 | Each role's dashboard and /me; wrong role → 403 |
 | 18 | Notifications | 57 | Events/jobs (admin), inbox /me (unread, stats, read, read-all, stream ticket), recipient views (self-or-admin, NOT_NOTIFICATION_RECIPIENT), preferences, templates |
-| 19 | RBAC | 92 | Roles (SYSTEM_ROLE_MODIFY/DELETE), permissions (PERMISSION_HAS_ROLES), employee roles, employee custom permissions, **Data scope setup** (LOCATION INCLUDE for the scoped test employee), **Resource ACL grants** (INSPECTOR gets READ/WRITE on one inquiry, then revoked), scope teardown |
+| 19 | RBAC | 113 | Roles and the permission catalog / matrix (read-only; removed create/edit endpoints → 405), employee roles (ROLE_ALREADY_ASSIGNED / ROLE_NOT_ASSIGNED), **Escalation guards** (ADMIN assigning SUPER_ADMIN/ADMIN → PRIVILEGED_ROLE_FORBIDDEN, self-assignment and own scopes → SELF_MODIFICATION_FORBIDDEN, touching the super admin → SUPER_ADMIN_PROTECTED), custom permission grants by code (UNKNOWN_PERMISSION), **Custom grant changes access** (INSPECTOR + `inquiries:read` → GET /inquiries 200 → revoke → 403), **Data scope setup** (LOCATION INCLUDE for the scoped test employee; INVALID_SCOPE_VALUE, SCOPE_TYPE_VALUE_IMMUTABLE), **Resource ACL grants** (INSPECTOR gets READ/WRITE on one inquiry, then revoked; unknown record/recipient, self-grant), scope teardown |
 | 20 | Audit Logs | 14 | All filters, bad enums, role access |
 | 21 | Files | 27 | Upload / batch upload (multipart), metadata, download, listings, batch metadata, archive/restore, soft/hard delete, statistics, cleanup, INVALID_FILE_SIGNATURE |
 | 22 | Meta | 6 | Enums, file types |
 | 23 | Lead Scoring | 15 | Single and batch scoring (works with or without the AI service: `aiAvailable`), batch size validation |
 | 24 | Recommendations | 14 | Similar cars/motorcycles (fallback `similaritiesAvailable=false`), 404 |
 
-**Total: 1010 requests.**
+**Total: 1033 requests.**
 
 ## Data used and side effects
 

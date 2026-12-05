@@ -917,6 +917,142 @@
           }
         },
         {
+          "name": "ADMIN suspends the SUPER_ADMIN — 403 SUPER_ADMIN_PROTECTED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('ADMIN');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is SUPER_ADMIN_PROTECTED', function () { pm.expect(json.code).to.eql('SUPER_ADMIN_PROTECTED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/employees/{{employeeId_SUPER_ADMIN}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "employees",
+                "{{employeeId_SUPER_ADMIN}}",
+                "status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_ADMIN}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"SUSPENDED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Only a SUPER_ADMIN may edit, re-password, change the status of or delete a SUPER_ADMIN's account."
+          }
+        },
+        {
+          "name": "ADMIN edits the SUPER_ADMIN's account — 403 SUPER_ADMIN_PROTECTED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('ADMIN');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is SUPER_ADMIN_PROTECTED', function () { pm.expect(json.code).to.eql('SUPER_ADMIN_PROTECTED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/employees/{{employeeId_SUPER_ADMIN}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "employees",
+                "{{employeeId_SUPER_ADMIN}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_ADMIN}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Rohan Kulkarni\",\n  \"email\": \"takeover.{{uniq}}@wheelshift.com\",\n  \"password\": \"Welcome@2026\",\n  \"phone\": \"+91-98450-61616\",\n  \"position\": \"Sales Executive\",\n  \"department\": \"Sales\",\n  \"joinDate\": \"{{today}}\",\n  \"status\": \"ACTIVE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
           "name": "Setup — assign a task to the employee — 201",
           "event": [
             {
