@@ -382,13 +382,18 @@ public class CarServiceImpl implements CarService {
     public InventoryStatisticsResponse getInventoryStatistics() {
         log.debug("Calculating inventory statistics");
 
+        Optional<LocationScope> scope = dataScopeFilter.locationRestriction();
         Map<String, Long> byStatus = new LinkedHashMap<>();
         for (CarStatus status : CarStatus.values()) {
-            byStatus.put(status.name(), carRepository.countByStatus(status));
+            byStatus.put(status.name(), scope
+                    .map(s -> carRepository.count(ScopeSpecifications.<Car>locationScope(s)
+                            .and((r, q, cb) -> cb.equal(r.get("status"), status))))
+                    .orElseGet(() -> carRepository.countByStatus(status)));
         }
 
         return InventoryStatisticsResponse.builder()
-                .totalCars(carRepository.count())
+                .totalCars(scope.map(s -> carRepository.count(ScopeSpecifications.<Car>locationScope(s)))
+                        .orElseGet(carRepository::count))
                 .availableCars(byStatus.get(CarStatus.AVAILABLE.name()))
                 .reservedCars(byStatus.get(CarStatus.RESERVED.name()))
                 .soldCars(byStatus.get(CarStatus.SOLD.name()))

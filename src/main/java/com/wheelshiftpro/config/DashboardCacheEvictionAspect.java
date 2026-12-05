@@ -31,14 +31,16 @@ public class DashboardCacheEvictionAspect {
     private final CacheInvalidationService cacheInvalidationService;
 
     @Pointcut("execution(public * com.wheelshiftpro.service.impl.*ServiceImpl.*(..))"
-            + " || execution(public * com.wheelshiftpro.service.impl.notifications.*ServiceImpl.*(..))")
+            + " || execution(public * com.wheelshiftpro.service.impl.notifications.*ServiceImpl.*(..))"
+            // scope, role and ACL changes alter what an employee's cached dashboard may show
+            + " || execution(public * com.wheelshiftpro.service.impl.rbac.*ServiceImpl.*(..))")
     void businessServices() {
     }
 
     @Pointcut("execution(* *.create*(..)) || execution(* *.update*(..)) || execution(* *.delete*(..))"
             + " || execution(* *.move*(..)) || execution(* *.assign*(..)) || execution(* *.cancel*(..))"
             + " || execution(* *.convert*(..)) || execution(* *.expire*(..)) || execution(* *.mark*(..))"
-            + " || execution(* *.increment*(..))")
+            + " || execution(* *.increment*(..)) || execution(* *.add*(..)) || execution(* *.remove*(..))")
     void writeMethods() {
     }
 

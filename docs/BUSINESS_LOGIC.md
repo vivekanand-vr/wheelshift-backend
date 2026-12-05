@@ -214,7 +214,7 @@ All business logic mirrors the car section (1.1–1.5) with the following differ
 | Status blocker on delete | `RESERVED`, `SOLD` | `RESERVED`, `SOLD` |
 | Movement record entity | `CarMovement` | `MotorcycleMovement` |
 | Reservations / sales | `carId`, `409 CAR_NOT_AVAILABLE` / `CAR_ALREADY_SOLD` | `motorcycleId`, `409 MOTORCYCLE_NOT_AVAILABLE` / `MOTORCYCLE_ALREADY_SOLD`; storage `currentMotorcycleCount` is maintained by V19 DB triggers, not the service |
-| Data scope / ACL | `LOCATION` scope and per-record ACLs apply | `LOCATION` scope applies; motorcycles are not an ACL resource type |
+| Data scope / ACL | `LOCATION` scope and per-record ACLs apply | `LOCATION` scope applies (also to counts, total value and average price); motorcycles are not an ACL resource type |
 | Statuses | `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE` | `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE`, `INSPECTION_PENDING`, `ON_HOLD`, `DAMAGED`, `TRANSFER_PENDING`, `EXPORTED` |
 | Manual status changes (`PUT /motorcycles/{id}/status {status}`) | `AVAILABLE` ⇄ `MAINTENANCE` | Any non-`RESERVED`/`SOLD` status; `RESERVED`/`SOLD` only via workflows |
 
@@ -614,7 +614,8 @@ IN_PROGRESS → CLOSED
 **Validations:**
 - ✅ **MUST** — Exactly one of `carId` / `motorcycleId` (`409 SINGLE_VEHICLE_REQUIRED` / `409 VEHICLE_REQUIRED`)
 - ✅ **MUST** — Vehicle must be `AVAILABLE` (status check; `409 CAR_NOT_AVAILABLE` / `409 MOTORCYCLE_NOT_AVAILABLE`)
-- ✅ **MUST** — Vehicle must not already have an active (`PENDING` / `CONFIRMED`) reservation (`409 RESERVATION_EXISTS`). A car that ever had a reservation cannot get a second one (DB unique constraint `uk_reservation_car`); this does not apply to motorcycles
+- ✅ **MUST** — Vehicle must not already have an active (`PENDING` / `CONFIRMED`) reservation (`409 RESERVATION_EXISTS`). Earlier `CANCELLED` / `EXPIRED` reservations do not block: a vehicle may have many reservations over time but only one active one (V27 removed the old `uk_reservation_car` unique index, so reserve → cancel/expire → reserve again works for cars as well as motorcycles)
+- ✅ **MUST** — A scoped employee may only reserve a vehicle and client within their data scope (`403 DATA_SCOPE_DENIED`)
 - ✅ **MUST** — `clientId` must reference a valid client
 - ✅ **MUST** — `expiryDate` must be in the future
 - ✅ **MUST** — `depositAmount` must be ≥ 0
@@ -721,7 +722,7 @@ IN_PROGRESS → CLOSED
 2. ✅ **Commission Calculation** — `totalCommission = salePrice × commissionRate / 100`; auto-calculated and stored on the `Sale`
 3. ✅ **Vehicle Status** — Vehicle status → `SOLD`
 4. ✅ **Client Purchase Count** — `client.totalPurchases` is incremented by 1; `client.lastPurchase` is set to today
-5. ✅ **Active Reservation** — If an active reservation exists for this vehicle, update its status to `CONFIRMED` (fulfilled)
+5. ✅ **Active Reservations** — Every active (`PENDING` / `CONFIRMED`) reservation of this vehicle is set to `CONFIRMED` (fulfilled); same for cars and motorcycles
 6. ✅ **Storage Location Count** — Vehicle is considered sold; for a car the service explicitly decrements `storageLocation.currentCarCount` by 1. For a motorcycle the service does not touch the count: `currentMotorcycleCount` is maintained by the V19 database triggers
 7. ⚠️ **Financial Transaction** — Automatically create a `FinancialTransaction` of type `SALE` with `amount = salePrice`, linked to the sale and to the vehicle (for a motorcycle: `vehicleType = MOTORCYCLE`, description "…motorcycle VIN: …")
 8. 🔔 **Notify Finance Team** — `SALE_COMPLETED` notification for recording and commission confirmation
@@ -760,10 +761,10 @@ IN_PROGRESS → CLOSED
 - ✅ **MUST** — Sale must exist
 - ⚠️ **SHOULD** — Deleting a sale should revert the vehicle status to `AVAILABLE`
 - ⚠️ **SHOULD** — Deleting a sale should decrement `client.totalPurchases`
-- ✅ **MUST** — Blocked if financial transactions exist for the vehicle (`409 HAS_FINANCIAL_TRANSACTIONS`); works for car and motorcycle sales alike. Note the sale's own `SALE` ledger row counts, so in practice a sale with its auto-created transaction cannot be deleted until that ledger entry no longer exists
+- ✅ **MUST** — Blocked (`409 HAS_FINANCIAL_TRANSACTIONS`) only if a non-`SALE` ledger row for the vehicle has a `transactionDate` on or after the sale's `saleDate` (e.g. a `REFUND` or `FEE` recorded after the sale). Earlier history (`PURCHASE`, `REPAIR`, a `DEPOSIT` before the sale) does not block. Works for car and motorcycle sales alike
 
 **Side Effects:**
-1. ✅ Sale is deleted
+1. ✅ Sale is deleted, together with the vehicle's `SALE` ledger row(s) auto-created for it. The reservations the sale fulfilled (left `CONFIRMED` by the sale) are set to `CANCELLED`, so the vehicle can be reserved again
 2. ✅ Vehicle status reverts to `AVAILABLE`
 3. ✅ `client.totalPurchases` is decremented
 4. 📝 **Audit Log** — Entry: `{actorId} deleted sale {saleId}` with justification required
@@ -1054,7 +1055,7 @@ The login / session response returns `permissions[]` as the **effective** set: r
 **Who can perform:** `SA`, `AD`
 
 **Side Effects:**
-1. ✅ `EmployeeDataScope` is persisted and takes effect on the employee's next request: `LOCATION` scopes filter vehicles and storage locations, `ASSIGNMENT` scopes filter inquiries and tasks (see Cross-Cutting Rules). `DEPARTMENT` scopes are stored but not yet consumed by any query
+1. ✅ `EmployeeDataScope` is persisted and takes effect on the employee's next request: `LOCATION`, `ASSIGNMENT` and `DEPARTMENT` scopes filter every module, including statistics, totals and dashboards (see Cross-Cutting Rules and [rbac/README.md §6](./rbac/README.md#6-data-scopes-by-module)). Dashboards are evicted after every scope change
 2. 🔔 **Notify Employee** — Their data visibility has been updated
 3. 📝 **Audit Log** — Entry: `{actorId} applied {scopeType} scope ({effect}) to employee {employeeId}`
 
@@ -1182,13 +1183,17 @@ These are the rules enforced by the services and advertised to clients through `
 - 🔒 Employees manage their own account via `PUT /auth/me/password` (`409 INVALID_CURRENT_PASSWORD` / `PASSWORD_UNCHANGED`) and `PUT /auth/me/profile` (name, phone, profile image). Email, position, roles and status are admin-only
 - ⚠️ **Known gap:** the JWT filter does not re-check employee status, and a password change does not revoke existing tokens — both take effect only when the token expires
 - 🔒 **Data scopes are enforced** (`DataScopeFilter`, `ScopeSpecifications`). `SUPER_ADMIN` and internal calls without an authenticated employee (schedulers) are never restricted. Semantics: no `INCLUDE` values for a scope type means unrestricted for that type, otherwise limited to the `INCLUDE` values; `EXCLUDE` values are always removed. Unparseable `LOCATION` values fail closed (restrict to nothing)
-  - **`LOCATION` scope** limits cars and motorcycles (list, search, by status / location / model, price range, recent, available, needing attention, by id / VIN / registration), storage-location detail and its vehicle lists. Vehicles with no location are hidden if any `INCLUDE` exists. Write guards deny update, delete, status change, move (source **and** target location) and create (target location) outside scope
-  - **`ASSIGNMENT` scope** (any `INCLUDE` entry, conventionally `OWN`) limits inquiries (list, search, by status / client, by id) and tasks (list, search, by employee / status / priority, overdue, board, statistics, by id) to records assigned to the employee; update / delete / status / assign / convert of others' records is denied
-  - Denials return **`403 DATA_SCOPE_DENIED`** ("This record is outside your data scope") via `ForbiddenException`
-  - **Not scoped (still unfiltered):** statistics and aggregate endpoints (inventory value, counts, inquiry statistics), dashboards, storage-location list, clients, sales, reservations, financial data, inspections, employees. `DEPARTMENT` scope exists in the data model but no business query uses it
-- 🔒 **Resource ACLs are enforced for the six `ResourceType`s** (cars, clients, inquiries, reservations, sales, transactions): `canReadResource` = ACL `READ`(+) **or** `<resource>:read`; `canWriteResource` = ACL `WRITE`(+) **or** `:write`; `canDeleteResource` = ACL `ADMIN` **or** `:delete`. Levels are ordered `READ < WRITE < ADMIN` and a higher grant satisfies lower ones. Controllers OR an ACL grant onto the role check for `GET /{id}` (inquiries, reservations, sales, transactions; cars and clients are already open) and `PUT /{id}` (all six) via `@recordAccess`; delete stays role-only. A `READ` grant on a specific car or inquiry also lets the employee see it outside their data scope. Motorcycle and task records are not ACL resource types
+  - Scopes apply in **every module**, and all restrictions that apply to a module are combined with AND. The full module table is in [rbac/README.md §6](./rbac/README.md#6-data-scopes-by-module)
+  - **`LOCATION` scope** follows the vehicle's storage location: cars and motorcycles (incl. inventory statistics, motorcycle counts / value / average price), storage locations themselves (list, available, detail, capacity, vehicles at location), car and motorcycle inspections, inquiries, sales, reservations, financial transactions and events. Records with no vehicle (an inquiry, ledger row or event without a vehicle) are not location-bound. A vehicle with no location is hidden if any `INCLUDE` exists but visible under `EXCLUDE`-only scopes. Write guards deny update, delete, status change, move (source **and** target location) and create (target location) outside scope
+  - **`ASSIGNMENT` scope** (any `INCLUDE` entry, conventionally `OWN`) limits owned records to the employee's own: inquiries (assigned employee), tasks (assignee), sales (selling employee), events (attendee). Clients are limited to "my clients" — a client with an inquiry assigned to me or a sale by me, plus new clients with no inquiry and no sale yet — and reservations to those of my clients
+  - **`DEPARTMENT` scope** (department names, case-insensitive) limits the same owned records to owners in the listed departments, clients and reservations to my departments' clients, and the employee directory to those departments (an employee always sees themselves). `EXCLUDE` wins; an owner without a department passes only when there are no `INCLUDE` entries
+  - Statistics, totals (revenue, commission, ledger totals, financial summary) and all dashboards are computed from the scoped data
+  - Denials return **`403 DATA_SCOPE_DENIED`** ("This record is outside your data scope") via `ForbiddenException` for by-id reads / updates / deletes and for creating a sale, reservation, inspection or ledger row on a vehicle outside the scope. An ACL `READ` grant on the record overrides it for cars, clients, inquiries, reservations, sales and transactions
+  - Uniqueness checks (VIN, registration) are deliberately not scoped
+- 🔒 **Resource ACLs are enforced for the six `ResourceType`s** (cars, clients, inquiries, reservations, sales, transactions): `canReadResource` = ACL `READ`(+) **or** `<resource>:read`; `canWriteResource` = ACL `WRITE`(+) **or** `:write`; `canDeleteResource` = ACL `ADMIN` **or** `:delete`. Levels are ordered `READ < WRITE < ADMIN` and a higher grant satisfies lower ones. Controllers OR an ACL grant onto the role check for `GET /{id}` (inquiries, reservations, sales, transactions; cars and clients are already open) and `PUT /{id}` (all six) via `@recordAccess`; delete stays role-only. A `READ` grant on a specific record of these types also lets the employee see it outside their data scope. Motorcycle and task records are not ACL resource types
 - 🔒 Custom per-employee permissions are loaded as Spring authorities, so `hasAuthority('reports:export')` honours them
 - 🔒 `SUPER_ADMIN` bypasses all role and scope checks
+- ⚠️ **Known gap (security):** any `ADMIN` can assign the `SUPER_ADMIN` role, including to themselves, and can edit their own data scopes (`EmployeeRoleController` / `RoleServiceImpl.assignRoleToEmployee` have no guard)
 
 ---
 
@@ -1210,7 +1215,7 @@ These are the rules enforced by the services and advertised to clients through `
 
 ### Cache Invalidation
 
-Caches must be invalidated on any write that affects the cached data. *In the current code `@Cacheable` is applied only to the dashboard endpoints (`DashboardServiceImpl`, including `/dashboard/me`). `DashboardCacheEvictionAspect` clears all five dashboard caches after any successful write-style service method (create*, update*, delete*, move*, assign*, cancel*, convert*, expire*, mark*, increment*) once the transaction commits; the 5-minute TTL is only the fallback. The other keys below describe the intended scheme and are not wired.*
+Caches must be invalidated on any write that affects the cached data. *In the current code `@Cacheable` is applied only to the dashboard endpoints (`DashboardServiceImpl`, including `/dashboard/me`). Dashboards are cached per employee (they are data-scoped). `DashboardCacheEvictionAspect` clears all five dashboard caches after any successful write-style service method (create*, update*, delete*, move*, assign*, cancel*, convert*, expire*, mark*, increment*, add*, remove*), including every write in `service.impl.rbac` (scope, role, permission and ACL changes), once the transaction commits; the 5-minute TTL is only the fallback. The other keys below describe the intended scheme and are not wired.*
 
 | Cache Key Pattern | Invalidated When |
 |-------------------|-----------------|
@@ -1218,7 +1223,7 @@ Caches must be invalidated on any write that affects the cached data. *In the cu
 | `cars:detail:{id}` | Car updated, status changed, moved |
 | `motorcycles:list:*` | Motorcycle created, updated, deleted |
 | `location:{id}:count` | Vehicle added/moved/sold at that location |
-| `dashboard:*` | Any write-style service call (evicted by `DashboardCacheEvictionAspect`; implemented) |
+| `dashboard:*` | Any write-style service call, including data-scope, role, permission and ACL changes (evicted by `DashboardCacheEvictionAspect`; implemented) |
 | `employee:{id}:permissions` | Role or permission change |
 
 ---
@@ -1245,7 +1250,7 @@ Caches must be invalidated on any write that affects the cached data. *In the cu
 - ✅ Registration numbers are unique per vehicle type
 - ✅ Employee email is globally unique
 - ✅ Client email is globally unique
-- ✅ Only one active reservation per vehicle at any time (unique constraint on `car_id` in `reservations`)
+- ✅ Only one active (`PENDING` / `CONFIRMED`) reservation per vehicle at any time (enforced by `ReservationServiceImpl`; `reservations.car_id` is no longer unique since V27, so a vehicle can have many reservations over time)
 - ✅ Only one sale per vehicle (unique constraint on `car_id` in `sales`)
 - ✅ Storage location name is globally unique
 

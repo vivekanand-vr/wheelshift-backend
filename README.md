@@ -112,7 +112,7 @@ Never hardcode secrets in `application.properties` or any committed file. In pro
 | Language | Java 17 |
 | Build | Maven 3.9+, JaCoCo, OWASP dependency-check |
 | Database | MySQL 8.0 |
-| ORM / Schema | Spring Data JPA (Hibernate) + Flyway (V1–V26) |
+| ORM / Schema | Spring Data JPA (Hibernate) + Flyway (V1–V27) |
 | Mapping | MapStruct 1.5.5 + Lombok |
 | JSON | Jackson 3 (API) with a UTC `…Z` date-time contract |
 | Security | Spring Security 7, JWT (JJWT 0.12), method security on every endpoint |
@@ -157,13 +157,13 @@ Never hardcode secrets in `application.properties` or any committed file. In pro
 - Full contract: [docs/FRONTEND_IMPLEMENTATION_PLAN.md](docs/FRONTEND_IMPLEMENTATION_PLAN.md) §3
 
 ### Role-based dashboards
-Five dashboards — Admin, Sales, Inspector, Finance, Store Manager — and `GET /dashboard/me`, which returns the right one for the signed-in user.
+Five dashboards — Admin, Sales, Inspector, Finance, Store Manager — and `GET /dashboard/me`, which returns the right one for the signed-in user. Every widget respects the employee's data scopes; dashboards are cached per employee.
 
 ### Security & RBAC
 - 6 built-in roles: `SUPER_ADMIN`, `ADMIN`, `SALES`, `STORE_MANAGER`, `INSPECTOR`, `FINANCE`
 - `resource:action` permissions and custom per-employee permissions (both are Spring authorities)
-- **Data scopes** enforced in queries: LOCATION for cars and motorcycles, ASSIGNMENT for inquiries and tasks (include/exclude, fail-closed); **record ACLs** grant access to a single car, client, inquiry, reservation, sale or transaction
-- Endpoint access itself is decided by role (`@PreAuthorize` on every method); aggregates, dashboards, clients, sales and finance are not yet data-scoped
+- **Data scopes** enforced in every module, in the query (lists, totals, statistics, dashboards) and on by-id calls: LOCATION by the vehicle's storage location, ASSIGNMENT by owner ("my" inquiries, tasks, sales, events, clients, reservations), DEPARTMENT by the owner's department (include/exclude, fail-closed) — see [docs/rbac/README.md](docs/rbac/README.md) §6; **record ACLs** grant access to a single car, client, inquiry, reservation, sale or transaction
+- Endpoint access itself is decided by role (`@PreAuthorize` on every method); data scopes then narrow what each employee sees
 - Stateless JWT; login never reveals whether an email exists; self-service password and profile updates
 - Audit log for every write (REGULAR / HIGH / CRITICAL)
 
@@ -255,6 +255,7 @@ Schema is managed by **Flyway**; migrations run automatically on startup.
 | V24 | Financial transaction `car_id` nullable (motorcycle-only entries) |
 | V25 | Sale `car_id` nullable (motorcycle sales) |
 | V26 | Event client, attendees (`event_attendees`), location, notes |
+| V27 | Allow repeat reservations per car (drop unique `uk_reservation_car`) |
 
 Migration files: `src/main/resources/db/migration/`. Manual rollback scripts: `src/main/resources/db/rollbacks/`.
 
@@ -284,13 +285,23 @@ mvn flyway:migrate -Dflyway.url=jdbc:mysql://other-host:3306/wheelshift_db
 
 ```bash
 mvn clean install                       # compile → test → coverage → architecture rules
-mvn test                                # tests only (566 tests)
+mvn test                                # tests only (648 tests)
 mvn install -DskipTests                 # fast iteration
 mvn test -Dtest=ArchitectureRulesTest   # architecture rules only
 mvn test jacoco:report                  # coverage report → target/site/jacoco/index.html
 ```
 
-Unit tests use JUnit 5 and Mockito; HTTP-level behaviour uses standalone MockMvc. `ArchitectureRulesTest` (ArchUnit) enforces the layered architecture on every build — a failure is a build failure; fix the architecture, never skip the test.
+Unit tests use JUnit 5 and Mockito; HTTP-level behaviour uses standalone MockMvc; `ScopeSpecificationsJpaTest` runs the data-scope specifications against an in-memory H2 database. `ArchitectureRulesTest` (ArchUnit) enforces the layered architecture on every build — a failure is a build failure; fix the architecture, never skip the test.
+
+### Testing with Postman
+
+`postman/` holds one collection per API module (24 in total, `01-auth` … `24-recommendations`), a shared `wheelshift-local` environment and the fixtures they use. Each collection logs in, creates its own data, runs its scenarios and cleans up, so it can run on its own in Postman or with Newman:
+
+```bash
+newman run postman/collections/02-storage-locations.postman_collection.json -e postman/environments/wheelshift-local.postman_environment.json
+```
+
+See [postman/README.md](postman/README.md) for import steps and the full Newman loop.
 
 ---
 
@@ -299,7 +310,7 @@ Unit tests use JUnit 5 and Mockito; HTTP-level behaviour uses standalone MockMvc
 | Module | Status |
 |--------|--------|
 | Core business APIs | ✅ Complete |
-| RBAC (roles, permissions, custom permissions, data scopes, ACLs) | ✅ Complete — scopes cover vehicles, inquiries, tasks; aggregates not scoped yet |
+| RBAC (roles, permissions, custom permissions, data scopes, ACLs) | ✅ Complete — data scopes enforced in every module and dashboard; ⚠️ an ADMIN can still grant `SUPER_ADMIN` (see known gaps) |
 | Method security on every endpoint | ✅ Complete |
 | Unified API contract (envelope, paging/sorting, JSON actions, allowedActions) | ✅ Complete |
 | Notification system (Kafka, delivery rules, SSE with ticket auth) | ✅ Complete |
@@ -309,16 +320,17 @@ Unit tests use JUnit 5 and Mockito; HTTP-level behaviour uses standalone MockMvc
 | Self-service account (password, profile) | ✅ Complete |
 | Audit logging | ✅ Complete |
 | AI recommendations & lead scoring | ✅ Complete |
-| Database migrations (V26) | ✅ Complete |
+| Database migrations (V27) | ✅ Complete |
 | Docker setup | ✅ Complete |
 | Observability (Actuator, Prometheus, X-Request-Id) | ✅ Complete |
 | Distributed scheduling (ShedLock) | ✅ Complete |
 | OpenAPI export | ✅ Script; Maven profile not yet run in CI |
-| Unit tests | 🔄 In progress (566 passing) |
+| Unit tests | 🔄 In progress (648 passing) |
+| Postman collections (24 modules, Newman-ready) | ✅ See [postman/README.md](postman/README.md) |
 | Integration tests (Testcontainers) | 📋 Planned |
 | End-to-end tests (REST Assured) | 📋 Planned |
 
-Known gaps (data-scope coverage of aggregates/dashboards/clients/sales, task transition enforcement, token revocation, VIN search filter, ledger payment-method filter, inspection queue stub) are tracked in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md#known-gaps).
+Known gaps (**security:** any ADMIN can assign the SUPER_ADMIN role, including to themselves, and edit their own data scopes; ACL grants only widen GET/PUT by id; task transition enforcement; token revocation; VIN search filter; ledger payment-method and by-sale queries fail; inspection queue stub; create-time VIN/year/price validation) are tracked in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md#known-gaps).
 
 ---
 
@@ -340,5 +352,7 @@ Known gaps (data-scope coverage of aggregates/dashboards/clients/sales, task tra
 | [docs/features/notifications/README.md](docs/features/notifications/README.md) | Notification system and SSE |
 | [docs/features/dashboard/README.md](docs/features/dashboard/README.md) | Dashboards |
 | [docs/features/tasks/README.md](docs/features/tasks/README.md) | Task management and Kanban board |
+| [docs/CLIENT_ONBOARDING_AND_MULTI_TENANCY_PLAN.md](docs/CLIENT_ONBOARDING_AND_MULTI_TENANCY_PLAN.md) | Proposal: onboarding dealerships and multi-tenancy (not built yet) |
+| [postman/README.md](postman/README.md) | Postman collections (one per module) and environment; running them with Newman |
 
 Diagrams live in `docs/images/` (PNG). Their Graphviz sources are in `docs/images/src/*.dot`; see [docs/images/README.md](docs/images/README.md) to regenerate them.

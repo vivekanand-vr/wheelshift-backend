@@ -13,7 +13,7 @@
 | `RedisConfig` cache manager, 26 regions with TTLs | ✅ Implemented |
 | `@Cacheable` on the 5 role dashboards (`DashboardServiceImpl`) | ✅ Implemented |
 | `@Cacheable`/`@CacheEvict`/`@CachePut`/`@Caching` on any other service | ⏳ Not yet wired (regions configured, unused) |
-| Dashboard invalidation on writes (`DashboardCacheEvictionAspect` → `invalidateDashboards()`) | ✅ Implemented — after any successful `create*`/`update*`/`delete*`/`move*`/`assign*`/`cancel*`/`convert*`/`expire*`/`mark*`/`increment*` service method, post-commit; 5-min TTL is only the fallback |
+| Dashboard invalidation on writes (`DashboardCacheEvictionAspect` → `invalidateDashboards()`) | ✅ Implemented — after any successful `create*`/`update*`/`delete*`/`move*`/`assign*`/`cancel*`/`convert*`/`expire*`/`mark*`/`increment*`/`add*`/`remove*` service method (business, notification and `service.impl.rbac` services, so scope/role/ACL changes also clear dashboards), post-commit; 5-min TTL is only the fallback |
 | Other `CacheInvalidationService` helpers called from write paths | ⏳ Not wired — only `RoleServiceImpl` calls `evictCache("employeePermissions", id)` |
 | `GET /dashboard/me` served from cache | ✅ Yes — it calls the cached methods through the Spring proxy (`@Lazy` self), sharing the role endpoints' cache |
 | SSE tickets in Redis (`sse:ticket:*`, 60 s, GETDEL) | ✅ Implemented |

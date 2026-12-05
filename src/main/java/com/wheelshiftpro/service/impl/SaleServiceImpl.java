@@ -11,6 +11,7 @@ import com.wheelshiftpro.entity.Car;
 import com.wheelshiftpro.entity.Client;
 import com.wheelshiftpro.entity.Employee;
 import com.wheelshiftpro.entity.FinancialTransaction;
+import com.wheelshiftpro.entity.Reservation;
 import com.wheelshiftpro.entity.Sale;
 import com.wheelshiftpro.entity.StorageLocation;
 import com.wheelshiftpro.enums.AuditCategory;
@@ -18,6 +19,11 @@ import com.wheelshiftpro.enums.AuditLevel;
 import com.wheelshiftpro.enums.CarStatus;
 import com.wheelshiftpro.enums.ReservationStatus;
 import com.wheelshiftpro.enums.TransactionType;
+import com.wheelshiftpro.enums.rbac.ResourceType;
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
+import com.wheelshiftpro.service.rbac.ScopeContext;
+import com.wheelshiftpro.utils.ScopeSpecifications;
+import org.springframework.data.jpa.domain.Specification;
 import com.wheelshiftpro.exception.BusinessException;
 import com.wheelshiftpro.exception.ResourceNotFoundException;
 import com.wheelshiftpro.mapper.SaleMapper;
@@ -39,6 +45,10 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.Map;
 
 @Service
@@ -61,6 +71,7 @@ public class SaleServiceImpl implements SaleService {
     private final SaleMapper saleMapper;
     private final ClientService clientService;
     private final AuditService auditService;
+    private final DataScopeFilter dataScopeFilter;
 
     @Override
     public SaleResponse createSale(SaleRequest request) {
@@ -118,6 +129,9 @@ public class SaleServiceImpl implements SaleService {
             sale.setVehicleType(VehicleType.CAR);
         }
 
+        // A scoped employee may only record sales they will be able to see
+        assertSaleInScope(sale);
+
         // Calculate commission
         sale.calculateCommission();
 
@@ -150,8 +164,8 @@ public class SaleServiceImpl implements SaleService {
             }
 
             // If there's an active reservation, mark it as converted/fulfilled
-            reservationRepository.findByCarId(car.getId())
-                    .ifPresent(reservation -> {
+            reservationRepository.findByCarIdAndStatusIn(car.getId(), ACTIVE_RESERVATION_STATUSES)
+                    .forEach(reservation -> {
                         reservation.setStatus(ReservationStatus.CONFIRMED);
                         reservationRepository.save(reservation);
                     });
@@ -190,6 +204,7 @@ public class SaleServiceImpl implements SaleService {
 
         Sale sale = saleRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Sale", "id", id));
+        assertSaleInScope(sale);
 
         // Prevent changing the car/motorcycle after sale is created
         if (request.getCarId() != null
@@ -225,6 +240,7 @@ public class SaleServiceImpl implements SaleService {
 
         Sale sale = saleRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Sale", "id", id));
+        assertSaleInScope(sale);
 
         return saleMapper.toResponse(sale);
     }
@@ -236,6 +252,7 @@ public class SaleServiceImpl implements SaleService {
 
         Sale sale = saleRepository.findByCarId(carId)
                 .orElseThrow(() -> new ResourceNotFoundException("Sale", "carId", carId));
+        assertSaleInScope(sale);
 
         return saleMapper.toResponse(sale);
     }
@@ -246,7 +263,7 @@ public class SaleServiceImpl implements SaleService {
         log.debug("Fetching all sales - page: {}, size: {}", page, size);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("saleDate").descending());
-        Page<Sale> salesPage = saleRepository.findAll(pageable);
+        Page<Sale> salesPage = page(ScopeSpecifications.all(), pageable, () -> saleRepository.findAll(pageable));
 
         return buildPageResponse(salesPage);
     }
@@ -260,26 +277,49 @@ public class SaleServiceImpl implements SaleService {
 
         boolean motorcycleSale = sale.getMotorcycle() != null;
 
-        // Block if financial transactions exist
+        // Block if money was recorded against the vehicle after the sale (refunds, fees, ...). The sale's
+        // own SALE ledger row is removed with it; earlier history (purchase, repairs, deposit) stays.
+        LocalDateTime since = sale.getSaleDate() != null ? sale.getSaleDate() : LocalDateTime.MIN;
+        List<FinancialTransaction> ownSaleRows;
         if (motorcycleSale) {
-            if (financialTransactionRepository.existsByMotorcycleId(sale.getMotorcycle().getId())) {
+            Long motorcycleId = sale.getMotorcycle().getId();
+            if (financialTransactionRepository.existsPostSaleActivityForMotorcycle(motorcycleId, since)) {
                 throw new BusinessException(
-                        "Cannot delete sale: financial transactions exist for this motorcycle", "HAS_FINANCIAL_TRANSACTIONS");
+                        "Cannot delete sale: financial transactions were recorded for this motorcycle after the sale",
+                        "HAS_FINANCIAL_TRANSACTIONS");
             }
-        } else if (financialTransactionRepository.existsBySaleCarId(sale.getCar().getId())) {
-            throw new BusinessException("Cannot delete sale: financial transactions exist for this car", "HAS_FINANCIAL_TRANSACTIONS");
+            ownSaleRows = financialTransactionRepository.findByMotorcycleIdAndTransactionType(motorcycleId, TransactionType.SALE);
+        } else {
+            Long carId = sale.getCar().getId();
+            if (financialTransactionRepository.existsPostSaleActivityForCar(carId, since)) {
+                throw new BusinessException(
+                        "Cannot delete sale: financial transactions were recorded for this car after the sale",
+                        "HAS_FINANCIAL_TRANSACTIONS");
+            }
+            ownSaleRows = financialTransactionRepository.findByCarIdAndTransactionType(carId, TransactionType.SALE);
+        }
+        if (!ownSaleRows.isEmpty()) {
+            financialTransactionRepository.deleteAll(ownSaleRows);
         }
 
-        // Revert vehicle status
+        // Revert vehicle status. The reservations the sale fulfilled are still CONFIRMED (= active);
+        // cancel them, or they would block reserving the vehicle again (RESERVATION_EXISTS).
+        List<Reservation> consumed;
         if (motorcycleSale) {
             Motorcycle motorcycle = sale.getMotorcycle();
             motorcycle.setStatus(MotorcycleStatus.AVAILABLE);
             motorcycleRepository.save(motorcycle);
+            consumed = reservationRepository.findByMotorcycleIdAndStatusIn(motorcycle.getId(), ACTIVE_RESERVATION_STATUSES);
         } else {
             Car car = sale.getCar();
             car.setStatus(CarStatus.AVAILABLE);
             carRepository.save(car);
+            consumed = reservationRepository.findByCarIdAndStatusIn(car.getId(), ACTIVE_RESERVATION_STATUSES);
         }
+        consumed.forEach(reservation -> {
+            reservation.setStatus(ReservationStatus.CANCELLED);
+            reservationRepository.save(reservation);
+        });
 
         // Decrement client purchase count
         Client client = sale.getClient();
@@ -305,7 +345,8 @@ public class SaleServiceImpl implements SaleService {
         }
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("saleDate").descending());
-        Page<Sale> salesPage = saleRepository.findByClientId(clientId, pageable);
+        Page<Sale> salesPage = page((r, q, cb) -> cb.equal(r.get("client").get("id"), clientId), pageable,
+                () -> saleRepository.findByClientId(clientId, pageable));
 
         return buildPageResponse(salesPage);
     }
@@ -320,7 +361,8 @@ public class SaleServiceImpl implements SaleService {
         }
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("saleDate").descending());
-        Page<Sale> salesPage = saleRepository.findByEmployeeId(employeeId, pageable);
+        Page<Sale> salesPage = page((r, q, cb) -> cb.equal(r.get("employee").get("id"), employeeId), pageable,
+                () -> saleRepository.findByEmployeeId(employeeId, pageable));
 
         return buildPageResponse(salesPage);
     }
@@ -331,7 +373,8 @@ public class SaleServiceImpl implements SaleService {
         log.debug("Fetching sales between {} and {}", startDate, endDate);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("saleDate").descending());
-        Page<Sale> salesPage = saleRepository.findBySaleDateBetween(startDate, endDate, pageable);
+        Page<Sale> salesPage = page(saleDateBetween(startDate, endDate), pageable,
+                () -> saleRepository.findBySaleDateBetween(startDate, endDate, pageable));
 
         return buildPageResponse(salesPage);
     }
@@ -341,6 +384,10 @@ public class SaleServiceImpl implements SaleService {
     public BigDecimal calculateTotalRevenue(LocalDateTime startDate, LocalDateTime endDate) {
         log.debug("Calculating total revenue between {} and {}", startDate, endDate);
 
+        Optional<ScopeContext> scope = dataScopeFilter.restriction();
+        if (scope.isPresent()) {
+            return sumScoped(scope.get(), startDate, endDate, Sale::getSalePrice);
+        }
         BigDecimal total = saleRepository.calculateTotalRevenue(startDate, endDate);
         return total != null ? total : BigDecimal.ZERO;
     }
@@ -350,8 +397,43 @@ public class SaleServiceImpl implements SaleService {
     public BigDecimal calculateTotalCommission(LocalDateTime startDate, LocalDateTime endDate) {
         log.debug("Calculating total commission between {} and {}", startDate, endDate);
 
+        Optional<ScopeContext> scope = dataScopeFilter.restriction();
+        if (scope.isPresent()) {
+            return sumScoped(scope.get(), startDate, endDate, Sale::getTotalCommission);
+        }
         BigDecimal total = saleRepository.calculateTotalCommission(startDate, endDate);
         return total != null ? total : BigDecimal.ZERO;
+    }
+
+    // ---- data scope ----
+
+    /** Sales follow the vehicle's location and the selling employee (ASSIGNMENT / DEPARTMENT). */
+    static Specification<Sale> scopeSpec(ScopeContext scope) {
+        return ScopeSpecifications.<Sale>vehicleLocation(scope, "car", "motorcycle")
+                .and(ScopeSpecifications.owner(scope, "employee"));
+    }
+
+    private void assertSaleInScope(Sale sale) {
+        dataScopeFilter.check(scope -> scope.allowsVehicle(sale.getCar(), sale.getMotorcycle())
+                && scope.allowsOwner(sale.getEmployee()), ResourceType.SALE, sale.getId());
+    }
+
+    private Page<Sale> page(Specification<Sale> criteria, Pageable pageable, Supplier<Page<Sale>> unrestricted) {
+        return dataScopeFilter.restriction()
+                .map(scope -> saleRepository.findAll(criteria.and(scopeSpec(scope)), pageable))
+                .orElseGet(unrestricted);
+    }
+
+    private static Specification<Sale> saleDateBetween(LocalDateTime startDate, LocalDateTime endDate) {
+        return (r, q, cb) -> cb.between(r.get("saleDate"), startDate, endDate);
+    }
+
+    private BigDecimal sumScoped(ScopeContext scope, LocalDateTime startDate, LocalDateTime endDate,
+                                 Function<Sale, BigDecimal> amount) {
+        return saleRepository.findAll(saleDateBetween(startDate, endDate).and(scopeSpec(scope))).stream()
+                .map(amount)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
 

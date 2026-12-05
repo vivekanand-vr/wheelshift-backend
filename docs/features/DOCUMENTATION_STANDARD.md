@@ -412,7 +412,7 @@ Security considerations.
 
 - **Authentication** - Required for all endpoints
 - **RBAC Applied** - Role-based access control enforced
-- **Data Scopes** - Users see data within their scope (enforced for vehicles, storage locations, inquiries and tasks; say explicitly when an endpoint or dashboard is not scoped)
+- **Data Scopes** - Users see data within their scope (enforced in every module, including statistics and dashboards; state which scope types the module applies, per the table in docs/rbac/README.md §6)
 ```
 
 ---

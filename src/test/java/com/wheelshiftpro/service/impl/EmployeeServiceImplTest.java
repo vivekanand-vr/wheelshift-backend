@@ -50,6 +50,9 @@ class EmployeeServiceImplTest {
     @Mock PasswordEncoder passwordEncoder;
     @Mock AuditService auditService;
 
+    @Mock
+    private com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
+
     @InjectMocks
     EmployeeServiceImpl employeeService;
 

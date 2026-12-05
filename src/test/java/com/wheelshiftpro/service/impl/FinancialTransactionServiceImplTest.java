@@ -61,6 +61,9 @@ class FinancialTransactionServiceImplTest {
     @Mock
     private AuditService auditService;
 
+    @Mock
+    private com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
+
     @InjectMocks
     private FinancialTransactionServiceImpl financialTransactionService;
 

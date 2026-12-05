@@ -73,6 +73,9 @@ class ReservationServiceImplTest {
     @Mock
     private SaleService saleService;
 
+    @Mock
+    private com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
+
     @InjectMocks
     private ReservationServiceImpl reservationService;
 
@@ -122,7 +125,7 @@ class ReservationServiceImplTest {
             setUpAuthenticatedEmployee(1L);
             when(carRepository.findById(1L)).thenReturn(Optional.of(car));
             when(clientRepository.findById(1L)).thenReturn(Optional.of(client));
-            when(reservationRepository.existsByCarId(1L)).thenReturn(false);
+            when(reservationRepository.existsByCarIdAndStatusIn(eq(1L), anyCollection())).thenReturn(false);
             when(reservationMapper.toEntity(request)).thenReturn(reservation);
             when(carRepository.save(car)).thenReturn(car);
             when(reservationRepository.save(any(Reservation.class))).thenReturn(reservation);
@@ -195,7 +198,7 @@ class ReservationServiceImplTest {
         void duplicateReservation_throws() {
             when(carRepository.findById(1L)).thenReturn(Optional.of(car));
             when(clientRepository.findById(1L)).thenReturn(Optional.of(client));
-            when(reservationRepository.existsByCarId(1L)).thenReturn(true);
+            when(reservationRepository.existsByCarIdAndStatusIn(eq(1L), anyCollection())).thenReturn(true);
 
             assertThatThrownBy(() -> reservationService.createReservation(request))
                     .isInstanceOf(BusinessException.class)
@@ -208,7 +211,7 @@ class ReservationServiceImplTest {
             setUpAuthenticatedEmployee(1L);
             when(carRepository.findById(1L)).thenReturn(Optional.of(car));
             when(clientRepository.findById(1L)).thenReturn(Optional.of(client));
-            when(reservationRepository.existsByCarId(1L)).thenReturn(false);
+            when(reservationRepository.existsByCarIdAndStatusIn(eq(1L), anyCollection())).thenReturn(false);
             when(reservationMapper.toEntity(request)).thenReturn(new Reservation());
             when(carRepository.save(car)).thenReturn(car);
             when(reservationRepository.save(any(Reservation.class))).thenAnswer(invocation -> invocation.getArgument(0));

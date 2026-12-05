@@ -31,10 +31,26 @@ public interface FinancialTransactionRepository extends JpaRepository<FinancialT
     boolean existsByMotorcycleId(Long motorcycleId);
 
     /**
-     * Check if any transaction is linked to the given sale (via car).
+     * Ledger rows for a car that would block deleting its sale: anything other than the sale's own
+     * SALE row recorded on or after the sale date (refunds, fees, later deposits).
      */
-    @Query("SELECT CASE WHEN COUNT(ft) > 0 THEN true ELSE false END FROM FinancialTransaction ft WHERE ft.car.id = :carId")
-    boolean existsBySaleCarId(@Param("carId") Long carId);
+    @Query("SELECT CASE WHEN COUNT(ft) > 0 THEN true ELSE false END FROM FinancialTransaction ft "
+            + "WHERE ft.car.id = :carId AND ft.transactionType <> com.wheelshiftpro.enums.TransactionType.SALE "
+            + "AND ft.transactionDate >= :since")
+    boolean existsPostSaleActivityForCar(@Param("carId") Long carId, @Param("since") LocalDateTime since);
+
+    /**
+     * Motorcycle counterpart of {@link #existsPostSaleActivityForCar}.
+     */
+    @Query("SELECT CASE WHEN COUNT(ft) > 0 THEN true ELSE false END FROM FinancialTransaction ft "
+            + "WHERE ft.motorcycle.id = :motorcycleId AND ft.transactionType <> com.wheelshiftpro.enums.TransactionType.SALE "
+            + "AND ft.transactionDate >= :since")
+    boolean existsPostSaleActivityForMotorcycle(@Param("motorcycleId") Long motorcycleId, @Param("since") LocalDateTime since);
+
+    /**
+     * Find transactions by motorcycle and type.
+     */
+    List<FinancialTransaction> findByMotorcycleIdAndTransactionType(Long motorcycleId, TransactionType type);
 
     /**
      * Find transactions by car.

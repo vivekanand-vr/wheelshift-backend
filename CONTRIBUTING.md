@@ -256,7 +256,7 @@ wheelshift-backend/
 │   │       ├── application-test.properties     ← test profile
 │   │       ├── logback-spring.xml              ← logging config
 │   │       ├── db/
-│   │       │   ├── migration/   ← V{n}__{Description}.sql  (Flyway-managed; latest V26)
+│   │       │   ├── migration/   ← V{n}__{Description}.sql  (Flyway-managed; latest V27)
 │   │       │   └── rollbacks/   ← rollback_V{n}.sql        (manual, documented)
 │   │       ├── META-INF/
 │   │       │   └── additional-spring-configuration-metadata.json
@@ -425,7 +425,7 @@ The checklist below uses a hypothetical **`ServiceRecord`** feature as the runni
 Create the next versioned script in `src/main/resources/db/migration/`:
 
 ```sql
--- File: V27__Add_Service_Records_Table.sql   (latest existing migration is V26)
+-- File: V28__Add_Service_Records_Table.sql   (latest existing migration is V27)
 CREATE TABLE service_records (
     id             BIGINT       NOT NULL AUTO_INCREMENT,
     car_id         BIGINT       NOT NULL,
@@ -445,7 +445,7 @@ Rules:
 - File name: `V{next_number}__{Description_In_Title_Case}.sql` (double underscore)
 - **Never modify** an existing migration — create a new one instead
 - Always include `created_at` / `updated_at` columns if the entity will extend `BaseEntity`
-- Add a matching rollback in `db/rollbacks/rollback_V27.sql`
+- Add a matching rollback in `db/rollbacks/rollback_V28.sql`
 - `DATETIME` columns hold **UTC** (JVM TZ and `hibernate.jdbc.time_zone` are pinned to UTC)
 
 ### Step 2 — Entity
@@ -779,8 +779,8 @@ Examples:
 ```
 V1__Initial_Schema.sql
 V4__Add_RBAC_Tables.sql
-V26__Add_Event_Client_Attendees_Location_Notes.sql   ← latest
-V27__Add_Service_Records_Table.sql                    ← next one
+V27__Allow_Repeat_Reservations_Per_Car.sql           ← latest
+V28__Add_Service_Records_Table.sql                    ← next one
 ```
 
 ### Rules
@@ -860,8 +860,8 @@ Every controller method must carry `@PreAuthorize` (method security is the only 
 
 Roles are not the only gate; employee data scopes and per-record ACLs are enforced in the service layer and controllers:
 
-- **Services** that read or write vehicles (cars, motorcycles, storage locations), inquiries or tasks must apply `DataScopeFilter` (`service/rbac`) to new queries and write guards: `LocationScope` for vehicle/location queries, `assertAssignedToCurrentEmployee(...)` for inquiry/task records. A denial throws `ForbiddenException("This record is outside your data scope", "DATA_SCOPE_DENIED")` (403). `SUPER_ADMIN` and calls without an authenticated employee (schedulers) are never restricted.
-- **Paginated lists** for scoped resources: build the `Pageable` with `PageRequests` and, when the caller is restricted, query with a `Specification` built from `utils/ScopeSpecifications` so paging and totals stay correct (unrestricted callers keep the original repository queries).
+- **Every business service** applies `DataScopeFilter` (`service/rbac`). Call `restriction()` to get the employee's `ScopeContext` (empty = unrestricted; resolved once per request) and combine the `utils/ScopeSpecifications` builders that fit the module (`vehicles`, `storageLocations`, `vehicleLocation`, `owner`, `attendee`, `clients`, `clientRelation`, `employeeDirectory`) with AND. Guard by-id reads, updates, deletes and creates on a vehicle with `check(scope -> ..., ResourceType, id)`, using `ScopeContext.allowsVehicle/allowsOwner/allowsLocation` or an `exists(spec)` query. A denial throws `ForbiddenException("This record is outside your data scope", "DATA_SCOPE_DENIED")` (403), unless an ACL grants READ on the record. `SUPER_ADMIN` and calls without an authenticated employee (schedulers) are never restricted. The module-by-module rules are in [docs/rbac/README.md](docs/rbac/README.md) §6; add a row there for any new module.
+- **Paginated lists, counts and totals** for scoped resources: build the `Pageable` with `PageRequests` and, when the caller is restricted, query with the scope `Specification` so paging, counts, sums and dashboard widgets stay correct (unrestricted callers keep the original repository queries). Do not scope uniqueness checks such as `existsByVin`.
 - **Controllers** that must honour a per-record ACL exception OR the `recordAccess` bean onto the role check for `GET /{id}` / `PUT /{id}`; delete stays role-only:
 
 ```java
@@ -870,7 +870,7 @@ Roles are not the only gate; employee data scopes and per-record ACLs are enforc
 
 `@recordAccess.canRead(type, id)` and `canWrite(type, id)` take a `ResourceType` name (CAR, CLIENT, INQUIRY, RESERVATION, SALE, TRANSACTION). Motorcycles and tasks are not ACL resource types.
 
-Dashboards, statistics/aggregate endpoints, clients, sales, reservations, financial data and inspections are **not** data-scoped, and `DEPARTMENT` scope has no consumer; document that explicitly if you add similar endpoints.
+Statistics, totals and dashboards are data-scoped too: if you add an aggregate endpoint or dashboard widget, build it from the same scoped specification as the module's list. Test new specifications in `ScopeSpecificationsJpaTest` (runs them against an in-memory H2 database) and the guards in `DataScopeEverywhereTest`.
 
 ### Public Endpoints
 
@@ -1058,7 +1058,7 @@ Throw from `exception/` package — `GlobalExceptionHandler` maps these to an `E
 
 ### Caching
 
-Use Spring Cache annotations on `ServiceImpl` methods (never on controllers). Today only the five dashboard methods in `DashboardServiceImpl` are `@Cacheable` (including `/dashboard/me`, which goes through the Spring proxy); the other regions in `RedisConfig` are configured but not yet wired. Dashboards are evicted automatically by `config/DashboardCacheEvictionAspect` after any successful `create*`/`update*`/`delete*`/`move*`/`assign*`/`cancel*`/`convert*`/`expire*`/`mark*`/`increment*` method of a `service.impl.*ServiceImpl` (or `service.impl.notifications.*ServiceImpl`) class, so name write methods accordingly. If you wire another region, add the matching eviction in the same change:
+Use Spring Cache annotations on `ServiceImpl` methods (never on controllers). Today only the five dashboard methods in `DashboardServiceImpl` are `@Cacheable` (including `/dashboard/me`, which goes through the Spring proxy); the other regions in `RedisConfig` are configured but not yet wired. Dashboards are evicted automatically by `config/DashboardCacheEvictionAspect` after any successful `create*`/`update*`/`delete*`/`move*`/`assign*`/`cancel*`/`convert*`/`expire*`/`mark*`/`increment*`/`add*`/`remove*` method of a `service.impl.*ServiceImpl` (or `service.impl.notifications.*ServiceImpl` / `service.impl.rbac.*ServiceImpl`) class, so name write methods accordingly. If you wire another region, add the matching eviction in the same change:
 
 ```java
 @Cacheable(value = "carModels", key = "#id")

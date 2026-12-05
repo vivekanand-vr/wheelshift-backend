@@ -49,6 +49,9 @@ class EventClientAttendeesTest {
     @Mock EventMapper eventMapper;
     @Mock AuditService auditService;
 
+    @Mock
+    private com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
+
     @InjectMocks EventServiceImpl eventService;
 
     private static Employee employee(long id, String name) {

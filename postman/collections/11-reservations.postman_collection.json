@@ -1,0 +1,3930 @@
+{
+  "info": {
+    "_postman_id": "01fe9eb8-736e-5873-886b-4c57ab7bf332",
+    "name": "11 - Reservations",
+    "description": "Reservations for cars and motorcycles (carId XOR motorcycleId): create, lists, cancel, re-reserve after cancel, deposit, convert to sale, RESERVATION_EXISTS / *_NOT_AVAILABLE / SINGLE_VEHICLE_REQUIRED rules and role access.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// 1) Load the shared auth helper (source kept in the collection variable \"wsAuthLib\")",
+          "eval(pm.collectionVariables.get('wsAuthLib'));",
+          "// 2) Make sure {{accessToken}} is present and not about to expire (logs in via pm.sendRequest otherwise)",
+          "wsAuth.ensureMain();",
+          "",
+          "// 3) Per-request dynamic values (UTC, because the API treats every LocalDateTime as UTC)",
+          "(function () {",
+          "  var VIN_CHARS = 'ABCDEFGHJKLMNPRSTUVWXYZ0123456789'; // no I, O, Q",
+          "  function rand(chars, n) { var s = ''; for (var i = 0; i < n; i++) { s += chars.charAt(Math.floor(Math.random() * chars.length)); } return s; }",
+          "  function iso(offsetMs) { return new Date(Date.now() + offsetMs).toISOString().replace(/\\.\\d{3}Z$/, 'Z'); }",
+          "  function day(offsetDays) { return new Date(Date.now() + offsetDays * 86400000).toISOString().slice(0, 10); }",
+          "  var H = 3600000, D = 86400000;",
+          "  pm.variables.set('uniq', Date.now().toString(36) + rand('abcdefghijkmnpqrstuvwxyz23456789', 4));",
+          "  pm.variables.set('randVin', 'WS' + rand(VIN_CHARS, 15));      // exactly 17 characters",
+          "  pm.variables.set('randMotoVin', 'MC' + rand(VIN_CHARS, 15));  // exactly 17 characters",
+          "  pm.variables.set('randReg', 'KA' + rand('0123456789', 2) + 'WS' + rand('0123456789', 6)); // 12 chars (car max 32, motorcycle max 20)",
+          "  pm.variables.set('isoNow', iso(0));",
+          "  pm.variables.set('isoMinus5h', iso(-5 * H));",
+          "  pm.variables.set('isoMinus3h', iso(-3 * H));",
+          "  pm.variables.set('isoMinus2h', iso(-2 * H));",
+          "  pm.variables.set('isoMinus30m', iso(-H / 2));",
+          "  pm.variables.set('isoPlus1h', iso(H));",
+          "  pm.variables.set('isoPlus1d', iso(D));",
+          "  pm.variables.set('isoPlus1d1h', iso(D + H));",
+          "  pm.variables.set('isoPlus3d', iso(3 * D));",
+          "  pm.variables.set('isoPlus7d', iso(7 * D));",
+          "  pm.variables.set('isoPlus30d', iso(30 * D));",
+          "  pm.variables.set('isoMinus1d', iso(-D));",
+          "  pm.variables.set('isoMinus7d', iso(-7 * D));",
+          "  pm.variables.set('today', day(0));",
+          "  pm.variables.set('yesterday', day(-1));",
+          "  pm.variables.set('tomorrow', day(1));",
+          "  pm.variables.set('lastMonth', day(-30));",
+          "  pm.variables.set('nextMonth', day(30));",
+          "})();"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Collection-level checks that run after every request",
+          "(function () {",
+          "  var name = pm.info.requestName || '';",
+          "  var ct = pm.response.headers.get('Content-Type') || '';",
+          "  var noJson = /\\[binary\\]/.test(name);",
+          "  if (!noJson && pm.response.text().length > 0) {",
+          "    pm.test('[common] response is JSON', function () { pm.expect(ct).to.include('application/json'); });",
+          "  }",
+          "  if (pm.response.code >= 400) {",
+          "    var line = '[' + name + '] HTTP ' + pm.response.code;",
+          "    try {",
+          "      var j = pm.response.json();",
+          "      line += ' code=' + j.code + ' detail=' + j.detail + (j.errors ? ' errors=' + JSON.stringify(j.errors) : '');",
+          "    } catch (e) { line += ' (non-JSON body)'; }",
+          "    console.log(line);",
+          "  }",
+          "  // A 401 on a request that did not deliberately test authentication means a stale/foreign token:",
+          "  // forget all cached tokens so the next request logs in again.",
+          "  if (pm.response.code === 401 && name.indexOf('401') === -1) {",
+          "    eval(pm.collectionVariables.get('wsAuthLib'));",
+          "    wsAuth.clearAll();",
+          "    console.warn('[wsAuth] unexpected 401 - cleared cached tokens');",
+          "  }",
+          "})();"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "wsAuthLib",
+      "value": "var wsAuth = (function () {\n  // Roles that have credentials in the environment (email_<ROLE> / password_<ROLE>).\n  var ROLES = ['SUPER_ADMIN', 'ADMIN', 'SALES', 'INSPECTOR', 'FINANCE', 'STORE_MANAGER', 'SCOPED'];\n  var MARGIN_MS = 30000; // refresh 30 s before the token expires\n\n  function env(k) { return pm.environment.get(k); }\n  function setEnv(k, v) { pm.environment.set(k, v); }\n\n  // tokenExpiresAt is an Instant: ISO-8601 string (or epoch seconds/ms). Stored as epoch ms.\n  function toEpochMs(v) {\n    if (v === null || v === undefined || v === '') { return Date.now() + 60 * 60 * 1000; }\n    if (typeof v === 'number') { return v < 1e12 ? v * 1000 : v; }\n    var t = Date.parse(v);\n    return isNaN(t) ? Date.now() + 60 * 60 * 1000 : t;\n  }\n\n  function isFresh(tokenVar, expVar) {\n    var token = env(tokenVar);\n    var exp = Number(env(expVar) || 0);\n    return !!token && exp - MARGIN_MS > Date.now();\n  }\n\n  function storeSession(data, tokenVar, expVar, role) {\n    setEnv(tokenVar, data.accessToken);\n    setEnv(expVar, String(toEpochMs(data.tokenExpiresAt)));\n    if (role && data.employeeId !== undefined && data.employeeId !== null) {\n      setEnv('employeeId_' + role, String(data.employeeId));\n    }\n  }\n\n  // The API has no refresh endpoint (stateless JWT, no refresh token), so \"refresh\" = log in again.\n  function login(role, tokenVar, expVar) {\n    var email = env('email_' + role);\n    var password = env('password_' + role);\n    if (!email || !password) {\n      console.warn('[wsAuth] no credentials in environment for role ' + role + ' (email_' + role + ' / password_' + role + ')');\n      return;\n    }\n    pm.sendRequest({\n      url: env('baseUrl') + '/api/v1/auth/login',\n      method: 'POST',\n      header: [{ key: 'Content-Type', value: 'application/json' }],\n      body: { mode: 'raw', raw: JSON.stringify({ email: email, password: password }) }\n    }, function (err, res) {\n      if (err) { console.error('[wsAuth] login as ' + role + ' failed: ' + err); return; }\n      if (res.code !== 200) { console.error('[wsAuth] login as ' + role + ' failed: HTTP ' + res.code + ' ' + res.text()); return; }\n      storeSession(res.json().data, tokenVar, expVar, role);\n      console.log('[wsAuth] logged in as ' + role + ' -> ' + tokenVar);\n    });\n  }\n\n  return {\n    ROLES: ROLES,\n    storeSession: storeSession,\n    toEpochMs: toEpochMs,\n    // Main token used by the collection-level Bearer {{accessToken}} auth (SUPER_ADMIN unless mainRole is set).\n    ensureMain: function () {\n      if (!isFresh('accessToken', 'tokenExpiresAt')) {\n        login(env('mainRole') || 'SUPER_ADMIN', 'accessToken', 'tokenExpiresAt');\n      }\n    },\n    // Per-role token used by requests whose auth is Bearer {{token_<ROLE>}}.\n    ensureRole: function (role) {\n      if (!isFresh('token_' + role, 'tokenExpiresAt_' + role)) {\n        login(role, 'token_' + role, 'tokenExpiresAt_' + role);\n      }\n    },\n    forgetRole: function (role) { setEnv('token_' + role, ''); setEnv('tokenExpiresAt_' + role, ''); },\n    clearAll: function () {\n      setEnv('accessToken', ''); setEnv('tokenExpiresAt', '');\n      ROLES.forEach(function (r) { setEnv('token_' + r, ''); setEnv('tokenExpiresAt_' + r, ''); });\n    }\n  };\n})();",
+      "type": "string",
+      "description": "Shared auth helper. Loaded with eval() by the collection and role-specific pre-request scripts."
+    }
+  ],
+  "item": [
+    {
+      "name": "Setup",
+      "item": [
+        {
+          "name": "Setup — pick a car model — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 200) {",
+                  "  pm.environment.set('seedCarModelId', String(json.data.content[0].id));",
+                  "}",
+                  "pm.test('At least one car model exists (seeded by V16)', function () { pm.expect(json.data.content.length).to.be.above(0); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/car-models?page=0&size=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "car-models"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Setup — pick a motorcycle model — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 200) {",
+                  "  pm.environment.set('seedMotorcycleModelId', String(json.data.content[0].id));",
+                  "}",
+                  "pm.test('At least one motorcycle model exists (seeded by V17)', function () { pm.expect(json.data.content.length).to.be.above(0); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/motorcycle-models?page=0&size=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "motorcycle-models"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Setup — car — 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('resCarId', String(json.data.id));",
+                  "  pm.environment.set('resCarIdVin', String(json.data.vinNumber));",
+                  "  pm.environment.set('resCarIdReg', String(json.data.registrationNumber));",
+                  "}",
+                  "pm.test('Car is AVAILABLE at the requested location', function () { pm.expect(json.data.status).to.eql('AVAILABLE'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{randVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Setup — second car — 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('resCar2Id', String(json.data.id));",
+                  "  pm.environment.set('resCar2IdVin', String(json.data.vinNumber));",
+                  "  pm.environment.set('resCar2IdReg', String(json.data.registrationNumber));",
+                  "}",
+                  "pm.test('Car is AVAILABLE at the requested location', function () { pm.expect(json.data.status).to.eql('AVAILABLE'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{randVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Setup — motorcycle — 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('resMotoId', String(json.data.id));",
+                  "  pm.environment.set('resMotoIdVin', String(json.data.vinNumber));",
+                  "  pm.environment.set('resMotoIdReg', String(json.data.registrationNumber));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/motorcycles",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "motorcycles"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"vinNumber\": \"{{randMotoVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"engineNumber\": \"ENG{{uniq}}\",\n  \"chassisNumber\": \"CHS{{uniq}}\",\n  \"motorcycleModelId\": {{seedMotorcycleModelId}},\n  \"color\": \"Matte Black\",\n  \"mileageKm\": 7200,\n  \"manufactureYear\": 2023,\n  \"registrationDate\": \"{{lastMonth}}\",\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchasePrice\": 165000,\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"sellingPrice\": 189000,\n  \"minimumPrice\": 178000,\n  \"previousOwners\": 1,\n  \"insuranceExpiryDate\": \"{{nextMonth}}\",\n  \"isFinanced\": false,\n  \"isAccidental\": false,\n  \"description\": \"Single owner, serviced at authorised centre\",\n  \"coolingSystem\": \"LIQUID_COOLED\",\n  \"absAvailable\": true,\n  \"hasElectricStart\": true,\n  \"hasDigitalConsole\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Setup — client — 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('resClientId', String(json.data.id));",
+                  "  pm.environment.set('resClientIdEmail', String(json.data.email));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/clients",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "clients"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Ananya Rao\",\n  \"email\": \"client.{{uniq}}@example.com\",\n  \"phone\": \"+91-98450-77777\",\n  \"location\": \"Indiranagar, Bangalore\",\n  \"status\": \"ACTIVE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Car reservation lifecycle",
+      "item": [
+        {
+          "name": "Create car reservation — 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('reservationId', String(json.data.id));",
+                  "}",
+                  "pm.test('Created CONFIRMED for the car', function () { pm.expect(json.data.status).to.eql('CONFIRMED'); pm.expect(json.data.carId).to.eql(Number(pm.environment.get('resCarId'))); pm.expect(json.data.motorcycleId).to.eql(null); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": {{resCarId}},\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoPlus7d}}\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Hold until loan approval\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Verify car status is RESERVED — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Status is RESERVED', function () { pm.expect(json.data.status).to.eql('RESERVED'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{resCarId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{resCarId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get reservation — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{reservationId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{reservationId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get reservation as FINANCE — 200",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('FINANCE');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{reservationId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{reservationId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_FINANCE}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "List reservations — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations?page=0&size=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "10"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Reservations by status CONFIRMED — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/status/CONFIRMED",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "status",
+                "CONFIRMED"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Reservations by client — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Contains ours', function () { pm.expect(json.data.content.map(function (r) { return r.id; })).to.include(Number(pm.environment.get('reservationId'))); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/client/{{resClientId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "client",
+                "{{resClientId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Active reservations — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/active",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "active"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Expiring within 30 days — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/expiring?days=30",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "expiring"
+              ],
+              "query": [
+                {
+                  "key": "days",
+                  "value": "30"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Update reservation notes — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{reservationId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{reservationId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": {{resCarId}},\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoPlus7d}}\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Loan approved, awaiting deposit\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Cancel reservation — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('CANCELLED', function () { pm.expect(json.data.status).to.eql('CANCELLED'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{reservationId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{reservationId}}",
+                "cancel"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Verify car status is AVAILABLE — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Status is AVAILABLE', function () { pm.expect(json.data.status).to.eql('AVAILABLE'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{resCarId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{resCarId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Cancel again — 409 INVALID_RESERVATION_STATUS",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is INVALID_RESERVATION_STATUS', function () { pm.expect(json.code).to.eql('INVALID_RESERVATION_STATUS'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{reservationId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{reservationId}}",
+                "cancel"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Reserve the same car again after cancel — 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('reservation2Id', String(json.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": {{resCarId}},\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoPlus7d}}\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Second attempt\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "The unique constraint on reservations.car_id is gone: only one ACTIVE (PENDING/CONFIRMED) reservation per vehicle is enforced."
+          }
+        },
+        {
+          "name": "Convert to sale before deposit — 409 DEPOSIT_NOT_PAID",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SALES');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is DEPOSIT_NOT_PAID', function () { pm.expect(json.code).to.eql('DEPOSIT_NOT_PAID'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{reservation2Id}}/convert-to-sale",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{reservation2Id}}",
+                "convert-to-sale"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employeeId\": {{employeeId_SALES}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Mark deposit paid as FINANCE — 200",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('FINANCE');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('depositPaid = true', function () { pm.expect(json.data.depositPaid).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{reservation2Id}}/deposit-status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{reservation2Id}}",
+                "deposit-status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_FINANCE}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"depositPaid\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Convert to sale — 200",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SALES');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 200) {",
+                  "  pm.environment.set('resSaleId', String(json.data.id));",
+                  "}",
+                  "pm.test('Sale for the car at its selling price', function () { pm.expect(json.data.carId).to.eql(Number(pm.environment.get('resCarId'))); pm.expect(json.data.salePrice).to.be.above(0); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{reservation2Id}}/convert-to-sale",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{reservation2Id}}",
+                "convert-to-sale"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employeeId\": {{employeeId_SALES}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Verify car status is SOLD — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Status is SOLD', function () { pm.expect(json.data.status).to.eql('SOLD'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{resCarId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{resCarId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Reserve a SOLD car — 409 CAR_NOT_AVAILABLE",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is CAR_NOT_AVAILABLE', function () { pm.expect(json.code).to.eql('CAR_NOT_AVAILABLE'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": {{resCarId}},\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoPlus7d}}\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Hold until loan approval\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Motorcycle reservation",
+      "item": [
+        {
+          "name": "Create motorcycle reservation — 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('motoReservationId', String(json.data.id));",
+                  "}",
+                  "pm.test('Motorcycle reservation', function () { pm.expect(json.data.motorcycleId).to.eql(Number(pm.environment.get('resMotoId'))); pm.expect(json.data.carId).to.eql(null); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": null,\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoPlus7d}}\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Hold until loan approval\",\n  \"motorcycleId\": {{resMotoId}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Verify motorcycle status is RESERVED — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Status is RESERVED', function () { pm.expect(json.data.status).to.eql('RESERVED'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/motorcycles/{{resMotoId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "motorcycles",
+                "{{resMotoId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Reserve the reserved motorcycle — 409 MOTORCYCLE_NOT_AVAILABLE",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is MOTORCYCLE_NOT_AVAILABLE', function () { pm.expect(json.code).to.eql('MOTORCYCLE_NOT_AVAILABLE'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": null,\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoPlus7d}}\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Hold until loan approval\",\n  \"motorcycleId\": {{resMotoId}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Cancel motorcycle reservation — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{motoReservationId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{motoReservationId}}",
+                "cancel"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Verify motorcycle status is AVAILABLE — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Status is AVAILABLE', function () { pm.expect(json.data.status).to.eql('AVAILABLE'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/motorcycles/{{resMotoId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "motorcycles",
+                "{{resMotoId}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Conflicts",
+      "item": [
+        {
+          "name": "Create — carId AND motorcycleId — 409 SINGLE_VEHICLE_REQUIRED",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is SINGLE_VEHICLE_REQUIRED', function () { pm.expect(json.code).to.eql('SINGLE_VEHICLE_REQUIRED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": {{resCar2Id}},\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoPlus7d}}\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Hold until loan approval\",\n  \"motorcycleId\": {{resMotoId}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create — neither carId nor motorcycleId — 409 VEHICLE_REQUIRED",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is VEHICLE_REQUIRED', function () { pm.expect(json.code).to.eql('VEHICLE_REQUIRED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": null,\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoPlus7d}}\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Hold until loan approval\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create — expiry in the past — 409 INVALID_EXPIRY_DATE",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is INVALID_EXPIRY_DATE', function () { pm.expect(json.code).to.eql('INVALID_EXPIRY_DATE'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": {{resCar2Id}},\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoMinus1d}}\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Hold until loan approval\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Reserve second car — 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('car2ReservationId', String(json.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": {{resCar2Id}},\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoPlus7d}}\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Hold until loan approval\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Force second car back to AVAILABLE (status endpoint) — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{resCar2Id}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{resCar2Id}}",
+                "status"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"AVAILABLE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Reserve second car while a reservation is still active — 409 RESERVATION_EXISTS",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESERVATION_EXISTS', function () { pm.expect(json.code).to.eql('RESERVATION_EXISTS'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": {{resCar2Id}},\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoPlus7d}}\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Hold until loan approval\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Vehicle status says AVAILABLE, but a CONFIRMED reservation already exists for it."
+          }
+        },
+        {
+          "name": "Delete client with active reservation — 409 CLIENT_HAS_ACTIVE_RESERVATIONS",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is CLIENT_HAS_ACTIVE_RESERVATIONS', function () { pm.expect(json.code).to.eql('CLIENT_HAS_ACTIVE_RESERVATIONS'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/clients/{{resClientId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "clients",
+                "{{resClientId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Cancel second car reservation — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{car2ReservationId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{car2ReservationId}}",
+                "cancel"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Reserve second car again — 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('car2Reservation2Id', String(json.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": {{resCar2Id}},\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoPlus7d}}\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Hold until loan approval\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Delete reserved car — 409 INVALID_CAR_STATUS",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is INVALID_CAR_STATUS', function () { pm.expect(json.code).to.eql('INVALID_CAR_STATUS'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{resCar2Id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{resCar2Id}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Convert a CANCELLED reservation — 409 INVALID_RESERVATION_STATUS",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SALES');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is INVALID_RESERVATION_STATUS', function () { pm.expect(json.code).to.eql('INVALID_RESERVATION_STATUS'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{car2ReservationId}}/convert-to-sale",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{car2ReservationId}}",
+                "convert-to-sale"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employeeId\": {{employeeId_SALES}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Cancel second car reservation (again) — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{car2Reservation2Id}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{car2Reservation2Id}}",
+                "cancel"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Validation",
+      "item": [
+        {
+          "name": "Create — missing clientId, dates — 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is VALIDATION_ERROR', function () { pm.expect(json.code).to.eql('VALIDATION_ERROR'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });",
+                  "pm.test('Field errors include clientId, reservationDate, expiryDate', function () { var f = (json.errors || []).map(function (e) { return e.field; }); pm.expect(f).to.include.members([\"clientId\", \"reservationDate\", \"expiryDate\"]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": {{resCar2Id}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create — negative deposit — 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is VALIDATION_ERROR', function () { pm.expect(json.code).to.eql('VALIDATION_ERROR'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });",
+                  "pm.test('Field errors include depositAmount', function () { var f = (json.errors || []).map(function (e) { return e.field; }); pm.expect(f).to.include.members([\"depositAmount\"]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": {{resCar2Id}},\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoPlus7d}}\",\n  \"depositAmount\": -1,\n  \"depositPaid\": false,\n  \"notes\": \"Hold until loan approval\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create — date without ISO format — 400 MALFORMED_REQUEST",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () { pm.response.to.have.status(400); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is MALFORMED_REQUEST', function () { pm.expect(json.code).to.eql('MALFORMED_REQUEST'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": {{resCar2Id}},\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"next friday\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Hold until loan approval\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Deposit status — empty body — 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is VALIDATION_ERROR', function () { pm.expect(json.code).to.eql('VALIDATION_ERROR'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });",
+                  "pm.test('Field errors include depositPaid', function () { var f = (json.errors || []).map(function (e) { return e.field; }); pm.expect(f).to.include.members([\"depositPaid\"]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{car2ReservationId}}/deposit-status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{car2ReservationId}}",
+                "deposit-status"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Deposit status — no body — 400 INVALID_ARGUMENT",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () { pm.response.to.have.status(400); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is INVALID_ARGUMENT', function () { pm.expect(json.code).to.eql('INVALID_ARGUMENT'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{car2ReservationId}}/deposit-status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{car2ReservationId}}",
+                "deposit-status"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Not found",
+      "item": [
+        {
+          "name": "Get reservation — unknown id — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/999999",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "999999"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Create — unknown car — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": 999999,\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoPlus7d}}\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Hold until loan approval\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create — unknown motorcycle — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": null,\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoPlus7d}}\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Hold until loan approval\",\n  \"motorcycleId\": 999999\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create — unknown client — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": {{resCar2Id}},\n  \"clientId\": 999999,\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoPlus7d}}\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Hold until loan approval\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Cancel reservation — unknown id — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/999999/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "999999",
+                "cancel"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Convert reservation — unknown id — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/999999/convert-to-sale",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "999999",
+                "convert-to-sale"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employeeId\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Auth & authorization",
+      "item": [
+        {
+          "name": "List reservations — no token — 401 AUTHENTICATION_REQUIRED",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401', function () { pm.response.to.have.status(401); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is AUTHENTICATION_REQUIRED', function () { pm.expect(json.code).to.eql('AUTHENTICATION_REQUIRED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "List reservations — garbage token — 401 INVALID_TOKEN",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401', function () { pm.response.to.have.status(401); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is INVALID_TOKEN', function () { pm.expect(json.code).to.eql('INVALID_TOKEN'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "this.is-not-a.jwt",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "List reservations — expired token — 401 TOKEN_EXPIRED",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401', function () { pm.response.to.have.status(401); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is TOKEN_EXPIRED', function () { pm.expect(json.code).to.eql('TOKEN_EXPIRED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{expiredToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "{{expiredToken}} is an HS384 JWT that expired in 2024, signed with the default dev jwt.secret. If your server uses a different JWT_SECRET this returns INVALID_TOKEN instead."
+          }
+        },
+        {
+          "name": "List reservations — as INSPECTOR — 403 ACCESS_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('INSPECTOR');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_INSPECTOR}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get reservation (no ACL grant) — as STORE_MANAGER — 403 ACCESS_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('STORE_MANAGER');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{reservationId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{reservationId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_STORE_MANAGER}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Create reservation — as FINANCE — 403 ACCESS_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('FINANCE');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_FINANCE}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": {{resCar2Id}},\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoPlus7d}}\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Hold until loan approval\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Cancel reservation — as FINANCE — 403 ACCESS_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('FINANCE');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{car2ReservationId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{car2ReservationId}}",
+                "cancel"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_FINANCE}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Convert to sale — as INSPECTOR — 403 ACCESS_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('INSPECTOR');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{car2ReservationId}}/convert-to-sale",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{car2ReservationId}}",
+                "convert-to-sale"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_INSPECTOR}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employeeId\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Deposit status — as INSPECTOR — 403 ACCESS_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('INSPECTOR');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{car2ReservationId}}/deposit-status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{car2ReservationId}}",
+                "deposit-status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_INSPECTOR}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"depositPaid\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Data scope (LOCATION INCLUDE)",
+      "item": [
+        {
+          "name": "Scope setup — create scoped test employee — 201 (409 if it already exists)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is one of 201, 409', function () { pm.expect(pm.response.code).to.be.oneOf([201, 409]); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('scopedEmployeeId', String(json.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/employees",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "employees"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Scoped Tester\",\n  \"email\": \"{{email_SCOPED}}\",\n  \"password\": \"{{password_SCOPED}}\",\n  \"phone\": \"+91-98450-60006\",\n  \"position\": \"Yard Supervisor\",\n  \"department\": \"Operations\",\n  \"joinDate\": \"{{today}}\",\n  \"status\": \"ACTIVE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Scope setup — look up scoped test employee id — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "var me = (json.data.content || []).find(function (e) { return e.email === pm.environment.get('email_SCOPED'); });",
+                  "pm.test('Scoped employee found', function () { pm.expect(me).to.be.an('object'); });",
+                  "if (me) { pm.environment.set('scopedEmployeeId', String(me.id)); pm.environment.set('employeeId_SCOPED', String(me.id)); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/employees?search={{email_SCOPED}}&size=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "employees"
+              ],
+              "query": [
+                {
+                  "key": "search",
+                  "value": "{{email_SCOPED}}"
+                },
+                {
+                  "key": "size",
+                  "value": "20"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scope setup — find STORE_MANAGER role id — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 200) {",
+                  "  pm.environment.set('storeManagerRoleId', String(json.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/roles/name/STORE_MANAGER",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "roles",
+                "name",
+                "STORE_MANAGER"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scope setup — give scoped employee the STORE_MANAGER role — 200 (409 if already assigned)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is one of 200, 409', function () { pm.expect(pm.response.code).to.be.oneOf([200, 409]); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{scopedEmployeeId}}/roles/{{storeManagerRoleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{scopedEmployeeId}}",
+                "roles",
+                "{{storeManagerRoleId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scope setup — find SALES role id — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 200) {",
+                  "  pm.environment.set('salesRoleId', String(json.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/roles/name/SALES",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "roles",
+                "name",
+                "SALES"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scope setup — give scoped employee the SALES role — 200 (409 if already assigned)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is one of 200, 409', function () { pm.expect(pm.response.code).to.be.oneOf([200, 409]); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{scopedEmployeeId}}/roles/{{salesRoleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{scopedEmployeeId}}",
+                "roles",
+                "{{salesRoleId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scope setup — add LOCATION INCLUDE scope — 201 (409 if present)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is one of 201, 409', function () { pm.expect(pm.response.code).to.be.oneOf([201, 409]); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('resScopeId', String(json.data.id));",
+                  "}",
+                  "if (pm.response.code === 201) { pm.test('Scope echoes the request', function () { pm.expect(json.data.scopeType).to.eql('LOCATION'); pm.expect(json.data.effect).to.eql('INCLUDE'); pm.expect(String(json.data.scopeValue)).to.eql(pm.environment.get('seedLocationId')); }); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{scopedEmployeeId}}/scopes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{scopedEmployeeId}}",
+                "scopes"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scopeType\": \"LOCATION\",\n  \"scopeValue\": \"{{seedLocationId}}\",\n  \"effect\": \"INCLUDE\",\n  \"description\": \"Postman: restrict to one location\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Scope setup — list scoped employee scopes — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "var s = (json.data || []).find(function (x) { return x.scopeType === 'LOCATION' && String(x.scopeValue) === pm.environment.get('seedLocationId'); });",
+                  "pm.test('LOCATION scope is present', function () { pm.expect(s).to.be.an('object'); });",
+                  "if (s) { pm.environment.set('resScopeId', String(s.id)); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{scopedEmployeeId}}/scopes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{scopedEmployeeId}}",
+                "scopes"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scope setup — car at the other location — 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('resScopeCarId', String(json.data.id));",
+                  "  pm.environment.set('resScopeCarIdVin', String(json.data.vinNumber));",
+                  "  pm.environment.set('resScopeCarIdReg', String(json.data.registrationNumber));",
+                  "}",
+                  "pm.test('Car is AVAILABLE at the requested location', function () { pm.expect(json.data.status).to.eql('AVAILABLE'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{randVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{otherLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Scope setup — reserve that car — 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('resScopeReservationId', String(json.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": {{resScopeCarId}},\n  \"clientId\": {{resClientId}},\n  \"reservationDate\": \"{{isoNow}}\",\n  \"expiryDate\": \"{{isoPlus7d}}\",\n  \"depositAmount\": 50000,\n  \"depositPaid\": false,\n  \"notes\": \"Hold until loan approval\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Scope setup — log in as scoped employee (fresh token) — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 200) { eval(pm.collectionVariables.get('wsAuthLib')); wsAuth.storeSession(json.data, 'token_SCOPED', 'tokenExpiresAt_SCOPED', 'SCOPED'); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email_SCOPED}}\",\n  \"password\": \"{{password_SCOPED}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Scoped employee — get out-of-scope reservation — 403 DATA_SCOPE_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SCOPED');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is DATA_SCOPE_DENIED', function () { pm.expect(json.code).to.eql('DATA_SCOPE_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{resScopeReservationId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{resScopeReservationId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SCOPED}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scoped employee — list hides out-of-scope reservation — 200",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SCOPED');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Out-of-scope record is absent', function () { pm.expect(json.data.content.map(function (x) { return x.id; })).to.not.include(Number(pm.environment.get('resScopeReservationId'))); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations?page=0&size=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "100"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SCOPED}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scoped employee — cancel out-of-scope reservation — 403 DATA_SCOPE_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SCOPED');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is DATA_SCOPE_DENIED', function () { pm.expect(json.code).to.eql('DATA_SCOPE_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{resScopeReservationId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{resScopeReservationId}}",
+                "cancel"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SCOPED}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Remove the LOCATION scope — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/scopes/{{resScopeId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "scopes",
+                "{{resScopeId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scoped employee — reservation is readable again — 200",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SCOPED');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{resScopeReservationId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{resScopeReservationId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SCOPED}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scope cleanup — remove SALES role from scoped employee — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{scopedEmployeeId}}/roles/{{salesRoleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{scopedEmployeeId}}",
+                "roles",
+                "{{salesRoleId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scope cleanup — cancel the reservation — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/reservations/{{resScopeReservationId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "reservations",
+                "{{resScopeReservationId}}",
+                "cancel"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scope cleanup — delete the car — 200 (409 if reservation history references it)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is one of 200, 409', function () { pm.expect(pm.response.code).to.be.oneOf([200, 409]); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{resScopeCarId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{resScopeCarId}}"
+              ]
+            }
+          }
+        }
+      ],
+      "description": "Restricts the non-admin test employee {{email_SCOPED}} to {{seedLocationId}} and checks a reservation for a vehicle at {{otherLocationId}} is denied by id (403 DATA_SCOPE_DENIED) and hidden from lists; then removes the scope."
+    },
+    {
+      "name": "Cleanup",
+      "item": [
+        {
+          "name": "Delete the sale created by conversion (removes its SALE ledger row) — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/sales/{{resSaleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "sales",
+                "{{resSaleId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Verify car status is AVAILABLE — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Status is AVAILABLE', function () { pm.expect(json.data.status).to.eql('AVAILABLE'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{resCarId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{resCarId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Delete car — 200 (409 if reservation history references it)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is one of 200, 409', function () { pm.expect(pm.response.code).to.be.oneOf([200, 409]); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{resCarId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{resCarId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Delete second car — 200 (409 if reservation history references it)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is one of 200, 409', function () { pm.expect(pm.response.code).to.be.oneOf([200, 409]); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{resCar2Id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{resCar2Id}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Delete motorcycle — 200 (409 if reservation history references it)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is one of 200, 409', function () { pm.expect(pm.response.code).to.be.oneOf([200, 409]); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/motorcycles/{{resMotoId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "motorcycles",
+                "{{resMotoId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Delete client — 200 (409 if history references it)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is one of 200, 409', function () { pm.expect(pm.response.code).to.be.oneOf([200, 409]); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/clients/{{resClientId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "clients",
+                "{{resClientId}}"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

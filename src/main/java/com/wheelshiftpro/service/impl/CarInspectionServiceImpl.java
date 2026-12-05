@@ -19,6 +19,13 @@ import com.wheelshiftpro.service.AuditService;
 import com.wheelshiftpro.service.CarInspectionService;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import com.wheelshiftpro.entity.Car;
+import com.wheelshiftpro.enums.rbac.ResourceType;
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
+import com.wheelshiftpro.service.rbac.ScopeContext;
+import com.wheelshiftpro.utils.ScopeSpecifications;
+import org.springframework.data.jpa.domain.Specification;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -43,6 +50,7 @@ public class CarInspectionServiceImpl implements CarInspectionService {
     private final CarRepository carRepository;
     private final EmployeeRepository employeeRepository;
     private final AuditService auditService;
+    private final DataScopeFilter dataScopeFilter;
 
     @Override
     public CarInspectionResponse createInspection(CarInspectionRequest request) {
@@ -51,6 +59,7 @@ public class CarInspectionServiceImpl implements CarInspectionService {
         if (!carRepository.existsById(request.getCarId())) {
             throw new ResourceNotFoundException("Car", "id", request.getCarId());
         }
+        assertVehicleInScope(request.getCarId());
 
         if (request.getInspectionDate().isAfter(LocalDate.now())) {
             throw new BusinessException("Inspection date cannot be in the future", "FUTURE_INSPECTION_DATE");
@@ -73,6 +82,7 @@ public class CarInspectionServiceImpl implements CarInspectionService {
 
         CarInspection inspection = carInspectionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("CarInspection", "id", id));
+        assertInScope(inspection);
 
         if (request.getInspectionDate() != null && request.getInspectionDate().isAfter(LocalDate.now())) {
             throw new BusinessException("Inspection date cannot be in the future", "FUTURE_INSPECTION_DATE");
@@ -94,6 +104,7 @@ public class CarInspectionServiceImpl implements CarInspectionService {
 
         CarInspection inspection = carInspectionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("CarInspection", "id", id));
+        assertInScope(inspection);
 
         return carInspectionMapper.toResponse(inspection);
     }
@@ -104,7 +115,7 @@ public class CarInspectionServiceImpl implements CarInspectionService {
         log.debug("Fetching all inspections - page: {}, size: {}", page, size);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
-        Page<CarInspection> inspectionsPage = carInspectionRepository.findAll(pageable);
+        Page<CarInspection> inspectionsPage = page(ScopeSpecifications.all(), pageable, () -> carInspectionRepository.findAll(pageable));
 
         return buildPageResponse(inspectionsPage);
     }
@@ -116,6 +127,9 @@ public class CarInspectionServiceImpl implements CarInspectionService {
         if (!carInspectionRepository.existsById(id)) {
             throw new ResourceNotFoundException("CarInspection", "id", id);
         }
+        dataScopeFilter.check(scope -> carInspectionRepository.exists(
+                ((Specification<CarInspection>) (r, q, cb) -> cb.equal(r.get("id"), id)).and(scopeSpec(scope))),
+                null, null);
 
         carInspectionRepository.deleteById(id);
         auditService.log(AuditCategory.INSPECTION, id, "DELETE",
@@ -131,6 +145,7 @@ public class CarInspectionServiceImpl implements CarInspectionService {
         if (!carRepository.existsById(carId)) {
             throw new ResourceNotFoundException("Car", "id", carId);
         }
+        assertVehicleInScope(carId);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
         Page<CarInspection> inspectionsPage = carInspectionRepository.findByCarId(carId, pageable);
@@ -146,6 +161,7 @@ public class CarInspectionServiceImpl implements CarInspectionService {
         if (!carRepository.existsById(carId)) {
             throw new ResourceNotFoundException("Car", "id", carId);
         }
+        assertVehicleInScope(carId);
 
         CarInspection inspection = carInspectionRepository.findLatestByCarId(carId)
                 .orElseThrow(() -> new ResourceNotFoundException("CarInspection", "carId", carId));
@@ -220,5 +236,33 @@ public class CarInspectionServiceImpl implements CarInspectionService {
                 .last(page.isLast())
                 .first(page.isFirst())
                 .build();
+    }
+    // ---- data scope ----
+
+    /** Inspections follow the inspected vehicle's storage location. */
+    static Specification<CarInspection> scopeSpec(ScopeContext scope) {
+        return ScopeSpecifications.vehicleLocation(scope, "car", null);
+    }
+
+    private void assertInScope(CarInspection inspection) {
+        dataScopeFilter.check(scope -> scope.allowsVehicle(inspection.getCar(), null), null, null);
+    }
+
+    private void assertVehicleInScope(Long vehicleId) {
+        dataScopeFilter.check(scope -> carRepository.exists(
+                ScopeSpecifications.<Car>vehicles(scope).and((r, q, cb) -> cb.equal(r.get("id"), vehicleId))),
+                ResourceType.CAR, vehicleId);
+    }
+
+    private Page<CarInspection> page(Specification<CarInspection> criteria, Pageable pageable, Supplier<Page<CarInspection>> unrestricted) {
+        return dataScopeFilter.restriction()
+                .map(scope -> carInspectionRepository.findAll(criteria.and(scopeSpec(scope)), pageable))
+                .orElseGet(unrestricted);
+    }
+
+    private List<CarInspection> inScope(List<CarInspection> inspections) {
+        return dataScopeFilter.restriction()
+                .map(scope -> inspections.stream().filter(i -> scope.allowsVehicle(i.getCar(), null)).toList())
+                .orElse(inspections);
     }
 }

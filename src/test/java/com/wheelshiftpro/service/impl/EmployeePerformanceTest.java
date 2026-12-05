@@ -34,6 +34,9 @@ class EmployeePerformanceTest {
     @Mock EmployeeRepository employeeRepository;
     @Mock SaleRepository saleRepository;
 
+    @Mock
+    private com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
+
     @InjectMocks EmployeeServiceImpl employeeService;
 
     private Employee employee() {

@@ -1,6 +1,6 @@
 # WheelShift Pro — Frontend Implementation Plan & API Contract
 
-**Status:** v2.0 — December 4, 2026 (backend contract finalised on `master`)
+**Status:** v2.1 — December 5, 2026 (backend contract finalised on `master`; data scopes in every module, repeat reservations, sale delete rule)
 **Audience:** frontend developers, with backend developers as reviewers
 **Source of truth:** the running API's OpenAPI spec (`/api-docs`, exported to `docs/api/openapi.json`) and this document. Where older docs disagree, the code wins.
 
@@ -127,7 +127,7 @@ Errors are **not** enveloped. They use an RFC 7807-style body:
 |------|----------------|--------------|
 | 400 | `MALFORMED_REQUEST`, `INVALID_SORT_FIELD`, bad param | Toast `detail` (usually a client bug, so log it with `X-Request-Id`) |
 | 401 | `TOKEN_EXPIRED` (expired token), `INVALID_TOKEN` (malformed or wrongly signed), `AUTHENTICATION_REQUIRED` (no token), `SESSION_EXPIRED` (`/auth/me`), `AUTHENTICATION_FAILED` (login) | Clear session, redirect to `/login?next=…` (on the login form: show "Invalid email or password"). `/auth/validate-session` answers 200 with `{valid:false, errorCode:"TOKEN_EXPIRED"}` instead of a 401. |
-| 403 | `ACCESS_DENIED`, `DATA_SCOPE_DENIED` (record outside the employee's data scope), `NOT_NOTIFICATION_RECIPIENT`, `INSUFFICIENT_PERMISSIONS`, `ACCOUNT_INACTIVE`, `INVALID_FILE_SIGNATURE` | Show no-access state; never log out. `ACCOUNT_INACTIVE` on login: "Account inactive, contact your administrator". |
+| 403 | `ACCESS_DENIED`, `DATA_SCOPE_DENIED` (record outside the employee's data scope; can come from any module's by-id read/update/delete, and from creating a sale, reservation, inspection or ledger row on an out-of-scope vehicle), `NOT_NOTIFICATION_RECIPIENT`, `INSUFFICIENT_PERMISSIONS`, `ACCOUNT_INACTIVE`, `INVALID_FILE_SIGNATURE` | Show no-access state; never log out. `ACCOUNT_INACTIVE` on login: "Account inactive, contact your administrator". |
 | 404 | — | Detail pages show a "Not found" empty state |
 | 409 | business code (`LAST_SUPER_ADMIN`, `MODEL_HAS_VEHICLES`, `TASK_DONE_CANNOT_DELETE`, `INVALID_CURRENT_PASSWORD`, …) | Toast with friendly copy from a `code → message` map; map `errors[]` to fields if present |
 | 422 | `@Valid` failure with `errors[]` | Map `errors[].field` onto form fields (`setError`) |
@@ -378,21 +378,21 @@ Acceptance: a SALES user creates a lead, sees its score, responds, converts it t
 | Cancel | `POST /reservations/{id}/cancel` | SA, AD, SL |
 | Convert → sale | `POST /reservations/{id}/convert-to-sale {employeeId?}` → `SaleResponse` | SA, AD, SL |
 
-UI rules: one active reservation per vehicle; expiry in the future; deposit ≥ 0. Show "Convert to sale" disabled with a checklist (CONFIRMED + deposit paid) when `CONVERT_TO_SALE` is not in `allowedActions`. Expiry runs server-side, so refetch on focus.
+UI rules: one active (`PENDING`/`CONFIRMED`) reservation per vehicle (`409 RESERVATION_EXISTS`); a vehicle whose earlier reservation was cancelled or expired can be reserved again, so show the reservation history on the vehicle page rather than assuming one reservation; expiry in the future; deposit ≥ 0. Show "Convert to sale" disabled with a checklist (CONFIRMED + deposit paid) when `CONVERT_TO_SALE` is not in `allowedActions`. Expiry runs server-side, so refetch on focus.
 
 #### 5b. Sales
 
 | Screen | Endpoints | Roles |
 |--------|-----------|-------|
 | List + date range | `GET /sales`, `/sales/date-range` | SA, AD, SL, FI |
-| Detail with linked ledger entry | `GET /sales/{id}`, `GET /financial-transactions/sale/{saleId}` | sale: SA, AD, SL, FI · ledger: SA, AD, FI |
+| Detail with linked ledger entry | `GET /sales/{id}`, `GET /financial-transactions/sale/{saleId}` (currently fails, Appendix C) | sale: SA, AD, SL, FI · ledger: SA, AD, FI |
 | Create (direct) | `POST /sales` | SA, AD, SL |
 | Edit | `PUT /sales/{id}` | SA, AD |
 | Delete | `DELETE /sales/{id}` | SA |
 | KPIs | `GET /sales/revenue/total`, `/commission/total` | SA, AD, FI |
 | Salesperson performance | `GET /sales/employee/{id}`, `/sales/employee/{id}/performance?startDate=&endDate=` | SA, AD, SL, FI |
 
-UI rules: price > 0; sale date not in the future; commission previewed live (server is authoritative). The vehicle is read-only after creation (`IMMUTABLE_VEHICLE`). After a sale, invalidate inventory, clients, finance, locations and dashboards (§7.3).
+UI rules: price > 0; sale date not in the future; commission previewed live (server is authoritative). The vehicle is read-only after creation (`IMMUTABLE_VEHICLE`). Delete (SA) also removes the sale's own `SALE` ledger row and cancels the reservations the sale fulfilled; it is refused with `409 HAS_FINANCIAL_TRANSACTIONS` only when a non-SALE ledger row (e.g. a refund or fee) was recorded for the vehicle on or after the sale date, so explain that in the confirm dialog. After a sale or a sale delete, invalidate inventory, clients, finance, locations and dashboards (§7.3).
 
 Acceptance: full path inquiry → reservation → deposit paid → sale in the UI, with every side effect visible and every blocked step explaining itself.
 
@@ -472,7 +472,7 @@ Built late on purpose: every widget deep-links into modules that now exist.
 | Finance | `GET /dashboard/finance` | FI, AD, SA |
 | Store manager | `GET /dashboard/store-manager` | SM, AD, SA |
 
-UI rules: each widget is an independent card with its own loading and error state. Dashboards are cached server-side for up to 5 min and cleared after any write, so show "updated x min ago" and a refresh button. Dashboards are not filtered by data scope yet (Appendix C); do not try to filter on the client. AD/SA get a switcher for the other dashboards.
+UI rules: each widget is an independent card with its own loading and error state. Dashboards are cached server-side for up to 5 min and cleared after any write, so show "updated x min ago" and a refresh button. Dashboards are filtered by the employee's data scope on the server and cached per employee (scope, role and ACL changes clear them); do not filter on the client. AD/SA get a switcher for the other dashboards.
 
 ---
 
@@ -1225,13 +1225,15 @@ Plan around these until they are fixed on the backend:
 | Area | Behaviour | Frontend workaround |
 |------|-----------|---------------------|
 | Car search | `GET /cars/search?vin=` ignores `vin` | Filter by VIN on the current page, or use the motorcycle-style `exists` check pattern when one is added |
-| Ledger payment method | `GET /financial-transactions/payment-method/{m}` and the `paymentMethod` search filter fail (transactions have no payment method) | Use `salesByPaymentMethod` from `/financial-transactions/summary` |
+| Ledger payment method / by sale | `GET /financial-transactions/payment-method/{m}`, `GET /financial-transactions/sale/{saleId}` and the `paymentMethod` / `saleId` search filters fail at runtime (transactions have no `paymentMethod` or `sale` attribute) | Use `salesByPaymentMethod` from `/financial-transactions/summary`; on the sale detail, skip the linked-ledger panel (or load `GET /financial-transactions/type/SALE` and match the vehicle on the client) until the by-sale query is fixed |
 | Task transitions | `PUT /tasks/{id}/status` accepts any transition from any signed-in user | Restrict drops to the task's `allowedActions` |
 | Token revocation | Deactivated employees and password changes do not invalidate existing tokens (up to 24 h) | None needed in UI; show `ACCOUNT_INACTIVE` on next login |
 | Inspection queue | `/car-inspections/requiring-inspection` always returns an empty page | Show the list of latest inspections instead |
 | Event reminders | Sent to managers (SM/AD/SA), not to event attendees | Attendees rely on the calendar view |
-| Data scope coverage | LOCATION scope is enforced for cars, motorcycles and storage-location detail/vehicle lists, ASSIGNMENT scope for inquiries and tasks (403 `DATA_SCOPE_DENIED` outside it). Statistics and aggregates, dashboards, clients, sales, reservations, finance and inspections are **not** scoped; DEPARTMENT scope has no consumer | Build the admin screens; do not promise a scoped user that dashboards or totals are filtered |
-| Record ACLs | A grant extends `GET`/`PUT /{id}` for cars, clients, inquiries, reservations, sales and transactions (and overrides the data scope for cars and inquiries); not applied to lists; delete stays role-only | Show an ACL tab only on those six record types |
+| Data scopes (now enforced everywhere) | LOCATION, ASSIGNMENT and DEPARTMENT scopes apply in every module: lists, searches, `totalElements`, statistics, totals and dashboards only contain in-scope records, and by-id calls outside the scope return 403 `DATA_SCOPE_DENIED` (module table: [rbac/README.md §6](rbac/README.md#6-data-scopes-by-module)) | Not a limitation any more: show totals as returned, never compute "company-wide" numbers on the client, and treat a 403 `DATA_SCOPE_DENIED` from a link or deep link as "no access" |
+| Record ACLs | A grant extends `GET`/`PUT /{id}` for cars, clients, inquiries, reservations, sales and transactions (a READ grant also overrides the data scope for those records); not applied to lists; delete stays role-only | Show an ACL tab only on those six record types |
+| Vehicle create validation | `POST /cars` and `POST /motorcycles` validate only the `OnCreate` group, so VIN length, year and price rules are not checked on create | Validate those fields in the form |
+| Admin role escalation | Any ADMIN can assign `SUPER_ADMIN` (including to themselves) and edit their own data scopes; the backend has no guard (security gap) | Hide `SUPER_ADMIN` in the role picker and own-scope editing for non-SA users (UI only; the server still allows it) |
 | Car status endpoint | `PUT /cars/{id}/status` only blocks SOLD changes and MAINTENANCE→RESERVED; AVAILABLE⇄RESERVED is accepted | Offer only the statuses in `allowedActions` |
 
 *Keep this plan in sync with `docs/IMPLEMENTATION_STATUS.md`. Regenerate Appendix B when controllers change.*

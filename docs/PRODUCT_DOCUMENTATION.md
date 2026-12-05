@@ -213,7 +213,7 @@ Hold vehicles for interested customers with deposit management.
 - Record deposit amount and payment status
 - Statuses: Pending, Confirmed, Expired, Cancelled — new reservations start Confirmed; active reservations can be cancelled or expire
 - Background scheduler (every 5 minutes) automatically detects and expires overdue reservations and releases the vehicle
-- One active reservation per vehicle enforced at all times
+- One active reservation per vehicle enforced at all times; a vehicle can be reserved again after an earlier reservation was cancelled or expired
 - Vehicle status automatically updates on reservation changes
 - Convert a confirmed reservation to a sale once the deposit is marked paid (by Sales or Finance)
 - Attach reservation documents (deposit receipts, agreements)
@@ -229,6 +229,7 @@ Record and manage every completed vehicle sale.
 - Attach sale documents (invoice, receipt, agreement)
 - Date-range filtering and sales analytics
 - Commission summaries per employee
+- Deleting a sale (Super Admin) also removes its own ledger entry; it is refused only if other money (for example a refund or fee) was recorded for the vehicle after the sale
 
 ### 4.11 Financial Transaction Management
 
@@ -338,10 +339,10 @@ Layered access control that ensures each person sees and does only what they sho
 - Custom per-employee permissions for exceptional cases (independent of roles)
 
 **Data Scopes** — Control what data each employee can see:
-- **Location Scope** — Restrict cars, motorcycles and storage locations to specific storage locations (access outside the scope is denied with `403 DATA_SCOPE_DENIED`)
-- **Department Scope** — Stored and manageable, but not yet applied to any business query
-- **Assignment Scope** — Show only inquiries and tasks personally assigned to the employee
-- Not scoped: dashboards, statistics, clients, sales, reservations, financial data and inspections show company-wide data
+- **Location Scope** — Restrict everything tied to a vehicle or place (cars, motorcycles, storage locations, inspections, inquiries, sales, reservations, ledger entries, events) to specific storage locations
+- **Assignment Scope** — Show only the employee's own inquiries, tasks, sales and events, and only "their" clients (clients they handle, plus new clients nobody has claimed yet) and those clients' reservations
+- **Department Scope** — The same, widened to records owned by anyone in the listed departments; also limits the employee directory to those departments
+- Scopes apply everywhere, including statistics, totals and every dashboard; opening a record outside the scope is denied with `403 DATA_SCOPE_DENIED`
 
 **Resource-Level ACLs** — Per-record access control for sensitive data:
 - Override role permissions for an individual car, client, inquiry, or sale
@@ -434,8 +435,8 @@ Wrong email and wrong password produce the same error (no account enumeration). 
 Access is evaluated in order, and denied if no rule grants it:
 
 1. **Super Admin override** — always granted full access
-2. **Resource ACL** — explicit per-record grants, ORed onto the role check for reading and updating a record by id; a READ grant also lets a scoped employee see a car or inquiry outside their data scope
-3. **Data scope** — location / assignment filters on vehicles, storage locations, inquiries and tasks (department scope is not yet consumed)
+2. **Resource ACL** — explicit per-record grants, ORed onto the role check for reading and updating a record by id; a READ grant also lets a scoped employee see that car, client, inquiry, reservation, sale or transaction outside their data scope
+3. **Data scope** — location / assignment / department filters, applied in every module and dashboard
 4. **Role permissions** — role-based permission evaluation
 5. **Default deny** — access denied if no rule matches
 
@@ -487,7 +488,7 @@ The backend is a single Spring Boot application. Requests pass through the secur
 
 ## 8. Database Overview
 
-The database has **30+ tables** managed through Flyway versioned migrations (V1–V26).
+The database has **30+ tables** managed through Flyway versioned migrations (V1–V27).
 
 | Group | Tables |
 |-------|--------|

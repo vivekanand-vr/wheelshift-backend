@@ -4,6 +4,7 @@ import java.util.Optional;
 import com.wheelshiftpro.utils.ScopeSpecifications;
 import com.wheelshiftpro.enums.rbac.ResourceType;
 import com.wheelshiftpro.service.rbac.DataScopeFilter;
+import com.wheelshiftpro.service.rbac.ScopeContext;
 import org.springframework.data.domain.PageRequest;
 import com.wheelshiftpro.dto.response.TaskBoardResponse;
 import java.util.LinkedHashMap;
@@ -170,7 +171,7 @@ public class TaskServiceImpl implements TaskService {
         Page<Task> tasksPage;
 
         boolean hasSearch = search != null && !search.trim().isEmpty();
-        if (hasSearch || dataScopeFilter.assignmentRestriction().isPresent()) {
+        if (hasSearch || ownerRestricted()) {
             Specification<Task> spec = (root, query, cb) -> cb.conjunction();
             if (hasSearch) {
                 String searchPattern = "%" + search.toLowerCase() + "%";
@@ -179,7 +180,7 @@ public class TaskServiceImpl implements TaskService {
                     cb.like(cb.lower(root.get("description")), searchPattern)
                 ));
             }
-            tasksPage = taskRepository.findAll(withAssignmentScope(spec), pageable);
+            tasksPage = taskRepository.findAll(withScope(spec), pageable);
         } else {
             tasksPage = taskRepository.findAll(pageable);
         }
@@ -254,7 +255,7 @@ public class TaskServiceImpl implements TaskService {
             spec = spec.and((root, query, cb) -> cb.lessThan(root.get("createdAt"), endDateTime));
         }
 
-        Page<Task> tasksPage = taskRepository.findAll(withAssignmentScope(spec), pageable);
+        Page<Task> tasksPage = taskRepository.findAll(withScope(spec), pageable);
 
         return buildPageResponse(tasksPage);
     }
@@ -281,7 +282,7 @@ public class TaskServiceImpl implements TaskService {
             ));
         }
         
-        Page<Task> tasksPage = taskRepository.findAll(withAssignmentScope(spec), pageable);
+        Page<Task> tasksPage = taskRepository.findAll(withScope(spec), pageable);
 
         return buildPageResponse(tasksPage);
     }
@@ -293,9 +294,9 @@ public class TaskServiceImpl implements TaskService {
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         Page<Task> tasksPage;
-        if (dataScopeFilter.assignmentRestriction().isPresent()) {
+        if (ownerRestricted()) {
             Specification<Task> byStatus = (root, query, cb) -> cb.equal(root.get("status"), status);
-            tasksPage = taskRepository.findAll(withAssignmentScope(byStatus), pageable);
+            tasksPage = taskRepository.findAll(withScope(byStatus), pageable);
         } else {
             tasksPage = taskRepository.findByStatus(status, pageable);
         }
@@ -310,9 +311,9 @@ public class TaskServiceImpl implements TaskService {
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
         Page<Task> tasksPage;
-        if (dataScopeFilter.assignmentRestriction().isPresent()) {
+        if (ownerRestricted()) {
             Specification<Task> byPriority = (root, query, cb) -> cb.equal(root.get("priority"), priority);
-            tasksPage = taskRepository.findAll(withAssignmentScope(byPriority), pageable);
+            tasksPage = taskRepository.findAll(withScope(byPriority), pageable);
         } else {
             tasksPage = taskRepository.findByPriority(priority, pageable);
         }
@@ -330,7 +331,7 @@ public class TaskServiceImpl implements TaskService {
                 cb.lessThan(root.get("dueDate"), LocalDateTime.now()),
                 cb.notEqual(root.get("status"), TaskStatus.DONE)
         );
-        Page<Task> tasksPage = taskRepository.findAll(withAssignmentScope(spec), pageable);
+        Page<Task> tasksPage = taskRepository.findAll(withScope(spec), pageable);
 
         return buildPageResponse(tasksPage);
     }
@@ -385,7 +386,7 @@ public class TaskServiceImpl implements TaskService {
         Map<String, Long> statusCounts = new LinkedHashMap<>();
         for (TaskStatus status : TaskStatus.values()) {
             Specification<Task> spec = (root, query, cb) -> cb.equal(root.get("status"), status);
-            long count = taskRepository.count(withAssignmentScope(spec));
+            long count = taskRepository.count(withScope(spec));
             statusCounts.put(status.name(), count);
         }
 
@@ -393,12 +394,12 @@ public class TaskServiceImpl implements TaskService {
         Map<String, Long> priorityCounts = new LinkedHashMap<>();
         for (TaskPriority priority : TaskPriority.values()) {
             Specification<Task> spec = (root, query, cb) -> cb.equal(root.get("priority"), priority);
-            long count = taskRepository.count(withAssignmentScope(spec));
+            long count = taskRepository.count(withScope(spec));
             priorityCounts.put(priority.name(), count);
         }
 
-        long totalTasks = dataScopeFilter.assignmentRestriction().isPresent()
-                ? taskRepository.count(withAssignmentScope((root, query, cb) -> cb.conjunction()))
+        long totalTasks = ownerRestricted()
+                ? taskRepository.count(withScope((root, query, cb) -> cb.conjunction()))
                 : taskRepository.count();
 
         // Get overdue count
@@ -406,7 +407,7 @@ public class TaskServiceImpl implements TaskService {
                 cb.lessThan(root.get("dueDate"), LocalDateTime.now()),
                 cb.notEqual(root.get("status"), TaskStatus.DONE)
         );
-        long overdueCount = taskRepository.count(withAssignmentScope(overdueSpec));
+        long overdueCount = taskRepository.count(withScope(overdueSpec));
         TaskStatisticsResponse statistics = TaskStatisticsResponse.builder()
                 .totalTasks(totalTasks)
                 .overdueTasks(overdueCount)
@@ -443,7 +444,7 @@ public class TaskServiceImpl implements TaskService {
                 spec = spec.and((root, query, cb) -> cb.equal(root.get("priority"), priority));
             }
 
-            spec = withAssignmentScope(spec);
+            spec = withScope(spec);
 
             boolean done = status == TaskStatus.DONE;
             int limit = done ? finishedLimit : openLimit;
@@ -468,17 +469,22 @@ public class TaskServiceImpl implements TaskService {
                 .build();
     }
 
-    /** 403 {@code DATA_SCOPE_DENIED} when the employee is limited to assigned tasks and this is not theirs. */
+    /** 403 {@code DATA_SCOPE_DENIED} unless the task's assignee passes the ASSIGNMENT / DEPARTMENT scopes. */
     private void assertTaskInScope(Task task) {
-        Long assignee = task.getAssignee() != null ? task.getAssignee().getId() : null;
         // Tasks are not an ACL resource type, so there is no per-record exception
-        dataScopeFilter.assertAssignedToCurrentEmployee(assignee, null, null);
+        dataScopeFilter.check(scope -> scope.allowsOwner(task.getAssignee()), null, null);
     }
 
-    private Specification<Task> withAssignmentScope(Specification<Task> spec) {
-        return dataScopeFilter.assignmentRestriction()
-                .map(me -> spec.and(ScopeSpecifications.<Task>assignedTo("assignee", me)))
+    /** Tasks have no vehicle, so only the owner scopes (ASSIGNMENT / DEPARTMENT) apply. */
+    private Specification<Task> withScope(Specification<Task> spec) {
+        return dataScopeFilter.restriction()
+                .filter(ScopeContext::restrictsOwner)
+                .map(scope -> spec.and(ScopeSpecifications.<Task>owner(scope, "assignee")))
                 .orElse(spec);
+    }
+
+    private boolean ownerRestricted() {
+        return dataScopeFilter.restriction().filter(ScopeContext::restrictsOwner).isPresent();
     }
 
     private PageResponse<TaskResponse> buildPageResponse(Page<Task> page) {

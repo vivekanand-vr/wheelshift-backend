@@ -18,6 +18,12 @@ import com.wheelshiftpro.service.AuditService;
 import com.wheelshiftpro.service.MotorcycleInspectionService;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import com.wheelshiftpro.entity.Motorcycle;
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
+import com.wheelshiftpro.service.rbac.ScopeContext;
+import com.wheelshiftpro.utils.ScopeSpecifications;
+import org.springframework.data.jpa.domain.Specification;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -41,6 +47,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
     private final MotorcycleRepository motorcycleRepository;
     private final EmployeeRepository employeeRepository;
     private final AuditService auditService;
+    private final DataScopeFilter dataScopeFilter;
 
     @Override
     public MotorcycleInspectionResponse createInspection(MotorcycleInspectionRequest request) {
@@ -49,6 +56,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
         if (!motorcycleRepository.existsById(request.getMotorcycleId())) {
             throw new ResourceNotFoundException("Motorcycle", "id", request.getMotorcycleId());
         }
+        assertVehicleInScope(request.getMotorcycleId());
 
         if (request.getInspectorId() != null && !employeeRepository.existsById(request.getInspectorId())) {
             throw new ResourceNotFoundException("Employee", "id", request.getInspectorId());
@@ -78,6 +86,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
 
         MotorcycleInspection inspection = motorcycleInspectionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("MotorcycleInspection", "id", id));
+        assertInScope(inspection);
 
         if (request.getInspectionDate() != null && request.getInspectionDate().isAfter(LocalDate.now())) {
             throw new BusinessException("Inspection date cannot be in the future", "FUTURE_INSPECTION_DATE");
@@ -106,6 +115,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
 
         MotorcycleInspection inspection = motorcycleInspectionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("MotorcycleInspection", "id", id));
+        assertInScope(inspection);
 
         return motorcycleInspectionMapper.toResponse(inspection);
     }
@@ -116,7 +126,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
         log.debug("Fetching all motorcycle inspections - page: {}, size: {}", page, size);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
-        Page<MotorcycleInspection> inspectionsPage = motorcycleInspectionRepository.findAll(pageable);
+        Page<MotorcycleInspection> inspectionsPage = page(ScopeSpecifications.all(), pageable, () -> motorcycleInspectionRepository.findAll(pageable));
 
         return buildPageResponse(inspectionsPage);
     }
@@ -128,6 +138,9 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
         if (!motorcycleInspectionRepository.existsById(id)) {
             throw new ResourceNotFoundException("MotorcycleInspection", "id", id);
         }
+        dataScopeFilter.check(scope -> motorcycleInspectionRepository.exists(
+                ((Specification<MotorcycleInspection>) (r, q, cb) -> cb.equal(r.get("id"), id)).and(scopeSpec(scope))),
+                null, null);
 
         motorcycleInspectionRepository.deleteById(id);
         auditService.log(AuditCategory.INSPECTION, id, "DELETE",
@@ -143,6 +156,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
         if (!motorcycleRepository.existsById(motorcycleId)) {
             throw new ResourceNotFoundException("Motorcycle", "id", motorcycleId);
         }
+        assertVehicleInScope(motorcycleId);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
         List<MotorcycleInspection> inspections = motorcycleInspectionRepository.findByMotorcycleIdOrderByInspectionDateDesc(motorcycleId);
@@ -164,6 +178,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
         if (!motorcycleRepository.existsById(motorcycleId)) {
             throw new ResourceNotFoundException("Motorcycle", "id", motorcycleId);
         }
+        assertVehicleInScope(motorcycleId);
 
         MotorcycleInspection inspection = motorcycleInspectionRepository.findLatestInspectionForMotorcycle(motorcycleId)
                 .orElseThrow(() -> new ResourceNotFoundException("MotorcycleInspection", "motorcycleId", motorcycleId));
@@ -292,5 +307,33 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
                 .last(page.isLast())
                 .first(page.isFirst())
                 .build();
+    }
+    // ---- data scope ----
+
+    /** Inspections follow the inspected vehicle's storage location. */
+    static Specification<MotorcycleInspection> scopeSpec(ScopeContext scope) {
+        return ScopeSpecifications.vehicleLocation(scope, null, "motorcycle");
+    }
+
+    private void assertInScope(MotorcycleInspection inspection) {
+        dataScopeFilter.check(scope -> scope.allowsVehicle(null, inspection.getMotorcycle()), null, null);
+    }
+
+    private void assertVehicleInScope(Long vehicleId) {
+        dataScopeFilter.check(scope -> motorcycleRepository.exists(
+                ScopeSpecifications.<Motorcycle>vehicles(scope).and((r, q, cb) -> cb.equal(r.get("id"), vehicleId))),
+                null, vehicleId);
+    }
+
+    private Page<MotorcycleInspection> page(Specification<MotorcycleInspection> criteria, Pageable pageable, Supplier<Page<MotorcycleInspection>> unrestricted) {
+        return dataScopeFilter.restriction()
+                .map(scope -> motorcycleInspectionRepository.findAll(criteria.and(scopeSpec(scope)), pageable))
+                .orElseGet(unrestricted);
+    }
+
+    private List<MotorcycleInspection> inScope(List<MotorcycleInspection> inspections) {
+        return dataScopeFilter.restriction()
+                .map(scope -> inspections.stream().filter(i -> scope.allowsVehicle(null, i.getMotorcycle())).toList())
+                .orElse(inspections);
     }
 }

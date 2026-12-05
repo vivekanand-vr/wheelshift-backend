@@ -1,6 +1,6 @@
 # WheelShift Pro — Implementation & Test Status
 
-**Last Updated:** December 5, 2026 (motorcycle flows, data-scope/ACL enforcement, cache eviction; earlier: API contract hardening merged in PR #15 — authorization, envelope, sorting, SSE, signed file URLs, typed DTOs, JSON action bodies, allowedActions, UTC dates, V26 events)  
+**Last Updated:** December 5, 2026 (data scopes in every module, repeat reservations (V27), sale delete with its own ledger row; earlier: motorcycle flows, data-scope/ACL enforcement, cache eviction; API contract hardening merged in PR #15 — authorization, envelope, sorting, SSE, signed file URLs, typed DTOs, JSON action bodies, allowedActions, UTC dates, V26 events)  
 **Spec Reference:** [`BUSINESS_LOGIC.md`](./BUSINESS_LOGIC.md)
 
 Track progress for every business logic operation defined in the spec.  
@@ -123,7 +123,7 @@ The **WheelShift Developer** agent reads this file to know which areas need atte
 
 | BL Ref | Operation | Endpoint | Impl Status | Impl Notes | Test Status | Test Notes |
 |--------|-----------|----------|:-----------:|------------|:-----------:|------------|
-| 10.1 | Create reservation | `POST /api/v1/reservations` | ✅ | Vehicle AVAILABLE check, unique-active-reservation, expiry future validation, depositAmount ≥ 0, vehicle status → RESERVED, relationship wiring, audit `REGULAR`, `@Transactional(rollbackFor)` | ✅ | `ReservationServiceImplTest` — happy path, validations (expiry date, deposit amount), car not available, duplicate reservation, relationships wired, audit logged |
+| 10.1 | Create reservation | `POST /api/v1/reservations` | ✅ | Vehicle AVAILABLE check, one active (`PENDING`/`CONFIRMED`) reservation per vehicle (`existsByCarIdAndStatusIn`, 409 `RESERVATION_EXISTS`; a vehicle can be reserved again after cancel/expiry — V27 dropped `uk_reservation_car`), data-scope guard on the vehicle and client, expiry future validation, depositAmount ≥ 0, vehicle status → RESERVED, relationship wiring, audit `REGULAR`, `@Transactional(rollbackFor)` | ✅ | `ReservationServiceImplTest` — happy path, validations (expiry date, deposit amount), car not available, duplicate reservation, relationships wired, audit logged |
 | 10.2 | Cancel reservation | `POST /api/v1/reservations/{id}/cancel` | ✅ | CONFIRMED/PENDING status required, vehicle status revert to AVAILABLE, audit `HIGH` | ✅ | happy path (confirmed & pending), expired/cancelled throw, not found, audit HIGH |
 | 10.3 | Expire reservations (scheduler) | (automated) | ✅ | Status → EXPIRED, vehicle status revert (only if RESERVED), audit `HIGH` with null performedBy | ✅ | batch expiry, car status guard (only saves if RESERVED) |
 | 10.4 | Update deposit status | `PUT /api/v1/reservations/{id}/deposit-status` `{depositPaid}` | ✅ | Updates `depositPaid` boolean, audit `REGULAR` | ✅ | happy path, not found |
@@ -137,7 +137,7 @@ The **WheelShift Developer** agent reads this file to know which areas need atte
 |--------|-----------|----------|:-----------:|------------|:-----------:|------------|
 | 11.1 | Create sale | `POST /api/v1/sales` | ✅ | Vehicle-not-SOLD guard, salePrice > 0, saleDate not-in-future, commission calc (`calculateCommission()`), vehicle → SOLD, client purchase count increment, reservation status → CONFIRMED, storage location count decrement, auto-create `FinancialTransaction` (type SALE), relationship wiring, audit `CRITICAL`, `@Transactional(rollbackFor)` | ✅ | `SaleServiceImplTest` — happy path with all side effects, price validations (zero/negative/null/future date), car not found, car already sold, client/employee not found, commission calculation, financial transaction creation, reservation update, no storage location handling |
 | 11.2 | Update sale | `PUT /api/v1/sales/{id}` | ✅ | Vehicle-ID immutability guard (`IMMUTABLE_VEHICLE`), commission re-calc on price change, audit `HIGH` | ✅ | happy path, price change triggers recalc, changing car throws, not found |
-| 11.3 | Delete sale | `DELETE /api/v1/sales/{id}` (`SA` only) | ✅ | Financial-transaction guard (`existsBySaleCarId`), vehicle status revert to AVAILABLE, client.totalPurchases decrement (if > 0), audit `CRITICAL` | ✅ | happy path with reverts, has financial transactions throws, not found, zero purchases edge case |
+| 11.3 | Delete sale | `DELETE /api/v1/sales/{id}` (`SA` only) | ✅ | Deletes the sale's own `SALE` ledger row(s) with it; blocked (409 `HAS_FINANCIAL_TRANSACTIONS`) only by a non-SALE ledger row for the vehicle dated on/after `saleDate` (`existsPostSaleActivityForCar/ForMotorcycle`), vehicle status revert to AVAILABLE, client.totalPurchases decrement (if > 0), audit `CRITICAL` | ✅ | happy path with reverts (own SALE row removed), post-sale ledger activity throws, earlier history does not block, not found, zero purchases edge case |
 
 ---
 
@@ -208,7 +208,7 @@ The **WheelShift Developer** agent reads this file to know which areas need atte
 
 ## API Contract & Platform (December 2026)
 
-Merged in PR #15 (`fix/api-contract-g01-g21`). Covered by 566 passing tests. Full contract: [`FRONTEND_IMPLEMENTATION_PLAN.md`](./FRONTEND_IMPLEMENTATION_PLAN.md) §3.
+Merged in PR #15 (`fix/api-contract-g01-g21`); later rows (motorcycle flows, data scopes in every module, repeat reservations, sale delete) were added on follow-up branches. Full suite: 648 passing tests. Full contract: [`FRONTEND_IMPLEMENTATION_PLAN.md`](./FRONTEND_IMPLEMENTATION_PLAN.md) §3.
 
 | Area | Status | Notes | Tests |
 |------|:------:|-------|:-----:|
@@ -234,10 +234,12 @@ Merged in PR #15 (`fix/api-contract-g01-g21`). Covered by 566 passing tests. Ful
 | Task board | ✅ | `GET /tasks/board` | ✅ `TaskBoardTest` |
 | Metadata | ✅ | `/meta/enums`, `/meta/file-types` | ✅ `MetaServiceImplTest` |
 | Motorcycle reservations & sales | ✅ | Reservation and sale services accept `carId` XOR `motorcycleId`; cancel/expiry/delete release the right vehicle; motorcycle ledger entry; dashboards handle motorcycle sales | ✅ `MotorcycleReservationAndSaleTest` |
-| Data scope enforcement | ✅ | `DataScopeFilter`: LOCATION (cars, motorcycles, locations) and ASSIGNMENT (inquiries, tasks); EXCLUDE honoured; fail-closed; 403 `DATA_SCOPE_DENIED` | ✅ `DataScopeFilterImplTest`, `DataScopeEnforcementTest` |
+| Data scope enforcement | ✅ | Every module: `DataScopeFilter.restriction()` → `ScopeContext` (resolved once per request), `ScopeSpecifications` in queries, `check(...)` on by-id reads/writes and creates. LOCATION, ASSIGNMENT and DEPARTMENT combined with AND; covers cars, motorcycles, locations, inspections, inquiries, tasks, sales, reservations, clients, ledger, events, employee directory, statistics/totals and all dashboards (module table: [`rbac/README.md`](./rbac/README.md) §6); EXCLUDE honoured; fail-closed; 403 `DATA_SCOPE_DENIED` (ACL READ overrides for the six ACL resource types) | ✅ `DataScopeFilterImplTest`, `DataScopeEnforcementTest`, `DataScopeEverywhereTest`, `ScopeSpecificationsJpaTest` (H2) |
 | Record ACL enforcement | ✅ | `@recordAccess` on `GET`/`PUT /{id}`; level comparison fixed (READ < WRITE < ADMIN) | ✅ `AuthorizationFixesTest` |
 | Authorization helper fixes | ✅ | Plural permission names, ACL-or-permission semantics, real assignment check, custom permissions as authorities | ✅ `AuthorizationFixesTest`, `TokenAndAuthorityTest` |
-| Dashboard cache eviction | ✅ | `DashboardCacheEvictionAspect` clears the 5 dashboard caches after commit of any write; `/dashboard/me` uses the cache | ✅ `DashboardCacheEvictionAspectTest` |
+| Dashboard cache eviction | ✅ | `DashboardCacheEvictionAspect` clears the 5 dashboard caches after commit of any business write (incl. `add*`/`remove*`) and any write in `service.impl.rbac` (scope, role, permission, ACL changes); dashboards are cached per employee; `/dashboard/me` uses the cache | ✅ `DashboardCacheEvictionAspectTest` |
+| Repeat reservations | ✅ | V27 drops `uk_reservation_car`; `Reservation.car`/`motorcycle` are `@ManyToOne`, `Car.reservations` is a list. One active (`PENDING`/`CONFIRMED`) reservation per vehicle; reserve → cancel/expire → reserve again works; a car sale fulfils all active reservations (→ `CONFIRMED`), as for motorcycles | ✅ `ReservationServiceImplTest`, `MotorcycleReservationAndSaleTest` |
+| Sale delete | ✅ | Removes the sale's own `SALE` ledger row(s); blocked only by non-SALE ledger activity dated on/after the sale | ✅ `SaleServiceImplTest` |
 | 401 codes | ✅ | `TOKEN_EXPIRED` / `INVALID_TOKEN` / `AUTHENTICATION_REQUIRED`; wrong-signature tokens handled | ✅ `TokenAndAuthorityTest` |
 
 ### Known gaps
@@ -246,16 +248,16 @@ Merged in PR #15 (`fix/api-contract-g01-g21`). Covered by 566 passing tests. Ful
 |------|:------:|-------|
 | Task status transitions | ⚠️ | Not enforced server-side (BL 13.2) |
 | Car VIN search | ❌ | `GET /cars/search?vin=` ignores `vin` |
-| Ledger payment-method filter | ❌ | `/financial-transactions/payment-method/{m}` and the search filter reference a field transactions don't have |
+| Ledger payment-method / by-sale queries | ❌ | `/financial-transactions/payment-method/{m}`, the search `paymentMethod` and `saleId` filters and `getTransactionsBySaleId` (`/financial-transactions/sale/{saleId}`) query attributes `FinancialTransaction` doesn't have (`paymentMethod`, `sale`), so they fail at runtime |
 | Token revocation | ❌ | Deactivation and password change don't invalidate existing JWTs (≤ 24 h) |
 | Cars requiring inspection | ❌ | `/car-inspections/requiring-inspection` returns an empty page (stub) |
 | Event reminders to attendees | ⚠️ | Reminders still go to SM/AD/SA |
+| Create-time vehicle validation | ⚠️ | `POST /cars` and `POST /motorcycles` validate only the `OnCreate` group, so VIN length, year and price rules are not checked on create |
 | File access log (BL 15.3) | ⚠️ | `FileAccessLog` entity not created |
-| Data scope coverage | ⚠️ | Enforced for cars, motorcycles, storage-location detail/vehicle lists (LOCATION) and inquiries, tasks (ASSIGNMENT). **Not** applied to aggregates (statistics, inventory value, counts), dashboards, clients, sales, reservations, finance, inspections; DEPARTMENT scope has no consumer |
-| Resource ACL coverage | ⚠️ | A grant extends `GET`/`PUT /{id}` for cars, clients, inquiries, reservations, sales, transactions (and overrides data scopes for cars and inquiries). Not in lists; delete is role-only; motorcycles and tasks are not ACL resources |
+| **Admin privilege escalation (security)** | ❌ | Any ADMIN can assign the `SUPER_ADMIN` role (including to themselves) and edit their own data scopes; `EmployeeRoleController` and `RoleServiceImpl.assignRoleToEmployee` have no guard |
+| Resource ACL coverage | ⚠️ | A grant extends `GET`/`PUT /{id}` for cars, clients, inquiries, reservations, sales, transactions (a READ grant also overrides data scopes for those records). Not in lists; delete is role-only; motorcycles and tasks are not ACL resources |
 | Permission-based gating | ⚠️ | Permissions (role + custom) are Spring authorities and in `/auth/me`, but no endpoint is gated on them (role checks are used) |
 | Cache coverage | ⚠️ | Only the five dashboards are cached (evicted after writes). Other configured regions are not wired |
-| Car reservation / sale edge cases | ⚠️ | A car that ever had a reservation cannot get another (DB unique constraint); `DELETE /sales/{id}` is blocked by the sale's own ledger row |
 | Manual car status changes | ⚠️ | Service allows AVAILABLE⇄RESERVED directly; only SOLD and MAINTENANCE→RESERVED are blocked |
 
 ---

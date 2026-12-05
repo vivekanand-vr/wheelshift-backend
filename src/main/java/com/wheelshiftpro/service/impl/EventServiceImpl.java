@@ -24,6 +24,11 @@ import com.wheelshiftpro.repository.MotorcycleRepository;
 import com.wheelshiftpro.security.EmployeeUserDetails;
 import com.wheelshiftpro.service.AuditService;
 import com.wheelshiftpro.service.EventService;
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
+import com.wheelshiftpro.service.rbac.ScopeContext;
+import com.wheelshiftpro.utils.ScopeSpecifications;
+import org.springframework.data.jpa.domain.Specification;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -52,6 +57,7 @@ public class EventServiceImpl implements EventService {
     private final ClientRepository clientRepository;
     private final EventMapper eventMapper;
     private final AuditService auditService;
+    private final DataScopeFilter dataScopeFilter;
 
     @Override
     public EventResponse createEvent(EventRequest request) {
@@ -107,6 +113,7 @@ public class EventServiceImpl implements EventService {
 
         Event event = eventRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Event", "id", id));
+        assertInScope(event);
 
         // Validate endTime > startTime
         if (request.getEndTime() != null && request.getStartTime() != null &&
@@ -132,6 +139,7 @@ public class EventServiceImpl implements EventService {
 
         Event event = eventRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Event", "id", id));
+        assertInScope(event);
 
         return eventMapper.toResponse(event);
     }
@@ -142,7 +150,7 @@ public class EventServiceImpl implements EventService {
         log.debug("Fetching all events - page: {}, size: {}", page, size);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("startTime").descending());
-        Page<Event> eventsPage = eventRepository.findAll(pageable);
+        Page<Event> eventsPage = page(ScopeSpecifications.all(), pageable, () -> eventRepository.findAll(pageable));
 
         return buildPageResponse(eventsPage);
     }
@@ -153,6 +161,7 @@ public class EventServiceImpl implements EventService {
 
         Event event = eventRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Event", "id", id));
+        assertInScope(event);
 
         auditService.log(AuditCategory.SYSTEM, id, "DELETE", AuditLevel.HIGH,
                 resolveCurrentEmployee(), "Event deleted: " + event.getTitle());
@@ -171,7 +180,7 @@ public class EventServiceImpl implements EventService {
         }
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("startTime"));
-        Page<Event> eventsPage = eventRepository.findByAttendeeId(employeeId, pageable);
+        Page<Event> eventsPage = page(attendedBy(employeeId), pageable, () -> eventRepository.findByAttendeeId(employeeId, pageable));
 
         return buildPageResponse(eventsPage);
     }
@@ -186,7 +195,8 @@ public class EventServiceImpl implements EventService {
         }
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("startTime"));
-        Page<Event> eventsPage = eventRepository.findByClientId(clientId, pageable);
+        Page<Event> eventsPage = page((r, q, cb) -> cb.equal(r.get("client").get("id"), clientId), pageable,
+                () -> eventRepository.findByClientId(clientId, pageable));
 
         return buildPageResponse(eventsPage);
     }
@@ -198,7 +208,7 @@ public class EventServiceImpl implements EventService {
         log.debug("Fetching events between {} and {}", startDate, endDate);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("startTime"));
-        List<Event> eventsList = eventRepository.findEventsBetween(startDate, endDate);
+        List<Event> eventsList = inScope(eventRepository.findEventsBetween(startDate, endDate));
         Page<Event> eventsPage = new PageImpl<>(eventsList, pageable, eventsList.size());
 
         return buildPageResponse(eventsPage);
@@ -211,7 +221,7 @@ public class EventServiceImpl implements EventService {
 
         LocalDateTime now = LocalDateTime.now();
         Pageable pageable = PageRequests.of(page, size, Sort.by("startTime"));
-        List<Event> eventsList = eventRepository.findUpcomingEvents(now, pageable);
+        List<Event> eventsList = inScope(eventRepository.findUpcomingEvents(now, pageable));
         Page<Event> eventsPage = new PageImpl<>(eventsList, pageable, eventsList.size());
 
         return buildPageResponse(eventsPage);
@@ -226,7 +236,7 @@ public class EventServiceImpl implements EventService {
         LocalDateTime endOfDay = startOfDay.plusDays(1);
         
         Pageable pageable = PageRequests.of(page, size, Sort.by("startTime"));
-        List<Event> eventsList = eventRepository.findEventsBetween(startOfDay, endOfDay);
+        List<Event> eventsList = inScope(eventRepository.findEventsBetween(startOfDay, endOfDay));
         Page<Event> eventsPage = new PageImpl<>(eventsList, pageable, eventsList.size());
 
         return buildPageResponse(eventsPage);
@@ -238,7 +248,8 @@ public class EventServiceImpl implements EventService {
         log.debug("Searching events by title: {}", title);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("startTime").descending());
-        Page<Event> eventsPage = eventRepository.findByTitleContainingIgnoreCase(title, pageable);
+        Page<Event> eventsPage = page((r, q, cb) -> cb.like(cb.lower(r.get("title")), "%" + title.toLowerCase() + "%"), pageable,
+                () -> eventRepository.findByTitleContainingIgnoreCase(title, pageable));
 
         return buildPageResponse(eventsPage);
     }
@@ -287,5 +298,47 @@ public class EventServiceImpl implements EventService {
             return employeeRepository.getReferenceById(u.getId());
         }
         return null;
+    }
+    // ---- data scope ----
+
+    /**
+     * Events follow the linked vehicle's location (events without a vehicle are not location-bound), and
+     * under ASSIGNMENT / DEPARTMENT scope the employee sees events with an attendee in scope (their own
+     * events, or their department's).
+     */
+    static Specification<Event> scopeSpec(ScopeContext scope) {
+        return ScopeSpecifications.<Event>vehicleLocation(scope, "car", "motorcycle")
+                .and(ScopeSpecifications.attendee(scope));
+    }
+
+    static boolean visible(ScopeContext scope, Event event) {
+        return scope.allowsVehicle(event.getCar(), event.getMotorcycle())
+                && (!scope.restrictsOwner() || event.getAttendees().stream().anyMatch(scope::allowsOwner));
+    }
+
+    private void assertInScope(Event event) {
+        dataScopeFilter.check(scope -> visible(scope, event), null, null);
+    }
+
+    private Page<Event> page(Specification<Event> criteria, Pageable pageable, Supplier<Page<Event>> unrestricted) {
+        return dataScopeFilter.restriction()
+                .map(scope -> eventRepository.findAll(criteria.and(scopeSpec(scope)), pageable))
+                .orElseGet(unrestricted);
+    }
+
+    private List<Event> inScope(List<Event> events) {
+        return dataScopeFilter.restriction()
+                .map(scope -> events.stream().filter(e -> visible(scope, e)).toList())
+                .orElse(events);
+    }
+
+    private static Specification<Event> attendedBy(Long employeeId) {
+        return (r, q, cb) -> {
+            var sub = q.subquery(Long.class);
+            var event = sub.correlate(r);
+            var attendee = event.join("attendees");
+            sub.select(attendee.<Long>get("id")).where(cb.equal(attendee.get("id"), employeeId));
+            return cb.exists(sub);
+        };
     }
 }

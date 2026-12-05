@@ -8,7 +8,7 @@ digraph RbacAuthorization {
   role  [label="@PreAuthorize\nhasAnyRole(...) for the endpoint", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
   acl   [label="…or record ACL grant?\n@recordAccess.canRead / canWrite('CAR', #id)\nREAD < WRITE < ADMIN", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
   own   [label="Ownership where it applies\n(notifications, preferences, profile:\nself or admin)", fillcolor="#dbeafe"];
-  scope [label="Service applies the employee's data scope\nLOCATION → cars, motorcycles, locations\nASSIGNMENT → inquiries, tasks\n(restricted queries; guards on by-id and writes)", fillcolor="#dcfce7"];
+  scope [label="Service applies the employee's data scope in every module\nLOCATION → vehicle / location of the record\nASSIGNMENT · DEPARTMENT → owner of the record\n(restricted queries and totals; guards on by-id and writes)", fillcolor="#dcfce7"];
   override [label="Record ACL READ grant\noverrides the scope for that record", shape=note, fillcolor="#fff7ed", color="#c2410c"];
   ok    [label="Allowed", shape=note, fillcolor="#dcfce7"];
   deny403  [label="403 ACCESS_DENIED", shape=note, fillcolor="#fee2e2", color="#b91c1c"];

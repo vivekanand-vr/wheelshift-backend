@@ -176,4 +176,47 @@ class DataScopeFilterImplTest {
         assertThatCode(() -> filter.assertAssignedToCurrentEmployee(5L, ResourceType.INQUIRY, 1L)).doesNotThrowAnyException();
         org.mockito.Mockito.verify(aclService, never()).hasACLAccess(any(), any(), any(), any());
     }
+
+    @Test
+    @DisplayName("restriction() combines LOCATION, ASSIGNMENT and DEPARTMENT; empty when nothing restricts")
+    void combinedRestriction() {
+        authenticateAs(7, RoleType.SALES);
+        scopes(7, ScopeType.LOCATION, Set.of("3"), Set.of());
+        scopes(7, ScopeType.ASSIGNMENT, Set.of("OWN"), Set.of());
+        scopes(7, ScopeType.DEPARTMENT, Set.of("Sales"), Set.of("hr"));
+
+        com.wheelshiftpro.service.rbac.ScopeContext scope = filter.restriction().orElseThrow();
+
+        assertThat(scope.location().includes()).containsExactly(3L);
+        assertThat(scope.assignee()).isEqualTo(7L);
+        assertThat(scope.departments().includes()).containsExactly("sales");
+        assertThat(scope.departments().excludes()).containsExactly("hr");
+    }
+
+    @Test
+    @DisplayName("an employee without scopes is unrestricted; check() then never evaluates the predicate")
+    void noScopes() {
+        authenticateAs(7, RoleType.SALES);
+        org.mockito.Mockito.lenient().when(dataScopeService.getScopeValues(org.mockito.ArgumentMatchers.eq(7L),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(Set.of());
+
+        assertThat(filter.restriction()).isEmpty();
+        filter.check(scope -> { throw new AssertionError("must not be evaluated"); }, null, null);
+    }
+
+    @Test
+    @DisplayName("check(): out of scope is DATA_SCOPE_DENIED unless an ACL grants READ on the record")
+    void checkHonoursAcl() {
+        authenticateAs(7, RoleType.SALES);
+        scopes(7, ScopeType.LOCATION, Set.of("3"), Set.of());
+        org.mockito.Mockito.lenient().when(dataScopeService.getScopeValues(org.mockito.ArgumentMatchers.eq(7L),
+                org.mockito.ArgumentMatchers.eq(ScopeType.ASSIGNMENT), org.mockito.ArgumentMatchers.any())).thenReturn(Set.of());
+        org.mockito.Mockito.lenient().when(dataScopeService.getScopeValues(org.mockito.ArgumentMatchers.eq(7L),
+                org.mockito.ArgumentMatchers.eq(ScopeType.DEPARTMENT), org.mockito.ArgumentMatchers.any())).thenReturn(Set.of());
+        when(aclService.hasACLAccess(ResourceType.SALE, 1L, 7L, AccessLevel.READ)).thenReturn(true);
+
+        filter.check(scope -> scope.allowsLocation(4L), ResourceType.SALE, 1L);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> filter.check(scope -> scope.allowsLocation(4L), ResourceType.SALE, 2L))
+                .hasFieldOrPropertyWithValue("errorCode", "DATA_SCOPE_DENIED");
+    }
 }

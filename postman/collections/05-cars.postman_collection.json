@@ -1,0 +1,4055 @@
+{
+  "info": {
+    "_postman_id": "b854c675-2639-5044-884f-93c556d11a1e",
+    "name": "05 - Cars",
+    "description": "Car inventory: CRUD, search/filter/paging, moves & movement history, status transitions, statistics, business conflicts, role access and LOCATION data-scope enforcement (403 DATA_SCOPE_DENIED, filtered lists).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// 1) Load the shared auth helper (source kept in the collection variable \"wsAuthLib\")",
+          "eval(pm.collectionVariables.get('wsAuthLib'));",
+          "// 2) Make sure {{accessToken}} is present and not about to expire (logs in via pm.sendRequest otherwise)",
+          "wsAuth.ensureMain();",
+          "",
+          "// 3) Per-request dynamic values (UTC, because the API treats every LocalDateTime as UTC)",
+          "(function () {",
+          "  var VIN_CHARS = 'ABCDEFGHJKLMNPRSTUVWXYZ0123456789'; // no I, O, Q",
+          "  function rand(chars, n) { var s = ''; for (var i = 0; i < n; i++) { s += chars.charAt(Math.floor(Math.random() * chars.length)); } return s; }",
+          "  function iso(offsetMs) { return new Date(Date.now() + offsetMs).toISOString().replace(/\\.\\d{3}Z$/, 'Z'); }",
+          "  function day(offsetDays) { return new Date(Date.now() + offsetDays * 86400000).toISOString().slice(0, 10); }",
+          "  var H = 3600000, D = 86400000;",
+          "  pm.variables.set('uniq', Date.now().toString(36) + rand('abcdefghijkmnpqrstuvwxyz23456789', 4));",
+          "  pm.variables.set('randVin', 'WS' + rand(VIN_CHARS, 15));      // exactly 17 characters",
+          "  pm.variables.set('randMotoVin', 'MC' + rand(VIN_CHARS, 15));  // exactly 17 characters",
+          "  pm.variables.set('randReg', 'KA' + rand('0123456789', 2) + 'WS' + rand('0123456789', 6)); // 12 chars (car max 32, motorcycle max 20)",
+          "  pm.variables.set('isoNow', iso(0));",
+          "  pm.variables.set('isoMinus5h', iso(-5 * H));",
+          "  pm.variables.set('isoMinus3h', iso(-3 * H));",
+          "  pm.variables.set('isoMinus2h', iso(-2 * H));",
+          "  pm.variables.set('isoMinus30m', iso(-H / 2));",
+          "  pm.variables.set('isoPlus1h', iso(H));",
+          "  pm.variables.set('isoPlus1d', iso(D));",
+          "  pm.variables.set('isoPlus1d1h', iso(D + H));",
+          "  pm.variables.set('isoPlus3d', iso(3 * D));",
+          "  pm.variables.set('isoPlus7d', iso(7 * D));",
+          "  pm.variables.set('isoPlus30d', iso(30 * D));",
+          "  pm.variables.set('isoMinus1d', iso(-D));",
+          "  pm.variables.set('isoMinus7d', iso(-7 * D));",
+          "  pm.variables.set('today', day(0));",
+          "  pm.variables.set('yesterday', day(-1));",
+          "  pm.variables.set('tomorrow', day(1));",
+          "  pm.variables.set('lastMonth', day(-30));",
+          "  pm.variables.set('nextMonth', day(30));",
+          "})();"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Collection-level checks that run after every request",
+          "(function () {",
+          "  var name = pm.info.requestName || '';",
+          "  var ct = pm.response.headers.get('Content-Type') || '';",
+          "  var noJson = /\\[binary\\]/.test(name);",
+          "  if (!noJson && pm.response.text().length > 0) {",
+          "    pm.test('[common] response is JSON', function () { pm.expect(ct).to.include('application/json'); });",
+          "  }",
+          "  if (pm.response.code >= 400) {",
+          "    var line = '[' + name + '] HTTP ' + pm.response.code;",
+          "    try {",
+          "      var j = pm.response.json();",
+          "      line += ' code=' + j.code + ' detail=' + j.detail + (j.errors ? ' errors=' + JSON.stringify(j.errors) : '');",
+          "    } catch (e) { line += ' (non-JSON body)'; }",
+          "    console.log(line);",
+          "  }",
+          "  // A 401 on a request that did not deliberately test authentication means a stale/foreign token:",
+          "  // forget all cached tokens so the next request logs in again.",
+          "  if (pm.response.code === 401 && name.indexOf('401') === -1) {",
+          "    eval(pm.collectionVariables.get('wsAuthLib'));",
+          "    wsAuth.clearAll();",
+          "    console.warn('[wsAuth] unexpected 401 - cleared cached tokens');",
+          "  }",
+          "})();"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "wsAuthLib",
+      "value": "var wsAuth = (function () {\n  // Roles that have credentials in the environment (email_<ROLE> / password_<ROLE>).\n  var ROLES = ['SUPER_ADMIN', 'ADMIN', 'SALES', 'INSPECTOR', 'FINANCE', 'STORE_MANAGER', 'SCOPED'];\n  var MARGIN_MS = 30000; // refresh 30 s before the token expires\n\n  function env(k) { return pm.environment.get(k); }\n  function setEnv(k, v) { pm.environment.set(k, v); }\n\n  // tokenExpiresAt is an Instant: ISO-8601 string (or epoch seconds/ms). Stored as epoch ms.\n  function toEpochMs(v) {\n    if (v === null || v === undefined || v === '') { return Date.now() + 60 * 60 * 1000; }\n    if (typeof v === 'number') { return v < 1e12 ? v * 1000 : v; }\n    var t = Date.parse(v);\n    return isNaN(t) ? Date.now() + 60 * 60 * 1000 : t;\n  }\n\n  function isFresh(tokenVar, expVar) {\n    var token = env(tokenVar);\n    var exp = Number(env(expVar) || 0);\n    return !!token && exp - MARGIN_MS > Date.now();\n  }\n\n  function storeSession(data, tokenVar, expVar, role) {\n    setEnv(tokenVar, data.accessToken);\n    setEnv(expVar, String(toEpochMs(data.tokenExpiresAt)));\n    if (role && data.employeeId !== undefined && data.employeeId !== null) {\n      setEnv('employeeId_' + role, String(data.employeeId));\n    }\n  }\n\n  // The API has no refresh endpoint (stateless JWT, no refresh token), so \"refresh\" = log in again.\n  function login(role, tokenVar, expVar) {\n    var email = env('email_' + role);\n    var password = env('password_' + role);\n    if (!email || !password) {\n      console.warn('[wsAuth] no credentials in environment for role ' + role + ' (email_' + role + ' / password_' + role + ')');\n      return;\n    }\n    pm.sendRequest({\n      url: env('baseUrl') + '/api/v1/auth/login',\n      method: 'POST',\n      header: [{ key: 'Content-Type', value: 'application/json' }],\n      body: { mode: 'raw', raw: JSON.stringify({ email: email, password: password }) }\n    }, function (err, res) {\n      if (err) { console.error('[wsAuth] login as ' + role + ' failed: ' + err); return; }\n      if (res.code !== 200) { console.error('[wsAuth] login as ' + role + ' failed: HTTP ' + res.code + ' ' + res.text()); return; }\n      storeSession(res.json().data, tokenVar, expVar, role);\n      console.log('[wsAuth] logged in as ' + role + ' -> ' + tokenVar);\n    });\n  }\n\n  return {\n    ROLES: ROLES,\n    storeSession: storeSession,\n    toEpochMs: toEpochMs,\n    // Main token used by the collection-level Bearer {{accessToken}} auth (SUPER_ADMIN unless mainRole is set).\n    ensureMain: function () {\n      if (!isFresh('accessToken', 'tokenExpiresAt')) {\n        login(env('mainRole') || 'SUPER_ADMIN', 'accessToken', 'tokenExpiresAt');\n      }\n    },\n    // Per-role token used by requests whose auth is Bearer {{token_<ROLE>}}.\n    ensureRole: function (role) {\n      if (!isFresh('token_' + role, 'tokenExpiresAt_' + role)) {\n        login(role, 'token_' + role, 'tokenExpiresAt_' + role);\n      }\n    },\n    forgetRole: function (role) { setEnv('token_' + role, ''); setEnv('tokenExpiresAt_' + role, ''); },\n    clearAll: function () {\n      setEnv('accessToken', ''); setEnv('tokenExpiresAt', '');\n      ROLES.forEach(function (r) { setEnv('token_' + r, ''); setEnv('tokenExpiresAt_' + r, ''); });\n    }\n  };\n})();",
+      "type": "string",
+      "description": "Shared auth helper. Loaded with eval() by the collection and role-specific pre-request scripts."
+    }
+  ],
+  "item": [
+    {
+      "name": "Setup",
+      "item": [
+        {
+          "name": "Setup — pick a car model — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 200) {",
+                  "  pm.environment.set('seedCarModelId', String(json.data.content[0].id));",
+                  "}",
+                  "pm.test('At least one car model exists (seeded by V16)', function () { pm.expect(json.data.content.length).to.be.above(0); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/car-models?page=0&size=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "car-models"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "1"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Happy path",
+      "item": [
+        {
+          "name": "Create car — 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('carId', String(json.data.id));",
+                  "  pm.environment.set('carIdVin', String(json.data.vinNumber));",
+                  "  pm.environment.set('carIdReg', String(json.data.registrationNumber));",
+                  "}",
+                  "pm.test('Car is AVAILABLE at the requested location', function () { pm.expect(json.data.status).to.eql('AVAILABLE'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{randVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Get car by id — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Car details', function () {",
+                  "  pm.expect(json.data.vinNumber).to.eql(pm.environment.get('carIdVin'));",
+                  "  pm.expect(json.data.storageLocationId).to.eql(Number(pm.environment.get('seedLocationId')));",
+                  "  pm.expect(json.data.allowedActions).to.exist;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "List cars (page 0, size 5, sort=createdAt,desc) — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Paged response', function () { pm.expect(json.data.content.length).to.be.at.most(5); pm.expect(json.data.pageNumber).to.eql(0); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars?page=0&size=5&sort=createdAt,desc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "5"
+                },
+                {
+                  "key": "sort",
+                  "value": "createdAt,desc"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "List cars — size above max is capped at 100 — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('pageSize capped', function () { pm.expect(json.data.pageSize).to.eql(100); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars?page=0&size=500",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "500"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Search cars by VIN — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Contains the created car', function () { pm.expect(json.data.content.map(function (c) { return c.id; })).to.include(Number(pm.environment.get('carId'))); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/search?vin={{carIdVin}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "vin",
+                  "value": "{{carIdVin}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Search cars by status + location + year + price — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('All results match the filters', function () { json.data.content.forEach(function (c) { pm.expect(c.status).to.eql('AVAILABLE'); pm.expect(c.year).to.be.within(2020, 2024); }); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/search?status=AVAILABLE&storageLocationId={{seedLocationId}}&minYear=2020&maxYear=2024&minPrice=500000&maxPrice=2000000&page=0&size=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "AVAILABLE"
+                },
+                {
+                  "key": "storageLocationId",
+                  "value": "{{seedLocationId}}"
+                },
+                {
+                  "key": "minYear",
+                  "value": "2020"
+                },
+                {
+                  "key": "maxYear",
+                  "value": "2024"
+                },
+                {
+                  "key": "minPrice",
+                  "value": "500000"
+                },
+                {
+                  "key": "maxPrice",
+                  "value": "2000000"
+                },
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "20"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Cars by status AVAILABLE — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/status/AVAILABLE?page=0&size=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "status",
+                "AVAILABLE"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "20"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Cars by location — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/location/{{seedLocationId}}?page=0&size=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "location",
+                "{{seedLocationId}}"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "20"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Update car (colour, mileage, price) — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Updated', function () { pm.expect(json.data.color).to.eql('Midnight Blue'); pm.expect(json.data.mileageKm).to.eql(19000); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{carIdVin}}\",\n  \"registrationNumber\": \"{{carIdReg}}\",\n  \"year\": 2022,\n  \"color\": \"Midnight Blue\",\n  \"mileageKm\": 19000,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 935000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Move car to another location — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}/move",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}",
+                "move"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"locationId\": {{otherLocationId}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Car now at the other location — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('storageLocationId changed', function () { pm.expect(json.data.storageLocationId).to.eql(Number(pm.environment.get('otherLocationId'))); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Car movement history — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('At least one movement recorded', function () { pm.expect(json.data.content.length).to.be.above(0); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}/movements?page=0&size=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}",
+                "movements"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "20"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Move car back (deprecated query param) — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}/move?locationId={{seedLocationId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}",
+                "move"
+              ],
+              "query": [
+                {
+                  "key": "locationId",
+                  "value": "{{seedLocationId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Status AVAILABLE → MAINTENANCE — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}",
+                "status"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"MAINTENANCE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Status MAINTENANCE → RESERVED — 409 INVALID_STATUS_TRANSITION",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is INVALID_STATUS_TRANSITION', function () { pm.expect(json.code).to.eql('INVALID_STATUS_TRANSITION'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}",
+                "status"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"RESERVED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Status MAINTENANCE → AVAILABLE — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}",
+                "status"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"AVAILABLE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Status → SOLD directly — 409 INVALID_STATUS_TRANSITION",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is INVALID_STATUS_TRANSITION', function () { pm.expect(json.code).to.eql('INVALID_STATUS_TRANSITION'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}",
+                "status"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"SOLD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Inventory statistics — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/statistics",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "statistics"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Inventory statistics as STORE_MANAGER — 200",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('STORE_MANAGER');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/statistics",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "statistics"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_STORE_MANAGER}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Inventory value — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Is a number', function () { pm.expect(json.data).to.be.a('number'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/inventory-value",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "inventory-value"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Validation",
+      "item": [
+        {
+          "name": "Create car — missing carModelId, VIN, year — 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is VALIDATION_ERROR', function () { pm.expect(json.code).to.eql('VALIDATION_ERROR'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });",
+                  "pm.test('Field errors include carModelId, vinNumber, year', function () { var f = (json.errors || []).map(function (e) { return e.field; }); pm.expect(f).to.include.members([\"carModelId\", \"vinNumber\", \"year\"]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"color\": \"Red\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create car — 16-char VIN — 422 (KNOWN QUIRK: create only validates the OnCreate group)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is VALIDATION_ERROR', function () { pm.expect(json.code).to.eql('VALIDATION_ERROR'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });",
+                  "pm.test('Field errors include vinNumber', function () { var f = (json.errors || []).map(function (e) { return e.field; }); pm.expect(f).to.include.members([\"vinNumber\"]); });",
+                  "if (pm.response.code === 201) { pm.environment.set('quirkCarId', String(json.data.id)); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"WS1234567890ABCD\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "CarController.createCar uses @Validated(OnCreate.class), so @Size/@Min/@Max (Default group) are not checked on create and this currently returns 201. The test documents the intended contract; a car created by it is removed in Cleanup."
+          }
+        },
+        {
+          "name": "Update car — 16-char VIN — 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is VALIDATION_ERROR', function () { pm.expect(json.code).to.eql('VALIDATION_ERROR'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });",
+                  "pm.test('Field errors include vinNumber', function () { var f = (json.errors || []).map(function (e) { return e.field; }); pm.expect(f).to.include.members([\"vinNumber\"]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"WS1234567890ABCD\",\n  \"registrationNumber\": \"{{carIdReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Update car — year 1975 and negative mileage — 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is VALIDATION_ERROR', function () { pm.expect(json.code).to.eql('VALIDATION_ERROR'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });",
+                  "pm.test('Field errors include year, mileageKm', function () { var f = (json.errors || []).map(function (e) { return e.field; }); pm.expect(f).to.include.members([\"year\", \"mileageKm\"]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{carIdVin}}\",\n  \"registrationNumber\": \"{{carIdReg}}\",\n  \"year\": 1975,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": -5,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Update car — negative selling price — 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is VALIDATION_ERROR', function () { pm.expect(json.code).to.eql('VALIDATION_ERROR'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });",
+                  "pm.test('Field errors include sellingPrice', function () { var f = (json.errors || []).map(function (e) { return e.field; }); pm.expect(f).to.include.members([\"sellingPrice\"]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{carIdVin}}\",\n  \"registrationNumber\": \"{{carIdReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": -1,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create car — invalid date format — 400 MALFORMED_REQUEST",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () { pm.response.to.have.status(400); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is MALFORMED_REQUEST', function () { pm.expect(json.code).to.eql('MALFORMED_REQUEST'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{randVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"05/12/2026\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Move car — no body and no query param — 400 INVALID_ARGUMENT",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () { pm.response.to.have.status(400); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is INVALID_ARGUMENT', function () { pm.expect(json.code).to.eql('INVALID_ARGUMENT'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}/move",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}",
+                "move"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Move car — empty body — 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is VALIDATION_ERROR', function () { pm.expect(json.code).to.eql('VALIDATION_ERROR'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });",
+                  "pm.test('Field errors include locationId', function () { var f = (json.errors || []).map(function (e) { return e.field; }); pm.expect(f).to.include.members([\"locationId\"]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}/move",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}",
+                "move"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Update status — empty body — 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is VALIDATION_ERROR', function () { pm.expect(json.code).to.eql('VALIDATION_ERROR'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });",
+                  "pm.test('Field errors include status', function () { var f = (json.errors || []).map(function (e) { return e.field; }); pm.expect(f).to.include.members([\"status\"]); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}",
+                "status"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Update status — unknown status — 400 MALFORMED_REQUEST",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () { pm.response.to.have.status(400); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is MALFORMED_REQUEST', function () { pm.expect(json.code).to.eql('MALFORMED_REQUEST'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}",
+                "status"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"FLYING\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Cars by status — unknown status — 400 INVALID_PARAMETER_TYPE",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () { pm.response.to.have.status(400); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is INVALID_PARAMETER_TYPE', function () { pm.expect(json.code).to.eql('INVALID_PARAMETER_TYPE'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/status/FLYING",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "status",
+                "FLYING"
+              ]
+            }
+          }
+        },
+        {
+          "name": "List cars — unknown sort field — 400 INVALID_SORT_FIELD",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 400', function () { pm.response.to.have.status(400); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is one of INVALID_SORT_FIELD, INVALID_ARGUMENT', function () { pm.expect(json.code).to.be.oneOf([\"INVALID_SORT_FIELD\", \"INVALID_ARGUMENT\"]); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars?sort=noSuchField,asc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ],
+              "query": [
+                {
+                  "key": "sort",
+                  "value": "noSuchField,asc"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Conflicts",
+      "item": [
+        {
+          "name": "Create car — duplicate VIN — 409 DUPLICATE_RESOURCE",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is DUPLICATE_RESOURCE', function () { pm.expect(json.code).to.eql('DUPLICATE_RESOURCE'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{carIdVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create car — duplicate registration — 409 DUPLICATE_RESOURCE",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is DUPLICATE_RESOURCE', function () { pm.expect(json.code).to.eql('DUPLICATE_RESOURCE'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{randVin}}\",\n  \"registrationNumber\": \"{{carIdReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create car — unknown car model — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": 999999,\n  \"vinNumber\": \"{{randVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create car — unknown location — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{randVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": 999999,\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Setup — record a PURCHASE transaction for the car — 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('carPurchaseTxnId', String(json.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/financial-transactions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "financial-transactions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carId\": {{carId}},\n  \"transactionType\": \"PURCHASE\",\n  \"amount\": 850000,\n  \"transactionDate\": \"{{isoMinus1d}}\",\n  \"description\": \"Acquisition from auction\",\n  \"vendorName\": \"Bangalore Auto Auctions\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Delete car with ledger rows — 409 CAR_HAS_TRANSACTIONS",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 409', function () { pm.response.to.have.status(409); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is CAR_HAS_TRANSACTIONS', function () { pm.expect(json.code).to.eql('CAR_HAS_TRANSACTIONS'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Cleanup — delete the PURCHASE transaction — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/financial-transactions/{{carPurchaseTxnId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "financial-transactions",
+                "{{carPurchaseTxnId}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Not found",
+      "item": [
+        {
+          "name": "Get car — unknown id — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/999999",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "999999"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Update car — unknown id — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/999999",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "999999"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{randVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Delete car — unknown id — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/999999",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "999999"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Update car status — unknown id — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/999999/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "999999",
+                "status"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"AVAILABLE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Move car — unknown id — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/999999/move",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "999999",
+                "move"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"locationId\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Move car — unknown target location — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}/move",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}",
+                "move"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"locationId\": 999999\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Auth & authorization",
+      "item": [
+        {
+          "name": "List cars — no token — 401 AUTHENTICATION_REQUIRED",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401', function () { pm.response.to.have.status(401); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is AUTHENTICATION_REQUIRED', function () { pm.expect(json.code).to.eql('AUTHENTICATION_REQUIRED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "List cars — garbage token — 401 INVALID_TOKEN",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401', function () { pm.response.to.have.status(401); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is INVALID_TOKEN', function () { pm.expect(json.code).to.eql('INVALID_TOKEN'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "this.is-not-a.jwt",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "List cars — expired token — 401 TOKEN_EXPIRED",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401', function () { pm.response.to.have.status(401); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is TOKEN_EXPIRED', function () { pm.expect(json.code).to.eql('TOKEN_EXPIRED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{expiredToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "{{expiredToken}} is an HS384 JWT that expired in 2024, signed with the default dev jwt.secret. If your server uses a different JWT_SECRET this returns INVALID_TOKEN instead."
+          }
+        },
+        {
+          "name": "Create car — no token — 401 AUTHENTICATION_REQUIRED",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401', function () { pm.response.to.have.status(401); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is AUTHENTICATION_REQUIRED', function () { pm.expect(json.code).to.eql('AUTHENTICATION_REQUIRED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{randVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create car — garbage token — 401 INVALID_TOKEN",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401', function () { pm.response.to.have.status(401); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is INVALID_TOKEN', function () { pm.expect(json.code).to.eql('INVALID_TOKEN'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "this.is-not-a.jwt",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{randVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create car — expired token — 401 TOKEN_EXPIRED",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 401', function () { pm.response.to.have.status(401); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is TOKEN_EXPIRED', function () { pm.expect(json.code).to.eql('TOKEN_EXPIRED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{expiredToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{randVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "{{expiredToken}} is an HS384 JWT that expired in 2024, signed with the default dev jwt.secret. If your server uses a different JWT_SECRET this returns INVALID_TOKEN instead."
+          }
+        },
+        {
+          "name": "Create car — as SALES — 403 ACCESS_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SALES');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SALES}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{randVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Update car — as INSPECTOR — 403 ACCESS_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('INSPECTOR');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_INSPECTOR}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{carIdVin}}\",\n  \"registrationNumber\": \"{{carIdReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Delete car — as STORE_MANAGER — 403 ACCESS_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('STORE_MANAGER');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_STORE_MANAGER}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Update car status — as FINANCE — 403 ACCESS_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('FINANCE');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}",
+                "status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_FINANCE}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"MAINTENANCE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Move car — as SALES — 403 ACCESS_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SALES');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}/move",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}",
+                "move"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SALES}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"locationId\": {{otherLocationId}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Inventory statistics — as SALES — 403 ACCESS_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SALES');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/statistics",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "statistics"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SALES}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Inventory value — as STORE_MANAGER — 403 ACCESS_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('STORE_MANAGER');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is ACCESS_DENIED', function () { pm.expect(json.code).to.eql('ACCESS_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/inventory-value",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "inventory-value"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_STORE_MANAGER}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get car as SALES — 200 (any authenticated user can read)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SALES');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SALES}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Create car as STORE_MANAGER — 201",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('STORE_MANAGER');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('smCarId', String(json.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_STORE_MANAGER}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{randVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Cleanup — delete STORE_MANAGER's car — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{smCarId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{smCarId}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Data scope (LOCATION INCLUDE)",
+      "item": [
+        {
+          "name": "Scope setup — create scoped test employee — 201 (409 if it already exists)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is one of 201, 409', function () { pm.expect(pm.response.code).to.be.oneOf([201, 409]); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('scopedEmployeeId', String(json.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/employees",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "employees"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Scoped Tester\",\n  \"email\": \"{{email_SCOPED}}\",\n  \"password\": \"{{password_SCOPED}}\",\n  \"phone\": \"+91-98450-60006\",\n  \"position\": \"Yard Supervisor\",\n  \"department\": \"Operations\",\n  \"joinDate\": \"{{today}}\",\n  \"status\": \"ACTIVE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Scope setup — look up scoped test employee id — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "var me = (json.data.content || []).find(function (e) { return e.email === pm.environment.get('email_SCOPED'); });",
+                  "pm.test('Scoped employee found', function () { pm.expect(me).to.be.an('object'); });",
+                  "if (me) { pm.environment.set('scopedEmployeeId', String(me.id)); pm.environment.set('employeeId_SCOPED', String(me.id)); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/employees?search={{email_SCOPED}}&size=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "employees"
+              ],
+              "query": [
+                {
+                  "key": "search",
+                  "value": "{{email_SCOPED}}"
+                },
+                {
+                  "key": "size",
+                  "value": "20"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scope setup — find STORE_MANAGER role id — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 200) {",
+                  "  pm.environment.set('storeManagerRoleId', String(json.data.id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/roles/name/STORE_MANAGER",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "roles",
+                "name",
+                "STORE_MANAGER"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scope setup — give scoped employee the STORE_MANAGER role — 200 (409 if already assigned)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is one of 200, 409', function () { pm.expect(pm.response.code).to.be.oneOf([200, 409]); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{scopedEmployeeId}}/roles/{{storeManagerRoleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{scopedEmployeeId}}",
+                "roles",
+                "{{storeManagerRoleId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scope setup — add LOCATION INCLUDE scope — 201 (409 if present)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is one of 201, 409', function () { pm.expect(pm.response.code).to.be.oneOf([201, 409]); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('carsScopeId', String(json.data.id));",
+                  "}",
+                  "if (pm.response.code === 201) { pm.test('Scope echoes the request', function () { pm.expect(json.data.scopeType).to.eql('LOCATION'); pm.expect(json.data.effect).to.eql('INCLUDE'); pm.expect(String(json.data.scopeValue)).to.eql(pm.environment.get('seedLocationId')); }); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{scopedEmployeeId}}/scopes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{scopedEmployeeId}}",
+                "scopes"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"scopeType\": \"LOCATION\",\n  \"scopeValue\": \"{{seedLocationId}}\",\n  \"effect\": \"INCLUDE\",\n  \"description\": \"Postman: restrict to one location\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Scope setup — list scoped employee scopes — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "var s = (json.data || []).find(function (x) { return x.scopeType === 'LOCATION' && String(x.scopeValue) === pm.environment.get('seedLocationId'); });",
+                  "pm.test('LOCATION scope is present', function () { pm.expect(s).to.be.an('object'); });",
+                  "if (s) { pm.environment.set('carsScopeId', String(s.id)); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/{{scopedEmployeeId}}/scopes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "{{scopedEmployeeId}}",
+                "scopes"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scope setup — car inside scope (seed location) — 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('scopeCarInId', String(json.data.id));",
+                  "  pm.environment.set('scopeCarInIdVin', String(json.data.vinNumber));",
+                  "  pm.environment.set('scopeCarInIdReg', String(json.data.registrationNumber));",
+                  "}",
+                  "pm.test('Car is AVAILABLE at the requested location', function () { pm.expect(json.data.status).to.eql('AVAILABLE'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{randVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{seedLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Scope setup — car outside scope (other location) — 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () { pm.response.to.have.status(201); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 201) {",
+                  "  pm.environment.set('scopeCarOutId', String(json.data.id));",
+                  "  pm.environment.set('scopeCarOutIdVin', String(json.data.vinNumber));",
+                  "  pm.environment.set('scopeCarOutIdReg', String(json.data.registrationNumber));",
+                  "}",
+                  "pm.test('Car is AVAILABLE at the requested location', function () { pm.expect(json.data.status).to.eql('AVAILABLE'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{randVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{otherLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Scope setup — log in as scoped employee (fresh token) — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 200) { eval(pm.collectionVariables.get('wsAuthLib')); wsAuth.storeSession(json.data, 'token_SCOPED', 'tokenExpiresAt_SCOPED', 'SCOPED'); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email_SCOPED}}\",\n  \"password\": \"{{password_SCOPED}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Scoped employee — get in-scope car — 200",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SCOPED');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{scopeCarInId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{scopeCarInId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SCOPED}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scoped employee — get out-of-scope car — 403 DATA_SCOPE_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SCOPED');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is DATA_SCOPE_DENIED', function () { pm.expect(json.code).to.eql('DATA_SCOPE_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{scopeCarOutId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{scopeCarOutId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SCOPED}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scoped employee — list cars hides out-of-scope car — 200",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SCOPED');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "var ids = json.data.content.map(function (c) { return c.id; });",
+                  "pm.test('Out-of-scope car is absent', function () { pm.expect(ids).to.not.include(Number(pm.environment.get('scopeCarOutId'))); });",
+                  "pm.test('In-scope car is present', function () { pm.expect(ids).to.include(Number(pm.environment.get('scopeCarInId'))); });",
+                  "pm.test('Every car is at the scoped location', function () { json.data.content.forEach(function (c) { pm.expect(c.storageLocationId).to.eql(Number(pm.environment.get('seedLocationId'))); }); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars?page=0&size=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "100"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SCOPED}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scoped employee — search by the other location hides out-of-scope car — 200",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SCOPED');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Out-of-scope car is absent', function () { pm.expect(json.data.content.map(function (c) { return c.id; })).to.not.include(Number(pm.environment.get('scopeCarOutId'))); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/search?storageLocationId={{otherLocationId}}&size=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "storageLocationId",
+                  "value": "{{otherLocationId}}"
+                },
+                {
+                  "key": "size",
+                  "value": "100"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SCOPED}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scoped employee — change status of out-of-scope car — 403 DATA_SCOPE_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SCOPED');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is DATA_SCOPE_DENIED', function () { pm.expect(json.code).to.eql('DATA_SCOPE_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{scopeCarOutId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{scopeCarOutId}}",
+                "status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SCOPED}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"MAINTENANCE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Scoped employee — create car at out-of-scope location — 403 DATA_SCOPE_DENIED",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SCOPED');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 403', function () { pm.response.to.have.status(403); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is DATA_SCOPE_DENIED', function () { pm.expect(json.code).to.eql('DATA_SCOPE_DENIED'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SCOPED}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"carModelId\": {{seedCarModelId}},\n  \"vinNumber\": \"{{randVin}}\",\n  \"registrationNumber\": \"{{randReg}}\",\n  \"year\": 2022,\n  \"color\": \"Pearl White\",\n  \"mileageKm\": 18500,\n  \"engineCc\": 1497,\n  \"status\": \"AVAILABLE\",\n  \"storageLocationId\": {{otherLocationId}},\n  \"purchaseDate\": \"{{lastMonth}}\",\n  \"purchasePrice\": 850000,\n  \"sellingPrice\": 945000,\n  \"doors\": 4,\n  \"seats\": 5,\n  \"topSpeedKmh\": 180,\n  \"features\": {\n    \"sunroof\": \"yes\",\n    \"airbags\": \"6\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Remove the LOCATION scope — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/rbac/employees/scopes/{{carsScopeId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "rbac",
+                "employees",
+                "scopes",
+                "{{carsScopeId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Scoped employee — out-of-scope car is readable again — 200",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SCOPED');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{scopeCarOutId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{scopeCarOutId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SCOPED}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Cleanup — delete in-scope car — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{scopeCarInId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{scopeCarInId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Cleanup — delete out-of-scope car — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{scopeCarOutId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{scopeCarOutId}}"
+              ]
+            }
+          }
+        }
+      ],
+      "description": "Creates/uses the non-admin test employee {{email_SCOPED}} (STORE_MANAGER), restricts it to {{seedLocationId}}, checks a car at {{otherLocationId}} is denied and hidden, then removes the scope."
+    },
+    {
+      "name": "Cleanup",
+      "item": [
+        {
+          "name": "Delete quirk car if one was created — 200/404",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('quirkCarId')) { pm.environment.set('quirkCarId', '999999'); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is one of 200, 404', function () { pm.expect(pm.response.code).to.be.oneOf([200, 404]); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.environment.unset('quirkCarId');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{quirkCarId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{quirkCarId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Delete car — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get deleted car — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });",
+                  "pm.test('Error body has status/title/detail', function () { pm.expect(json.status).to.eql(pm.response.code); pm.expect(json.title).to.be.a('string'); pm.expect(json.detail).to.be.a('string'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/cars/{{carId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cars",
+                "{{carId}}"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
