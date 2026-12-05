@@ -105,6 +105,16 @@ class AllowedActionsServiceImplTest {
         }
 
         @Test
+        @DisplayName("actions follow permissions: INSPECTOR with a custom cars:write grant may edit and move")
+        void customGrantAddsActions() {
+            com.wheelshiftpro.security.RbacTestSupport.authenticate(
+                    com.wheelshiftpro.security.RbacTestSupport.employee(1L, RoleType.INSPECTOR), "cars:write");
+
+            assertThat(service.forCar(CarResponse.builder().status(CarStatus.AVAILABLE).build()))
+                    .containsExactly("EDIT", "MOVE", "CHANGE_STATUS:MAINTENANCE", "CREATE_INSPECTION");
+        }
+
+        @Test
         @DisplayName("finance has no actions on a car")
         void financeNothing() {
             as(1, RoleType.FINANCE);

@@ -1,6 +1,6 @@
 # WheelShift Pro — Frontend Implementation Plan & API Contract
 
-**Status:** v2.0 — December 4, 2026 (backend contract finalised on `master`)
+**Status:** v2.2 — December 5, 2026 (backend contract finalised on `master`; permission-based authorization with a fixed catalog, RBAC escalation guards; data scopes in every module, repeat reservations, sale delete rule)
 **Audience:** frontend developers, with backend developers as reviewers
 **Source of truth:** the running API's OpenAPI spec (`/api-docs`, exported to `docs/api/openapi.json`) and this document. Where older docs disagree, the code wins.
 
@@ -43,9 +43,9 @@ The app shell, authentication and API client already exist in the frontend. This
 
 | Area | State |
 |------|-------|
-| Endpoints | ~315 REST endpoints across 31 controllers under `/api/v1` (Appendix B) |
+| Endpoints | ~308 REST endpoints across 31 controllers under `/api/v1` (Appendix B; the permission each one checks: [rbac/README.md](./rbac/README.md) §5) |
 | Auth | Stateless JWT (HS256), `Authorization: Bearer <token>`, 24 h expiry, no refresh token. Self-service password and profile endpoints. |
-| Authorization | Every endpoint has method-level role checks (`@PreAuthorize`); ownership checks on personal resources; `allowedActions` on detail responses |
+| Authorization | Every endpoint checks a permission (`@PreAuthorize("hasAuthority('cars:write')")`; permissions come from the employee's roles plus custom grants — catalog and matrix in [rbac/README.md](./rbac/README.md) §4–5); ownership checks on personal resources; `allowedActions` on detail responses |
 | Real-time | SSE at `GET /api/v1/notifications/stream/me` (header auth or one-time ticket), heartbeat every 25 s |
 | Files | Upload via `POST /files/upload`. Every `*Url` in responses is a signed, expiring URL that works directly in `<img>`. |
 | AI | Similar vehicles and lead scoring; both degrade gracefully (`similaritiesAvailable` / `aiAvailable = false`) |
@@ -127,10 +127,10 @@ Errors are **not** enveloped. They use an RFC 7807-style body:
 |------|----------------|--------------|
 | 400 | `MALFORMED_REQUEST`, `INVALID_SORT_FIELD`, bad param | Toast `detail` (usually a client bug, so log it with `X-Request-Id`) |
 | 401 | `TOKEN_EXPIRED` (expired token), `INVALID_TOKEN` (malformed or wrongly signed), `AUTHENTICATION_REQUIRED` (no token), `SESSION_EXPIRED` (`/auth/me`), `AUTHENTICATION_FAILED` (login) | Clear session, redirect to `/login?next=…` (on the login form: show "Invalid email or password"). `/auth/validate-session` answers 200 with `{valid:false, errorCode:"TOKEN_EXPIRED"}` instead of a 401. |
-| 403 | `ACCESS_DENIED`, `DATA_SCOPE_DENIED` (record outside the employee's data scope), `NOT_NOTIFICATION_RECIPIENT`, `INSUFFICIENT_PERMISSIONS`, `ACCOUNT_INACTIVE`, `INVALID_FILE_SIGNATURE` | Show no-access state; never log out. `ACCOUNT_INACTIVE` on login: "Account inactive, contact your administrator". |
+| 403 | `ACCESS_DENIED`, `DATA_SCOPE_DENIED` (record outside the employee's data scope; can come from any module's by-id read/update/delete, and from creating a sale, reservation, inspection or ledger row on an out-of-scope vehicle), `NOT_NOTIFICATION_RECIPIENT`, `INSUFFICIENT_PERMISSIONS`, `ACCOUNT_INACTIVE`, `INVALID_FILE_SIGNATURE`; RBAC administration: `SELF_MODIFICATION_FORBIDDEN`, `SUPER_ADMIN_PROTECTED`, `PRIVILEGED_ROLE_FORBIDDEN`, `RBAC_PERMISSION_GRANT_FORBIDDEN`, `PERMISSION_NOT_HELD` | Show no-access state; never log out. `ACCOUNT_INACTIVE` on login: "Account inactive, contact your administrator". |
 | 404 | — | Detail pages show a "Not found" empty state |
 | 409 | business code (`LAST_SUPER_ADMIN`, `MODEL_HAS_VEHICLES`, `TASK_DONE_CANNOT_DELETE`, `INVALID_CURRENT_PASSWORD`, …) | Toast with friendly copy from a `code → message` map; map `errors[]` to fields if present |
-| 422 | `@Valid` failure with `errors[]` | Map `errors[].field` onto form fields (`setError`) |
+| 422 | `VALIDATION_ERROR` (`@Valid` failure with `errors[]`); unusable value without `errors[]`: `UNKNOWN_PERMISSION`, `INVALID_SCOPE_VALUE`, `SCOPE_TYPE_VALUE_IMMUTABLE`, `ACL_SUBJECT_NOT_FOUND` | Map `errors[].field` onto form fields (`setError`); otherwise show `detail` next to the field that carried the value |
 | 500 | — | Generic toast; show `X-Request-Id` (exposed via CORS) for support |
 
 ### 3.6 Session (`/auth/me` and login)
@@ -156,7 +156,7 @@ Errors are **not** enveloped. They use an RFC 7807-style body:
 }
 ```
 
-- `permissions` is the **effective** set (role permissions plus custom employee permissions); gate UI on these where possible so custom roles work without frontend changes.
+- `permissions` is the **effective** set (the permissions of the employee's roles plus their custom grants) and is exactly what the server checks. Gate menus, routes and buttons on permission codes (e.g. show "Inquiries" when `permissions` contains `inquiries:read`), not on role names, so custom grants work without frontend changes. The catalog and the endpoint → permission table are in [rbac/README.md](./rbac/README.md) §4–5.
 - `accessToken`/`tokenType` are only present on login. Use `tokenExpiresAt` for a "session expires in 5 min" warning.
 - Self-service: `PUT /auth/me/password {currentPassword, newPassword}` (409 `INVALID_CURRENT_PASSWORD` / `PASSWORD_UNCHANGED`) and `PUT /auth/me/profile {name, phone?, profileImageId?}`, which returns the refreshed session. Existing tokens stay valid after a password change.
 - UI gating is cosmetic: the server enforces every role and ownership rule.
@@ -227,7 +227,7 @@ Every endpoint has a typed response, including statistics, dashboards and conver
 | Client picker | `GET /clients/lookup?q=&status=ACTIVE` → `{id, name, email, phone, status}` |
 | Which buttons to show on a detail page | `allowedActions: string[]` on `GET /cars/{id}`, `/motorcycles/{id}`, `/inquiries/{id}`, `/reservations/{id}`, `/tasks/{id}` |
 
-`allowedActions` vocabulary: `EDIT`, `MOVE`, `DELETE`, `ASSIGN`, `CANCEL`, `CHANGE_STATUS:<STATUS>`, `CREATE_RESERVATION`, `CREATE_INSPECTION`, `CREATE_INQUIRY`, `CONVERT_TO_RESERVATION`, `CONVERT_TO_SALE`, `SCORE_LEAD`, `MARK_DEPOSIT_PAID`, `MARK_DEPOSIT_UNPAID`. Render exactly these actions and hide the rest. It is absent on list items.
+`allowedActions` vocabulary: `EDIT`, `MOVE`, `DELETE`, `ASSIGN`, `CANCEL`, `CHANGE_STATUS:<STATUS>`, `CREATE_RESERVATION`, `CREATE_INSPECTION`, `CREATE_INQUIRY`, `CONVERT_TO_RESERVATION`, `CONVERT_TO_SALE`, `SCORE_LEAD`, `MARK_DEPOSIT_PAID`, `MARK_DEPOSIT_UNPAID`. They are computed from the caller's permissions (the same ones the action endpoints check) and the record state. Render exactly these actions and hide the rest. It is absent on list items.
 
 ---
 
@@ -378,21 +378,21 @@ Acceptance: a SALES user creates a lead, sees its score, responds, converts it t
 | Cancel | `POST /reservations/{id}/cancel` | SA, AD, SL |
 | Convert → sale | `POST /reservations/{id}/convert-to-sale {employeeId?}` → `SaleResponse` | SA, AD, SL |
 
-UI rules: one active reservation per vehicle; expiry in the future; deposit ≥ 0. Show "Convert to sale" disabled with a checklist (CONFIRMED + deposit paid) when `CONVERT_TO_SALE` is not in `allowedActions`. Expiry runs server-side, so refetch on focus.
+UI rules: one active (`PENDING`/`CONFIRMED`) reservation per vehicle (`409 RESERVATION_EXISTS`); a vehicle whose earlier reservation was cancelled or expired can be reserved again, so show the reservation history on the vehicle page rather than assuming one reservation; expiry in the future; deposit ≥ 0. Show "Convert to sale" disabled with a checklist (CONFIRMED + deposit paid) when `CONVERT_TO_SALE` is not in `allowedActions`. Expiry runs server-side, so refetch on focus.
 
 #### 5b. Sales
 
 | Screen | Endpoints | Roles |
 |--------|-----------|-------|
 | List + date range | `GET /sales`, `/sales/date-range` | SA, AD, SL, FI |
-| Detail with linked ledger entry | `GET /sales/{id}`, `GET /financial-transactions/sale/{saleId}` | sale: SA, AD, SL, FI · ledger: SA, AD, FI |
+| Detail with linked ledger entry | `GET /sales/{id}`, `GET /financial-transactions/sale/{saleId}` (currently fails, Appendix C) | sale: SA, AD, SL, FI · ledger: SA, AD, FI |
 | Create (direct) | `POST /sales` | SA, AD, SL |
 | Edit | `PUT /sales/{id}` | SA, AD |
 | Delete | `DELETE /sales/{id}` | SA |
 | KPIs | `GET /sales/revenue/total`, `/commission/total` | SA, AD, FI |
 | Salesperson performance | `GET /sales/employee/{id}`, `/sales/employee/{id}/performance?startDate=&endDate=` | SA, AD, SL, FI |
 
-UI rules: price > 0; sale date not in the future; commission previewed live (server is authoritative). The vehicle is read-only after creation (`IMMUTABLE_VEHICLE`). After a sale, invalidate inventory, clients, finance, locations and dashboards (§7.3).
+UI rules: price > 0; sale date not in the future; commission previewed live (server is authoritative). The vehicle is read-only after creation (`IMMUTABLE_VEHICLE`). Delete (SA) also removes the sale's own `SALE` ledger row and cancels the reservations the sale fulfilled; it is refused with `409 HAS_FINANCIAL_TRANSACTIONS` only when a non-SALE ledger row (e.g. a refund or fee) was recorded for the vehicle on or after the sale date, so explain that in the confirm dialog. After a sale or a sale delete, invalidate inventory, clients, finance, locations and dashboards (§7.3).
 
 Acceptance: full path inquiry → reservation → deposit paid → sale in the UI, with every side effect visible and every blocked step explaining itself.
 
@@ -472,7 +472,7 @@ Built late on purpose: every widget deep-links into modules that now exist.
 | Finance | `GET /dashboard/finance` | FI, AD, SA |
 | Store manager | `GET /dashboard/store-manager` | SM, AD, SA |
 
-UI rules: each widget is an independent card with its own loading and error state. Dashboards are cached server-side for up to 5 min and cleared after any write, so show "updated x min ago" and a refresh button. Dashboards are not filtered by data scope yet (Appendix C); do not try to filter on the client. AD/SA get a switcher for the other dashboards.
+UI rules: each widget is an independent card with its own loading and error state. Dashboards are cached server-side for up to 5 min and cleared after any write, so show "updated x min ago" and a refresh button. Dashboards are filtered by the employee's data scope on the server and cached per employee (scope, role and ACL changes clear them); do not filter on the client. AD/SA get a switcher for the other dashboards.
 
 ---
 
@@ -480,18 +480,26 @@ UI rules: each widget is an independent card with its own loading and error stat
 
 ![RBAC authorization](images/rbac-authorization.png)
 
-| Screen | Endpoints | Roles |
+| Screen | Endpoints | Permission (default roles) |
 |--------|-----------|-------|
-| Roles + permission matrix | `GET /rbac/roles`, `/rbac/roles/{id}`, `/rbac/permissions`, `/rbac/permissions/role/{roleId}` | SA, AD (read) |
-| Role / permission writes | `POST/PUT/DELETE /rbac/roles…`, `POST/DELETE /rbac/roles/{id}/permissions/{permId}`, `POST/PUT/DELETE /rbac/permissions…` | SA |
-| Effective permissions of an employee | `GET /rbac/permissions/employee/{id}` | SA, AD |
-| Custom employee permissions | `GET /rbac/employee-permissions/employees/{id}` (SA, AD) · `POST`/`DELETE` (SA) | as listed |
-| Data scopes | `GET/POST /rbac/employees/{id}/scopes`, `PUT/DELETE /rbac/employees/scopes/{scopeId}` | SA, AD |
-| Record sharing (ACL tab on car / client / inquiry / reservation / sale) | `GET/POST /rbac/acl/{resourceType}/{resourceId}`, `DELETE /rbac/acl/{aclId}` | SA, AD |
-| Audit log viewer | `GET /audit-logs?category=&level=&action=&entityId=&performedById=` | SA, AD |
-| File admin | `/files/statistics`, `/files/{id}/archive`, `/restore`, `/soft`, `/hard`, `/files/cleanup` | SA, AD (archive/restore + SM) |
+| Roles + permission matrix (read-only) | `GET /rbac/roles`, `/rbac/roles/{id}`, `/rbac/permissions` (catalog with `group`, `description`), `/rbac/permissions/matrix`, `/rbac/permissions/role/{roleId}` | `rbac:read` (SA, AD) |
+| Effective permissions of an employee | `GET /rbac/permissions/employee/{id}` | `rbac:read` (SA, AD) |
+| Employee roles (inline on employee detail) | `GET /rbac/employees/{id}/roles` · `POST/DELETE /rbac/employees/{id}/roles/{roleId}` | `rbac:read` · `rbac:roles:assign` (SA, AD) |
+| Custom permissions (employee detail tab) | `GET /rbac/employee-permissions/employees/{id}` · `POST` `{permission, reason}` · `DELETE …/permissions/{code}` | `rbac:read` · `rbac:permissions:grant` (SA) |
+| Data scopes | `GET/POST /rbac/employees/{id}/scopes`, `PUT/DELETE /rbac/employees/scopes/{scopeId}` | `rbac:read` · `rbac:scopes:manage` (SA, AD) |
+| Record sharing (ACL tab on car / client / inquiry / reservation / sale / transaction) | `GET/POST /rbac/acl/{resourceType}/{resourceId}`, `DELETE /rbac/acl/{aclId}` · delete all: `DELETE /rbac/acl/{type}/{id}` | `rbac:read` · `rbac:acl:manage` (SA, AD) · `rbac:acl:purge` (SA) |
+| Audit log viewer | `GET /audit-logs?category=&level=&action=&entityId=&performedById=` | `audit-logs:read` (SA, AD) |
+| File admin | `/files/statistics`, `/files/{id}/archive`, `/restore`, `/soft`, `/hard`, `/files/cleanup` | `files:admin` / `files:archive` / `files:delete` (SA, AD; archive/restore + SM) |
 
-UI rules: system roles are read-only. Role delete is blocked while employees hold it; permission delete while roles use it. All RBAC changes are CRITICAL-audited, so require typed confirmation. After changing the current user's own roles, reload `/auth/me`.
+![RBAC administration guards](images/rbac-admin-guards.png)
+
+UI rules:
+- **Roles and permissions are read-only.** There is no create/edit/delete for roles or permissions and no editing of the matrix; render the matrix from `GET /rbac/permissions/matrix` with the catalog's `group` as section headers.
+- **Custom grants** use a picker over the catalog (`GET /rbac/permissions`), sending the code (`{"permission": "clients:read", "reason": "…"}`). For a non-SUPER_ADMIN granter, list only permissions in their own `/auth/me` `permissions` and no `rbac:*`. Show grants separately from role permissions on the employee page.
+- **Guards** (disable in advance, and map the codes if the server still refuses): nobody edits their own roles, grants, scopes or ACLs (`SELF_MODIFICATION_FORBIDDEN`); SUPER_ADMIN employees — including their account, status and password on the employee screens — and the SUPER_ADMIN/ADMIN roles are editable only by a SUPER_ADMIN (`SUPER_ADMIN_PROTECTED`, `PRIVILEGED_ROLE_FORBIDDEN`); the last SUPER_ADMIN keeps the role and stays active (`LAST_SUPER_ADMIN`); assigning a role twice → `ROLE_ALREADY_ASSIGNED`.
+- **Data scope form:** `LOCATION` → storage-location picker (sends the id), `DEPARTMENT` → free text (trimmed), `ASSIGNMENT` → fixed value `OWN`. Only effect and description can be edited afterwards (`SCOPE_TYPE_VALUE_IMMUTABLE`); otherwise delete and re-add.
+- **ACL form:** recipient picker for employees (`/employees/lookup`) or roles; the viewer and roles they hold are not selectable.
+- Changes take effect on the target's next request (no re-login). All RBAC changes are CRITICAL-audited, so require typed confirmation.
 
 ---
 
@@ -522,7 +530,7 @@ Playwright journeys (§8), accessibility pass, route-level code splitting, virtu
 | Admin › Roles & permissions | ✅ | 👁 | — | — | — | — |
 | Admin › Audit logs / Files / Templates | ✅ | ✅ | — | — | — | — |
 
-✅ full · ✏️ partial write · 👁 read-only · — hidden. This matrix matches the server's `@PreAuthorize` rules (Appendix B). Gate on `permissions` from `/auth/me` where possible.
+✅ full · ✏️ partial write · 👁 read-only · — hidden. This matrix matches the server's default role → permission matrix (Appendix B, [rbac/README.md](./rbac/README.md) §4). Gate on `permissions` from `/auth/me`, so custom grants are reflected.
 
 ---
 
@@ -572,7 +580,7 @@ The backend enforces all of these; the UI pre-empts them so users rarely see a 4
 | `IMMUTABLE_VEHICLE` (sale), `IMMUTABLE_TRANSACTION` (SALE tx) | Read-only fields |
 | `TASK_DONE_CANNOT_DELETE` | Hide delete on DONE |
 | Dates: inspection, sale, transaction ≤ today; task due and reservation expiry > now; event end > start | Date-picker min/max |
-| `SYSTEM_ROLE_MODIFY/DELETE`, `ROLE_HAS_EMPLOYEES`, `PERMISSION_HAS_ROLES` | Lock icon / disabled delete |
+| `SELF_MODIFICATION_FORBIDDEN`, `SUPER_ADMIN_PROTECTED`, `PRIVILEGED_ROLE_FORBIDDEN`, `RBAC_PERMISSION_GRANT_FORBIDDEN`, `PERMISSION_NOT_HELD`, `LAST_SUPER_ADMIN` | Disable the control in advance: no role/permission/scope/ACL editing on your own row; SUPER_ADMIN rows and the SUPER_ADMIN/ADMIN roles editable only when the viewer holds `ROLE_SUPER_ADMIN`; offer only permissions the viewer holds and no `rbac:*` unless SUPER_ADMIN |
 
 ### 7.3 Cross-module query invalidation
 
@@ -680,7 +688,7 @@ Fetch values and labels at runtime with `GET /meta/enums`. Reference:
 
 ## Appendix B — Endpoint Index
 
-Generated from the controllers. All paths are relative to `/api/v1`. Roles: SA/AD/SL/IN/FI/SM; **Auth** = any signed-in employee. Self-or-admin ownership checks apply to personal notification and preference endpoints.
+Generated from the controllers. All paths are relative to `/api/v1`. Roles: SA/AD/SL/IN/FI/SM — the roles that hold the endpoint's permission by default (an employee with a custom grant of that permission can call it too); **Auth** = every role (self-service endpoints, or a permission all six roles hold). Self-or-`notifications:admin` ownership checks apply to personal notification and preference endpoints. The permission code each endpoint checks is listed in [rbac/README.md §5](./rbac/README.md#5-endpoint--permission).
 
 <!-- generated from controllers by scripts — do not edit by hand -->
 
@@ -1153,7 +1161,7 @@ Generated from the controllers. All paths are relative to `/api/v1`. Roles: SA/A
 | Method | Path | Roles | Body |
 |---|---|---|---|
 | POST | `/rbac/employee-permissions/employees/{employeeId}` | SA | `EmployeePermissionRequest` |
-| DELETE | `/rbac/employee-permissions/employees/{employeeId}/permissions/{permissionId}` | SA |  |
+| DELETE | `/rbac/employee-permissions/employees/{employeeId}/permissions/{permission}` (code or id) | SA |  |
 | GET | `/rbac/employee-permissions/employees/{employeeId}` | SA, AD |  |
 | GET | `/rbac/employee-permissions/employees/{employeeId}/permission-names` | SA, AD |  |
 | DELETE | `/rbac/employee-permissions/employees/{employeeId}` | SA |  |
@@ -1173,16 +1181,14 @@ Generated from the controllers. All paths are relative to `/api/v1`. Roles: SA/A
 </details>
 
 <details>
-<summary><b>Permission</b> — <code>/rbac/permissions</code> (8)</summary>
+<summary><b>Permission</b> — <code>/rbac/permissions</code> (6, read-only)</summary>
 
 | Method | Path | Roles | Body |
 |---|---|---|---|
-| POST | `/rbac/permissions` | SA | `PermissionRequest` |
-| PUT | `/rbac/permissions/{permissionId}` | SA | `PermissionRequest` |
-| DELETE | `/rbac/permissions/{permissionId}` | SA |  |
+| GET | `/rbac/permissions` | SA, AD |  |
+| GET | `/rbac/permissions/matrix` | SA, AD |  |
 | GET | `/rbac/permissions/{permissionId}` | SA, AD |  |
 | GET | `/rbac/permissions/name/{name}` | SA, AD |  |
-| GET | `/rbac/permissions` | SA, AD |  |
 | GET | `/rbac/permissions/role/{roleId}` | SA, AD |  |
 | GET | `/rbac/permissions/employee/{employeeId}` | SA, AD |  |
 
@@ -1201,18 +1207,13 @@ Generated from the controllers. All paths are relative to `/api/v1`. Roles: SA/A
 </details>
 
 <details>
-<summary><b>Role</b> — <code>/rbac/roles</code> (8)</summary>
+<summary><b>Role</b> — <code>/rbac/roles</code> (3, read-only)</summary>
 
 | Method | Path | Roles | Body |
 |---|---|---|---|
-| POST | `/rbac/roles` | SA | `RoleRequest` |
-| PUT | `/rbac/roles/{roleId}` | SA | `RoleRequest` |
-| DELETE | `/rbac/roles/{roleId}` | SA |  |
 | GET | `/rbac/roles/{roleId}` | SA, AD |  |
 | GET | `/rbac/roles/name/{name}` | SA, AD |  |
 | GET | `/rbac/roles` | SA, AD |  |
-| POST | `/rbac/roles/{roleId}/permissions/{permissionId}` | SA |  |
-| DELETE | `/rbac/roles/{roleId}/permissions/{permissionId}` | SA |  |
 
 </details>
 
@@ -1225,13 +1226,15 @@ Plan around these until they are fixed on the backend:
 | Area | Behaviour | Frontend workaround |
 |------|-----------|---------------------|
 | Car search | `GET /cars/search?vin=` ignores `vin` | Filter by VIN on the current page, or use the motorcycle-style `exists` check pattern when one is added |
-| Ledger payment method | `GET /financial-transactions/payment-method/{m}` and the `paymentMethod` search filter fail (transactions have no payment method) | Use `salesByPaymentMethod` from `/financial-transactions/summary` |
+| Ledger payment method / by sale | `GET /financial-transactions/payment-method/{m}`, `GET /financial-transactions/sale/{saleId}` and the `paymentMethod` / `saleId` search filters fail at runtime (transactions have no `paymentMethod` or `sale` attribute) | Use `salesByPaymentMethod` from `/financial-transactions/summary`; on the sale detail, skip the linked-ledger panel (or load `GET /financial-transactions/type/SALE` and match the vehicle on the client) until the by-sale query is fixed |
 | Task transitions | `PUT /tasks/{id}/status` accepts any transition from any signed-in user | Restrict drops to the task's `allowedActions` |
 | Token revocation | Deactivated employees and password changes do not invalidate existing tokens (up to 24 h) | None needed in UI; show `ACCOUNT_INACTIVE` on next login |
 | Inspection queue | `/car-inspections/requiring-inspection` always returns an empty page | Show the list of latest inspections instead |
 | Event reminders | Sent to managers (SM/AD/SA), not to event attendees | Attendees rely on the calendar view |
-| Data scope coverage | LOCATION scope is enforced for cars, motorcycles and storage-location detail/vehicle lists, ASSIGNMENT scope for inquiries and tasks (403 `DATA_SCOPE_DENIED` outside it). Statistics and aggregates, dashboards, clients, sales, reservations, finance and inspections are **not** scoped; DEPARTMENT scope has no consumer | Build the admin screens; do not promise a scoped user that dashboards or totals are filtered |
-| Record ACLs | A grant extends `GET`/`PUT /{id}` for cars, clients, inquiries, reservations, sales and transactions (and overrides the data scope for cars and inquiries); not applied to lists; delete stays role-only | Show an ACL tab only on those six record types |
+| Data scopes (now enforced everywhere) | LOCATION, ASSIGNMENT and DEPARTMENT scopes apply in every module: lists, searches, `totalElements`, statistics, totals and dashboards only contain in-scope records, and by-id calls outside the scope return 403 `DATA_SCOPE_DENIED` (module table: [rbac/README.md §6](rbac/README.md#6-data-scopes-by-module)) | Not a limitation any more: show totals as returned, never compute "company-wide" numbers on the client, and treat a 403 `DATA_SCOPE_DENIED` from a link or deep link as "no access" |
+| Record ACLs | A grant extends `GET`/`PUT /{id}` for cars, clients, inquiries, reservations, sales and transactions (a READ grant also overrides the data scope for those records); not applied to lists; delete stays role-only | Show an ACL tab only on those six record types |
+| Vehicle create validation | `POST /cars` and `POST /motorcycles` validate only the `OnCreate` group, so VIN length, year and price rules are not checked on create | Validate those fields in the form |
+| Admin role escalation | Any ADMIN can assign `SUPER_ADMIN` (including to themselves) and edit their own data scopes; the backend has no guard (security gap) | Hide `SUPER_ADMIN` in the role picker and own-scope editing for non-SA users (UI only; the server still allows it) |
 | Car status endpoint | `PUT /cars/{id}/status` only blocks SOLD changes and MAINTENANCE→RESERVED; AVAILABLE⇄RESERVED is accepted | Offer only the statuses in `allowedActions` |
 
 *Keep this plan in sync with `docs/IMPLEMENTATION_STATUS.md`. Regenerate Appendix B when controllers change.*

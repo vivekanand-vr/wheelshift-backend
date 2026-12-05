@@ -48,7 +48,7 @@ and development workflow.
                     ▼
           ┌─────────────────┐
           │   Controller    │  @RestController  /api/v1/{resource}
-          │                 │  @PreAuthorize — method-level RBAC
+          │                 │  @PreAuthorize — permission per method
           │                 │  returns ApiResponse<T> / PageResponse<T>
           └────────┬────────┘
                    │  (any exception ──► GlobalExceptionHandler ──► ErrorResponse)
@@ -256,7 +256,7 @@ wheelshift-backend/
 │   │       ├── application-test.properties     ← test profile
 │   │       ├── logback-spring.xml              ← logging config
 │   │       ├── db/
-│   │       │   ├── migration/   ← V{n}__{Description}.sql  (Flyway-managed; latest V26)
+│   │       │   ├── migration/   ← V{n}__{Description}.sql  (Flyway-managed; latest V27)
 │   │       │   └── rollbacks/   ← rollback_V{n}.sql        (manual, documented)
 │   │       ├── META-INF/
 │   │       │   └── additional-spring-configuration-metadata.json
@@ -343,7 +343,7 @@ A violation is a **build failure** — fix the code, never suppress the test.
 │                                                                     │
 │  ┌─────────────────────────────────────────────────────────────┐   │
 │  │  RBAC subsystem                                             │   │
-│  │  Role ──► Permission ──► Employee                           │   │
+│  │  Employee ──► Role ──► Permission (fixed in code)           │   │
 │  │  ResourceACL  EmployeePermission  EmployeeDataScope         │   │
 │  └─────────────────────────────────────────────────────────────┘   │
 │                                                                     │
@@ -425,7 +425,7 @@ The checklist below uses a hypothetical **`ServiceRecord`** feature as the runni
 Create the next versioned script in `src/main/resources/db/migration/`:
 
 ```sql
--- File: V27__Add_Service_Records_Table.sql   (latest existing migration is V26)
+-- File: V28__Add_Service_Records_Table.sql   (latest existing migration is V27)
 CREATE TABLE service_records (
     id             BIGINT       NOT NULL AUTO_INCREMENT,
     car_id         BIGINT       NOT NULL,
@@ -445,7 +445,7 @@ Rules:
 - File name: `V{next_number}__{Description_In_Title_Case}.sql` (double underscore)
 - **Never modify** an existing migration — create a new one instead
 - Always include `created_at` / `updated_at` columns if the entity will extend `BaseEntity`
-- Add a matching rollback in `db/rollbacks/rollback_V27.sql`
+- Add a matching rollback in `db/rollbacks/rollback_V28.sql`
 - `DATETIME` columns hold **UTC** (JVM TZ and `hibernate.jdbc.time_zone` are pinned to UTC)
 
 ### Step 2 — Entity
@@ -661,7 +661,7 @@ public class ServiceRecordServiceImpl implements ServiceRecordService {
 Rules:
 - Paginated (client-facing) methods **must** build their `Pageable` with `utils/PageRequests.of(page, size, defaultSort)` — never `PageRequest.of(...)` directly. This is what makes the global `sort=field,asc|desc` parameter work (`SortParameterFilter` → `SortContextHolder`), enforces the 100-row cap and maps unknown fields to 400 `INVALID_SORT_FIELD`. (`PageRequest.of(0, n)` is only acceptable for internal fixed "top N" queries that are not exposed as a pageable list.)
 - List results are returned as `PageResponse<T>` (`PageResponse.from(page)`), never Spring's `Page<T>`
-- Use `security/CurrentEmployee` (`get()`, `require()`, `requireId()`, `isAdmin()`, `assertSelfOrAdmin(...)`) to obtain the current user — don't parse the JWT or pass the caller's id from the client
+- Use `security/CurrentEmployee` (`get()`, `require()`, `requireId()`, `hasAuthority(code)`, `assertSelfOr(permission, ...)`) to obtain the current user — don't parse the JWT or pass the caller's id from the client
 - Class name **must** end with `Impl` (enforced by ArchUnit)
 - Use `@Transactional(readOnly = true)` on read methods — improves DB performance
 - Always log creates/updates at `INFO`, reads at `DEBUG`
@@ -684,7 +684,7 @@ public class ServiceRecordController {
     private final ServiceRecordService serviceRecordService;  // ← inject interface, not impl
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
+    @PreAuthorize("hasAuthority('" + Perm.SERVICE_RECORDS_WRITE + "')")   // new catalog permission, see §7
     @Operation(summary = "Create service record")
     public ResponseEntity<ApiResponse<ServiceRecordResponse>> create(
             @Valid @RequestBody ServiceRecordRequest request) {
@@ -694,14 +694,14 @@ public class ServiceRecordController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.SERVICE_RECORDS_READ + "')")
     @Operation(summary = "Get service record by ID")
     public ResponseEntity<ApiResponse<ServiceRecordResponse>> getById(@PathVariable Long id) {
         return ResponseEntity.ok(ApiResponse.success(serviceRecordService.getServiceRecordById(id)));
     }
 
     @GetMapping("/car/{carId}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.SERVICE_RECORDS_READ + "')")
     @Operation(summary = "Get all service records for a car")
     public ResponseEntity<ApiResponse<PageResponse<ServiceRecordResponse>>> getByCarId(
             @PathVariable Long carId,
@@ -712,7 +712,7 @@ public class ServiceRecordController {
     }
 
     @PutMapping("/{id}/status")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
+    @PreAuthorize("hasAuthority('" + Perm.SERVICE_RECORDS_WRITE + "')")
     @Operation(summary = "Change service record status")
     public ResponseEntity<ApiResponse<Void>> updateStatus(
             @PathVariable Long id,
@@ -722,7 +722,7 @@ public class ServiceRecordController {
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.SERVICE_RECORDS_DELETE + "')")
     @Operation(summary = "Delete service record")
     public ResponseEntity<ApiResponse<Void>> delete(@PathVariable Long id) {
         serviceRecordService.deleteServiceRecord(id);
@@ -735,7 +735,7 @@ Rules:
 - Class name **must** end with `Controller` (enforced by ArchUnit)
 - Always inject the **interface**, never the `Impl` class
 - Use `@Valid` on all `@RequestBody` parameters
-- **Every endpoint needs `@PreAuthorize`** (use `isAuthenticated()` for "any logged-in employee") — see [roles below](#7-security--rbac)
+- **Every endpoint needs `@PreAuthorize` with a catalog permission** (`hasAuthority('" + Perm.X + "')`; never `hasRole`/`hasAnyRole`; `isAuthenticated()` only for self-service endpoints on the caller's own data) — see [§7](#7-security--rbac). `EndpointAccessMatrixTest` fails the build otherwise
 - **Every JSON endpoint returns `ApiResponse<T>`** (`{success, message, data, timestamp}`); list endpoints return `ApiResponse<PageResponse<T>>`
 - Status codes: 201 for create, 200 for read/update/actions, and **200 with `ApiResponse<Void>` for deletes** — never 204 No Content
 - Action endpoints take a JSON body DTO from `dto/request/action/` (existing legacy query params are kept only for backward compatibility via `ActionParams`)
@@ -779,8 +779,8 @@ Examples:
 ```
 V1__Initial_Schema.sql
 V4__Add_RBAC_Tables.sql
-V26__Add_Event_Client_Attendees_Location_Notes.sql   ← latest
-V27__Add_Service_Records_Table.sql                    ← next one
+V27__Allow_Repeat_Reservations_Per_Car.sql           ← latest
+V28__Add_Service_Records_Table.sql                    ← next one
 ```
 
 ### Rules
@@ -831,26 +831,30 @@ INSPECTOR      // vehicle inspection
 FINANCE        // financial reporting
 ```
 
-### Using `@PreAuthorize` on Controllers
+### Permissions, not roles
 
-Every controller method must carry `@PreAuthorize` (method security is the only RBAC gate; the filter chain only authenticates). Roles have the `ROLE_` prefix internally, so use `hasRole`/`hasAnyRole` with the bare name.
+Endpoints are gated by **permissions** (`resource:action`). The catalog (`enums/rbac/PermissionCode` + `security/Perm` constants) and the role → permission matrix (`security/RolePermissions`) live in code; an employee's authorities are `ROLE_<role>`, their roles' permissions and their custom grants. Full model, catalog, matrix and endpoint table: [docs/rbac/README.md](docs/rbac/README.md).
 
 ```java
-// Any authenticated employee
+// The usual gate — a compile-time constant, so a typo does not compile
+@PreAuthorize("hasAuthority('" + Perm.CARS_WRITE + "')")
+
+// With a per-record ACL alternative (GET/PUT /{id} of the six ACL resource types)
+@PreAuthorize("hasAuthority('" + Perm.CARS_WRITE + "') or @recordAccess.canWrite('CAR', #id)")
+
+// Self-service on the caller's own data only (list it in EndpointAccessMatrixTest.SELF_SERVICE)
 @PreAuthorize("isAuthenticated()")
-
-// Single role
-@PreAuthorize("hasRole('ADMIN')")
-
-// Multiple roles (OR)
-@PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
-
-// Permission-based (more granular than roles)
-@PreAuthorize("hasAuthority('cars:write')")
-
-// Combined
-@PreAuthorize("hasAnyRole('ADMIN', 'STORE_MANAGER') or hasAuthority('cars:write')")
 ```
+
+Adding a permission (e.g. for the service-records tutorial above):
+1. Add `SERVICE_RECORDS_READ/WRITE/DELETE` constants to `Perm` and entries (group + description) to `PermissionCode`.
+2. Give them to the right roles in `RolePermissions` (SUPER_ADMIN gets every permission automatically).
+3. Use them in `@PreAuthorize`; add the new endpoints to `ADDED` in `EndpointAccessMatrixTest` with the roles you expect.
+4. Mirror the permission in `AllowedActionsServiceImpl` if the UI shows a button for it.
+5. No migration: `RbacCatalogSyncServiceImpl` writes new permissions and role mappings to the database at start-up.
+6. Regenerate the RBAC README tables: `python scripts/rbac_doc_tables.py catalog|matrix|endpoints`.
+
+Roles and permissions cannot be created through the API. RBAC administration (roles, custom grants, scopes, ACLs) is guarded by `RbacAdministrationGuard` — no self-modification, SUPER_ADMIN-only for SUPER_ADMIN/ADMIN roles and SUPER_ADMIN targets.
 
 ### Authentication Errors (401)
 
@@ -858,19 +862,19 @@ Every controller method must carry `@PreAuthorize` (method security is the only 
 
 ### Data Scopes and Record ACLs
 
-Roles are not the only gate; employee data scopes and per-record ACLs are enforced in the service layer and controllers:
+Permissions are not the only gate; employee data scopes and per-record ACLs are enforced in the service layer and controllers:
 
-- **Services** that read or write vehicles (cars, motorcycles, storage locations), inquiries or tasks must apply `DataScopeFilter` (`service/rbac`) to new queries and write guards: `LocationScope` for vehicle/location queries, `assertAssignedToCurrentEmployee(...)` for inquiry/task records. A denial throws `ForbiddenException("This record is outside your data scope", "DATA_SCOPE_DENIED")` (403). `SUPER_ADMIN` and calls without an authenticated employee (schedulers) are never restricted.
-- **Paginated lists** for scoped resources: build the `Pageable` with `PageRequests` and, when the caller is restricted, query with a `Specification` built from `utils/ScopeSpecifications` so paging and totals stay correct (unrestricted callers keep the original repository queries).
-- **Controllers** that must honour a per-record ACL exception OR the `recordAccess` bean onto the role check for `GET /{id}` / `PUT /{id}`; delete stays role-only:
+- **Every business service** applies `DataScopeFilter` (`service/rbac`). Call `restriction()` to get the employee's `ScopeContext` (empty = unrestricted; resolved once per request) and combine the `utils/ScopeSpecifications` builders that fit the module (`vehicles`, `storageLocations`, `vehicleLocation`, `owner`, `attendee`, `clients`, `clientRelation`, `employeeDirectory`) with AND. Guard by-id reads, updates, deletes and creates on a vehicle with `check(scope -> ..., ResourceType, id)`, using `ScopeContext.allowsVehicle/allowsOwner/allowsLocation` or an `exists(spec)` query. A denial throws `ForbiddenException("This record is outside your data scope", "DATA_SCOPE_DENIED")` (403), unless an ACL grants READ on the record. `SUPER_ADMIN` and calls without an authenticated employee (schedulers) are never restricted. The module-by-module rules are in [docs/rbac/README.md](docs/rbac/README.md) §6; add a row there for any new module.
+- **Paginated lists, counts and totals** for scoped resources: build the `Pageable` with `PageRequests` and, when the caller is restricted, query with the scope `Specification` so paging, counts, sums and dashboard widgets stay correct (unrestricted callers keep the original repository queries). Do not scope uniqueness checks such as `existsByVin`.
+- **Controllers** that must honour a per-record ACL exception OR the `recordAccess` bean onto the permission check for `GET /{id}` / `PUT /{id}`; delete is never ACL-granted:
 
 ```java
-@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES') or @recordAccess.canWrite('INQUIRY', #id)")
+@PreAuthorize("hasAuthority('" + Perm.INQUIRIES_WRITE + "') or @recordAccess.canWrite('INQUIRY', #id)")
 ```
 
 `@recordAccess.canRead(type, id)` and `canWrite(type, id)` take a `ResourceType` name (CAR, CLIENT, INQUIRY, RESERVATION, SALE, TRANSACTION). Motorcycles and tasks are not ACL resource types.
 
-Dashboards, statistics/aggregate endpoints, clients, sales, reservations, financial data and inspections are **not** data-scoped, and `DEPARTMENT` scope has no consumer; document that explicitly if you add similar endpoints.
+Statistics, totals and dashboards are data-scoped too: if you add an aggregate endpoint or dashboard widget, build it from the same scoped specification as the module's list. Test new specifications in `ScopeSpecificationsJpaTest` (runs them against an in-memory H2 database) and the guards in `DataScopeEverywhereTest`.
 
 ### Public Endpoints
 
@@ -890,8 +894,8 @@ The JWT (HS256, 24 h, no refresh token) carries the **employee id** as its subje
 
 ```java
 Long me = CurrentEmployee.requireId();               // 401 SESSION_EXPIRED if anonymous
-boolean admin = CurrentEmployee.isAdmin();           // SUPER_ADMIN or ADMIN
-CurrentEmployee.assertSelfOrAdmin(true, employeeId); // 403 unless self or admin
+boolean admin = CurrentEmployee.hasAuthority(Perm.NOTIFICATIONS_ADMIN); // permission check in code
+CurrentEmployee.assertSelfOr(Perm.NOTIFICATIONS_ADMIN, true, employeeId); // 403 unless self or holder
 ```
 
 "Me" endpoints (e.g. `/auth/me`, `/notifications/me`, `/dashboard/me`) take the user from `CurrentEmployee`, never from a path/query id.
@@ -1058,7 +1062,7 @@ Throw from `exception/` package — `GlobalExceptionHandler` maps these to an `E
 
 ### Caching
 
-Use Spring Cache annotations on `ServiceImpl` methods (never on controllers). Today only the five dashboard methods in `DashboardServiceImpl` are `@Cacheable` (including `/dashboard/me`, which goes through the Spring proxy); the other regions in `RedisConfig` are configured but not yet wired. Dashboards are evicted automatically by `config/DashboardCacheEvictionAspect` after any successful `create*`/`update*`/`delete*`/`move*`/`assign*`/`cancel*`/`convert*`/`expire*`/`mark*`/`increment*` method of a `service.impl.*ServiceImpl` (or `service.impl.notifications.*ServiceImpl`) class, so name write methods accordingly. If you wire another region, add the matching eviction in the same change:
+Use Spring Cache annotations on `ServiceImpl` methods (never on controllers). Today only the five dashboard methods in `DashboardServiceImpl` are `@Cacheable` (including `/dashboard/me`, which goes through the Spring proxy); the other regions in `RedisConfig` are configured but not yet wired. Dashboards are evicted automatically by `config/DashboardCacheEvictionAspect` after any successful `create*`/`update*`/`delete*`/`move*`/`assign*`/`cancel*`/`convert*`/`expire*`/`mark*`/`increment*`/`add*`/`remove*` method of a `service.impl.*ServiceImpl` (or `service.impl.notifications.*ServiceImpl` / `service.impl.rbac.*ServiceImpl`) class, so name write methods accordingly. If you wire another region, add the matching eviction in the same change:
 
 ```java
 @Cacheable(value = "carModels", key = "#id")

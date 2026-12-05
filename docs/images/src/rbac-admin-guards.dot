@@ -1,0 +1,43 @@
+digraph RbacAdminGuards {
+  graph [label="RBAC administration — who may change whose access (RbacAdministrationGuard)", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.5, ranksep=0.45, bgcolor=white];
+  node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=12, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.22,0.1"];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  req   [label="Change a target employee's roles · custom permissions · data scopes · ACL grants\n(or, via /employees, a SUPER_ADMIN's account)", shape=oval, fillcolor="#e0e7ff"];
+  perm  [label="Endpoint permission?\nrbac:roles:assign · rbac:permissions:grant\nrbac:scopes:manage · rbac:acl:manage", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  self  [label="Target is the actor\n(or, for ACLs, a role the actor holds)?", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  sat   [label="Target is a SUPER_ADMIN\nand the actor is not?", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  kind  [label="What is changed?", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  role  [label="Role SUPER_ADMIN or ADMIN\nand the actor is not SUPER_ADMIN?", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  last  [label="Removing SUPER_ADMIN (or deactivating)\nthe last (active) SUPER_ADMIN?", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  grant [label="Actor not SUPER_ADMIN:\nrbac:* permission?  /  permission the actor lacks?", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  valid [label="Validation\npermission in catalog · scope value (LOCATION id exists,\nASSIGNMENT = OWN, DEPARTMENT non-blank) · ACL record and recipient exist", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  ok    [label="Saved + audited (CRITICAL)\napplies on the target's next request", shape=note, fillcolor="#dcfce7"];
+
+  e403  [label="403 ACCESS_DENIED", shape=note, fillcolor="#fee2e2", color="#b91c1c"];
+  eself [label="403 SELF_MODIFICATION_FORBIDDEN", shape=note, fillcolor="#fee2e2", color="#b91c1c"];
+  esa   [label="403 SUPER_ADMIN_PROTECTED", shape=note, fillcolor="#fee2e2", color="#b91c1c"];
+  epriv [label="403 PRIVILEGED_ROLE_FORBIDDEN", shape=note, fillcolor="#fee2e2", color="#b91c1c"];
+  elast [label="409 LAST_SUPER_ADMIN", shape=note, fillcolor="#fee2e2", color="#b91c1c"];
+  egr   [label="403 RBAC_PERMISSION_GRANT_FORBIDDEN\n403 PERMISSION_NOT_HELD", shape=note, fillcolor="#fee2e2", color="#b91c1c"];
+  e422  [label="422 UNKNOWN_PERMISSION · INVALID_SCOPE_VALUE\nSCOPE_TYPE_VALUE_IMMUTABLE · ACL_SUBJECT_NOT_FOUND\n404 record not found · 409 duplicate", shape=note, fillcolor="#fee2e2", color="#b91c1c"];
+
+  req -> perm;
+  perm -> e403 [label=" no"];
+  perm -> self [label=" yes"];
+  self -> eself [label=" yes"];
+  self -> sat [label=" no"];
+  sat -> esa [label=" yes"];
+  sat -> kind [label=" no"];
+  kind -> role [label=" role"];
+  kind -> grant [label=" custom permission"];
+  kind -> valid [label=" scope / ACL"];
+  role -> epriv [label=" yes"];
+  role -> last [label=" no"];
+  last -> elast [label=" yes"];
+  last -> ok [label=" no"];
+  grant -> egr [label=" yes"];
+  grant -> valid [label=" no"];
+  valid -> e422 [label=" fails"];
+  valid -> ok [label=" ok"];
+}

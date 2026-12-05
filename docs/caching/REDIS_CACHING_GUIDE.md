@@ -42,7 +42,7 @@ Redis caching in WheelShift Pro provides:
 | `@Cacheable` on the 5 role dashboards (`adminDashboard`, `salesDashboard`, `inspectorDashboard`, `financeDashboard`, `storeManagerDashboard`, key = `#employeeId`) | ✅ Implemented | `service/impl/DashboardServiceImpl.java` |
 | `@Cacheable` / `@CacheEvict` / `@CachePut` / `@Caching` anywhere else (cars, clients, sales, RBAC, …) | ⏳ Not yet wired — regions are configured but nothing reads or writes them | — |
 | `CacheInvalidationService` helpers (`invalidateCarCaches()`, `invalidateEmployeeDashboards()`, …) | ✅ Exist, ⏳ unused except `invalidateDashboards()` (called by the aspect below) and `RoleServiceImpl`, which evicts an `employeePermissions` region that is never populated | `service/CacheInvalidationService.java` |
-| Dashboard invalidation on writes | ✅ Implemented — `DashboardCacheEvictionAspect` clears the five dashboard caches after any successful write-style service method (`create*`, `update*`, `delete*`, `move*`, `assign*`, `cancel*`, `convert*`, `expire*`, `mark*`, `increment*`), after the transaction commits; the 5-min TTL is only the fallback | `config/DashboardCacheEvictionAspect.java` |
+| Dashboard invalidation on writes | ✅ Implemented — `DashboardCacheEvictionAspect` clears the five dashboard caches after any successful write-style service method (`create*`, `update*`, `delete*`, `move*`, `assign*`, `cancel*`, `convert*`, `expire*`, `mark*`, `increment*`, `add*`, `remove*`) of the business, notification and RBAC (`service.impl.rbac` — scope, role, permission, ACL changes) services, after the transaction commits; the 5-min TTL is only the fallback | `config/DashboardCacheEvictionAspect.java` |
 
 Notes:
 - `GET /api/v1/dashboard/me` (`getCurrentUserDashboard`) calls the role dashboard methods through the Spring proxy (an `@Lazy` self reference) instead of `this`, so it avoids the self-invocation pitfall (see [Troubleshooting → Issue 1](#issue-1-cache-not-working)) and uses the same cache as the role-specific endpoints.
@@ -265,7 +265,7 @@ public List<SaleDTO> getSalesByYear(int year) { ... }
 
 ## Cache Invalidation
 
-> **Status:** No service uses `@CacheEvict`, `@CachePut` or `@Caching`. The one wired invalidation is for dashboards: `DashboardCacheEvictionAspect` (`@AfterReturning`, post-commit) calls `CacheInvalidationService.invalidateDashboards()` after every successful write-style method of the `*ServiceImpl` classes, so dashboards are fresh after writes and the 5-minute TTL is only the fallback. Apart from that, only `RoleServiceImpl` calls `CacheInvalidationService` (role permission changes → `evictCache("employeePermissions", employeeId)`). The per-resource patterns below are the intended approach for the other regions (⏳ not yet wired).
+> **Status:** No service uses `@CacheEvict`, `@CachePut` or `@Caching`. The one wired invalidation is for dashboards: `DashboardCacheEvictionAspect` (`@AfterReturning`, post-commit) calls `CacheInvalidationService.invalidateDashboards()` after every successful write-style method of the `*ServiceImpl` classes (including `service.impl.rbac`, since dashboards are data-scoped per employee), so dashboards are fresh after writes and the 5-minute TTL is only the fallback. Apart from that, only `RoleServiceImpl` calls `CacheInvalidationService` (role permission changes → `evictCache("employeePermissions", employeeId)`). The per-resource patterns below are the intended approach for the other regions (⏳ not yet wired).
 
 ### Using @CacheEvict
 

@@ -1,5 +1,6 @@
 package com.wheelshiftpro.config;
 
+import com.wheelshiftpro.enums.rbac.PermissionCode;
 import com.wheelshiftpro.security.CustomAccessDeniedHandler;
 import com.wheelshiftpro.security.CustomAuthenticationEntryPoint;
 import com.wheelshiftpro.security.JwtAuthenticationFilter;
@@ -21,6 +22,8 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfigurationSource;
 
+import java.util.Arrays;
+
 /**
  * Security configuration with JWT authentication and RBAC enforcement.
  * Implements hierarchical access control with roles, permissions, data scopes, and ACLs.
@@ -35,6 +38,12 @@ public class SecurityConfig {
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final CustomAuthenticationEntryPoint customAuthenticationEntryPoint;
     private final CustomAccessDeniedHandler customAccessDeniedHandler;
+
+    /** Every RBAC administration permission ({@code rbac:*}) from the catalog. */
+    private static final String[] RBAC_AUTHORITIES = Arrays.stream(PermissionCode.values())
+            .filter(PermissionCode::isRbacAdministration)
+            .map(PermissionCode::code)
+            .toArray(String[]::new);
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -60,14 +69,10 @@ public class SecurityConfig {
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/api-docs/**", "/error").permitAll()
                         .requestMatchers("/actuator/health").permitAll()
                         
-                        // RBAC endpoints - Super Admin only
-                        .requestMatchers("/api/v1/rbac/roles/**").hasAnyRole("SUPER_ADMIN", "ADMIN")
-                        .requestMatchers("/api/v1/rbac/permissions/**").hasAnyRole("SUPER_ADMIN", "ADMIN")
-                        .requestMatchers(HttpMethod.POST, "/api/v1/rbac/employees/*/roles/**").hasAnyRole("SUPER_ADMIN", "ADMIN")
-                        .requestMatchers(HttpMethod.DELETE, "/api/v1/rbac/employees/*/roles/**").hasAnyRole("SUPER_ADMIN", "ADMIN")
-                        .requestMatchers("/api/v1/rbac/employees/*/scopes/**").hasAnyRole("SUPER_ADMIN", "ADMIN")
-                        .requestMatchers("/api/v1/rbac/acl/**").hasAnyRole("SUPER_ADMIN", "ADMIN")
-                        
+                        // RBAC administration: coarse URL rule (defence in depth) — any rbac:* permission.
+                        // Each endpoint then checks its specific permission with @PreAuthorize.
+                        .requestMatchers("/api/v1/rbac/**").hasAnyAuthority(RBAC_AUTHORITIES)
+
                         // All other requests require authentication
                         .anyRequest().authenticated()
                 )

@@ -58,7 +58,7 @@ public interface CarMapper {
     @Mapping(target = "storageLocation", ignore = true)
     @Mapping(target = "inspections", ignore = true)
     @Mapping(target = "transactions", ignore = true)
-    @Mapping(target = "reservation", ignore = true)
+    @Mapping(target = "reservations", ignore = true)
     @Mapping(target = "sale", ignore = true)
     
     // File IDs conversion
@@ -81,7 +81,7 @@ public interface CarMapper {
     @Mapping(target = "storageLocation", ignore = true)
     @Mapping(target = "inspections", ignore = true)
     @Mapping(target = "transactions", ignore = true)
-    @Mapping(target = "reservation", ignore = true)
+    @Mapping(target = "reservations", ignore = true)
     @Mapping(target = "sale", ignore = true)
     
     // File IDs conversion

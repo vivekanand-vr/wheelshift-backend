@@ -3,6 +3,7 @@ package com.wheelshiftpro.controller.rbac;
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.request.rbac.DataScopeRequest;
 import com.wheelshiftpro.dto.response.rbac.DataScopeResponse;
+import com.wheelshiftpro.security.Perm;
 import com.wheelshiftpro.service.rbac.DataScopeService;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -28,7 +29,7 @@ public class DataScopeController {
     private final DataScopeService dataScopeService;
 
     @GetMapping("/{employeeId}/scopes")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_READ + "')")
     @Operation(summary = "Get employee scopes", description = "Retrieve all data scopes for an employee")
     public ResponseEntity<ApiResponse<Set<DataScopeResponse>>> getEmployeeScopes(@PathVariable Long employeeId) {
         Set<DataScopeResponse> response = dataScopeService.getScopesByEmployeeId(employeeId);
@@ -36,7 +37,7 @@ public class DataScopeController {
     }
 
     @GetMapping("/scopes/{scopeId}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_READ + "')")
     @Operation(summary = "Get scope by ID", description = "Retrieve a specific data scope by ID")
     public ResponseEntity<ApiResponse<DataScopeResponse>> getScopeById(@PathVariable Long scopeId) {
         DataScopeResponse response = dataScopeService.getScopeById(scopeId);
@@ -44,8 +45,8 @@ public class DataScopeController {
     }
 
     @PostMapping("/{employeeId}/scopes")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    @Operation(summary = "Add scope to employee", description = "Add a data scope to an employee (Admin or Super Admin)")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_SCOPES_MANAGE + "')")
+    @Operation(summary = "Add scope to employee", description = "Add a data scope to an employee. LOCATION value = storage-location id, DEPARTMENT = department name, ASSIGNMENT = OWN. Not your own scopes; a SUPER_ADMIN's only as SUPER_ADMIN.")
     public ResponseEntity<ApiResponse<DataScopeResponse>> addScopeToEmployee(
             @PathVariable Long employeeId,
             @Valid @RequestBody DataScopeRequest request) {
@@ -54,8 +55,8 @@ public class DataScopeController {
     }
 
     @PutMapping("/scopes/{scopeId}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    @Operation(summary = "Update a scope", description = "Update an existing data scope (Admin or Super Admin)")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_SCOPES_MANAGE + "')")
+    @Operation(summary = "Update a scope", description = "Change the effect and description of a scope (type and value cannot change)")
     public ResponseEntity<ApiResponse<DataScopeResponse>> updateScope(
             @PathVariable Long scopeId,
             @Valid @RequestBody DataScopeRequest request) {
@@ -64,8 +65,8 @@ public class DataScopeController {
     }
 
     @DeleteMapping("/scopes/{scopeId}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    @Operation(summary = "Remove scope", description = "Remove a data scope from an employee (Admin or Super Admin)")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_SCOPES_MANAGE + "')")
+    @Operation(summary = "Remove scope", description = "Remove a data scope from an employee")
     public ResponseEntity<ApiResponse<Void>> removeScope(@PathVariable Long scopeId) {
         dataScopeService.removeScopeFromEmployee(scopeId);
         return ResponseEntity.ok(ApiResponse.<Void>success("Deleted successfully", null));

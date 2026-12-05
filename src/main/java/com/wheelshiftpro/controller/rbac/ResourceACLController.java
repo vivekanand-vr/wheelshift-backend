@@ -4,6 +4,7 @@ import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.request.rbac.ResourceACLRequest;
 import com.wheelshiftpro.dto.response.rbac.ResourceACLResponse;
 import com.wheelshiftpro.enums.rbac.ResourceType;
+import com.wheelshiftpro.security.Perm;
 import com.wheelshiftpro.service.rbac.ResourceACLService;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -29,7 +30,7 @@ public class ResourceACLController {
     private final ResourceACLService aclService;
 
     @GetMapping("/{resourceType}/{resourceId}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_READ + "')")
     @Operation(summary = "Get ACL for resource", description = "Retrieve all ACL entries for a specific resource")
     public ResponseEntity<ApiResponse<List<ResourceACLResponse>>> getACLByResource(
             @PathVariable ResourceType resourceType,
@@ -39,28 +40,27 @@ public class ResourceACLController {
     }
 
     @PostMapping("/{resourceType}/{resourceId}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    @Operation(summary = "Add ACL entry", description = "Add an ACL entry for a resource (Super Admin or resource owner)")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_ACL_MANAGE + "')")
+    @Operation(summary = "Add ACL entry", description = "Grant an employee or role READ/WRITE/ADMIN on one existing record. Not to yourself or a role you hold; SUPER_ADMIN grants only as SUPER_ADMIN.")
     public ResponseEntity<ApiResponse<ResourceACLResponse>> addACL(
             @PathVariable ResourceType resourceType,
             @PathVariable Long resourceId,
-            @Valid @RequestBody ResourceACLRequest request,
-            @RequestHeader(value = "X-Employee-Id", required = false) Long grantedBy) {
-        ResourceACLResponse response = aclService.addACL(resourceType, resourceId, request, grantedBy);
+            @Valid @RequestBody ResourceACLRequest request) {
+        ResourceACLResponse response = aclService.addACL(resourceType, resourceId, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success("Created successfully", response));
     }
 
     @DeleteMapping("/{aclId}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    @Operation(summary = "Remove ACL entry", description = "Remove an ACL entry (Super Admin or resource owner)")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_ACL_MANAGE + "')")
+    @Operation(summary = "Remove ACL entry", description = "Remove an ACL entry (same rules as granting)")
     public ResponseEntity<ApiResponse<Void>> removeACL(@PathVariable Long aclId) {
         aclService.removeACL(aclId);
         return ResponseEntity.ok(ApiResponse.<Void>success("Deleted successfully", null));
     }
 
     @DeleteMapping("/{resourceType}/{resourceId}")
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
-    @Operation(summary = "Remove all ACL for resource", description = "Remove all ACL entries for a resource (Super Admin only)")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_ACL_PURGE + "')")
+    @Operation(summary = "Remove all ACL for resource", description = "Remove all ACL entries for a resource (rbac:acl:purge — SUPER_ADMIN)")
     public ResponseEntity<ApiResponse<Void>> removeAllACLForResource(
             @PathVariable ResourceType resourceType,
             @PathVariable Long resourceId) {

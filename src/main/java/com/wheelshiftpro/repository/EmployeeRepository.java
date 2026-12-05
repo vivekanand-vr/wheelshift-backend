@@ -6,6 +6,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -17,7 +18,7 @@ import java.util.Optional;
  * Repository interface for Employee entity.
  */
 @Repository
-public interface EmployeeRepository extends JpaRepository<Employee, Long> {
+public interface EmployeeRepository extends JpaRepository<Employee, Long>, JpaSpecificationExecutor<Employee> {
 
     /**
      * Find employee by email.
@@ -40,6 +41,13 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long> {
      */
     @Query("SELECT COUNT(e) FROM Employee e JOIN e.roles r WHERE r.name = :roleName")
     long countByRolesName(@Param("roleName") com.wheelshiftpro.enums.rbac.RoleType roleName);
+
+    /**
+     * Count employees with a role and a status (e.g. ACTIVE SUPER_ADMINs).
+     */
+    @Query("SELECT COUNT(e) FROM Employee e JOIN e.roles r WHERE r.name = :roleName AND e.status = :status")
+    long countByRoleAndStatus(@Param("roleName") com.wheelshiftpro.enums.rbac.RoleType roleName,
+                              @Param("status") EmployeeStatus status);
 
     /**
      * Find employees by status.

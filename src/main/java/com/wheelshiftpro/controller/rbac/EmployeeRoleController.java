@@ -2,6 +2,7 @@ package com.wheelshiftpro.controller.rbac;
 
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.rbac.RoleResponse;
+import com.wheelshiftpro.security.Perm;
 import com.wheelshiftpro.service.rbac.RoleService;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -25,7 +26,7 @@ public class EmployeeRoleController {
     private final RoleService roleService;
 
     @GetMapping("/{employeeId}/roles")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_READ + "')")
     @Operation(summary = "Get employee roles", description = "Retrieve all roles assigned to an employee")
     public ResponseEntity<ApiResponse<Set<RoleResponse>>> getEmployeeRoles(@PathVariable Long employeeId) {
         Set<RoleResponse> response = roleService.getRolesByEmployeeId(employeeId);
@@ -33,8 +34,8 @@ public class EmployeeRoleController {
     }
 
     @PostMapping("/{employeeId}/roles/{roleId}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    @Operation(summary = "Assign role to employee", description = "Assign a role to an employee (Admin or Super Admin)")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_ROLES_ASSIGN + "')")
+    @Operation(summary = "Assign role to employee", description = "Assign a role to an employee. Not to yourself; SUPER_ADMIN and ADMIN roles, and any role of a SUPER_ADMIN, only as SUPER_ADMIN.")
     public ResponseEntity<ApiResponse<Void>> assignRoleToEmployee(
             @PathVariable Long employeeId,
             @PathVariable Long roleId) {
@@ -43,8 +44,8 @@ public class EmployeeRoleController {
     }
 
     @DeleteMapping("/{employeeId}/roles/{roleId}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    @Operation(summary = "Remove role from employee", description = "Remove a role from an employee (Admin or Super Admin)")
+    @PreAuthorize("hasAuthority('" + Perm.RBAC_ROLES_ASSIGN + "')")
+    @Operation(summary = "Remove role from employee", description = "Remove a role from an employee (same rules as assigning; the last SUPER_ADMIN keeps the role)")
     public ResponseEntity<ApiResponse<Void>> removeRoleFromEmployee(
             @PathVariable Long employeeId,
             @PathVariable Long roleId) {

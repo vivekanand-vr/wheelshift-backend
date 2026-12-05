@@ -4,6 +4,7 @@ import java.util.Optional;
 import com.wheelshiftpro.utils.ScopeSpecifications;
 import com.wheelshiftpro.enums.rbac.ResourceType;
 import com.wheelshiftpro.service.rbac.DataScopeFilter;
+import com.wheelshiftpro.service.rbac.ScopeContext;
 import java.util.LinkedHashMap;
 import com.wheelshiftpro.dto.response.InquiryStatisticsResponse;
 import com.wheelshiftpro.dto.request.InquiryRequest;
@@ -162,9 +163,9 @@ public class InquiryServiceImpl implements InquiryService {
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
 
-        Optional<Long> restrictedTo = dataScopeFilter.assignmentRestriction();
+        Optional<ScopeContext> restrictedTo = dataScopeFilter.restriction();
         Page<Inquiry> inquiriesPage = restrictedTo.isPresent()
-                ? inquiryRepository.findAll(ScopeSpecifications.<Inquiry>assignedTo("assignedEmployee", restrictedTo.get()), pageable)
+                ? inquiryRepository.findAll(scopeSpec(restrictedTo.get()), pageable)
                 : inquiryRepository.findAll(pageable);
 
         return buildPageResponse(inquiriesPage);
@@ -227,7 +228,7 @@ public class InquiryServiceImpl implements InquiryService {
             spec = spec.and((root, query, cb) -> cb.lessThan(root.get("createdAt"), endDateTime));
         }
 
-        Page<Inquiry> inquiriesPage = inquiryRepository.findAll(withAssignmentScope(spec), pageable);
+        Page<Inquiry> inquiriesPage = inquiryRepository.findAll(withScope(spec), pageable);
 
         return buildPageResponse(inquiriesPage);
     }
@@ -238,9 +239,9 @@ public class InquiryServiceImpl implements InquiryService {
         log.debug("Fetching inquiries by status: {}", status);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
-        Optional<Long> restrictedTo = dataScopeFilter.assignmentRestriction();
+        Optional<ScopeContext> restrictedTo = dataScopeFilter.restriction();
         Page<Inquiry> inquiriesPage = restrictedTo.isPresent()
-                ? inquiryRepository.findAll(ScopeSpecifications.<Inquiry>assignedTo("assignedEmployee", restrictedTo.get())
+                ? inquiryRepository.findAll(scopeSpec(restrictedTo.get())
                         .and((root, query, cb) -> cb.equal(root.get("status"), status)), pageable)
                 : inquiryRepository.findByStatus(status, pageable);
 
@@ -257,9 +258,9 @@ public class InquiryServiceImpl implements InquiryService {
         }
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
-        Optional<Long> restrictedTo = dataScopeFilter.assignmentRestriction();
+        Optional<ScopeContext> restrictedTo = dataScopeFilter.restriction();
         Page<Inquiry> inquiriesPage = restrictedTo.isPresent()
-                ? inquiryRepository.findAll(ScopeSpecifications.<Inquiry>assignedTo("assignedEmployee", restrictedTo.get())
+                ? inquiryRepository.findAll(scopeSpec(restrictedTo.get())
                         .and((root, query, cb) -> cb.equal(root.get("client").get("id"), clientId)), pageable)
                 : inquiryRepository.findByClientId(clientId, pageable);
 
@@ -405,12 +406,14 @@ public class InquiryServiceImpl implements InquiryService {
         Map<String, Long> statusCounts = new LinkedHashMap<>();
         for (InquiryStatus status : InquiryStatus.values()) {
             Specification<Inquiry> spec = (root, query, cb) -> cb.equal(root.get("status"), status);
-            long count = inquiryRepository.count(spec);
+            long count = inquiryRepository.count(withScope(spec));
             statusCounts.put(status.name(), count);
         }
 
         InquiryStatisticsResponse statistics = InquiryStatisticsResponse.builder()
-                .totalInquiries(inquiryRepository.count())
+                .totalInquiries(dataScopeFilter.restriction().isPresent()
+                        ? inquiryRepository.count(withScope(ScopeSpecifications.all()))
+                        : inquiryRepository.count())
                 .statusCounts(statusCounts)
                 .build();
 
@@ -418,16 +421,23 @@ public class InquiryServiceImpl implements InquiryService {
         return statistics;
     }
 
-    /** 403 {@code DATA_SCOPE_DENIED} when the employee is limited to assigned inquiries and this is not theirs (unless an ACL grants READ). */
+    /**
+     * 403 {@code DATA_SCOPE_DENIED} unless the inquiry passes the employee's scopes (unless an ACL grants READ):
+     * its vehicle's location (inquiries without a vehicle are not location-bound) and its assignee
+     * (ASSIGNMENT / DEPARTMENT).
+     */
     private void assertInquiryInScope(Inquiry inquiry) {
-        Long assignee = inquiry.getAssignedEmployee() != null ? inquiry.getAssignedEmployee().getId() : null;
-        dataScopeFilter.assertAssignedToCurrentEmployee(assignee, ResourceType.INQUIRY, inquiry.getId());
+        dataScopeFilter.check(scope -> scope.allowsVehicle(inquiry.getCar(), inquiry.getMotorcycle())
+                && scope.allowsOwner(inquiry.getAssignedEmployee()), ResourceType.INQUIRY, inquiry.getId());
     }
 
-    private Specification<Inquiry> withAssignmentScope(Specification<Inquiry> spec) {
-        return dataScopeFilter.assignmentRestriction()
-                .map(me -> spec.and(ScopeSpecifications.<Inquiry>assignedTo("assignedEmployee", me)))
-                .orElse(spec);
+    static Specification<Inquiry> scopeSpec(ScopeContext scope) {
+        return ScopeSpecifications.<Inquiry>vehicleLocation(scope, "car", "motorcycle")
+                .and(ScopeSpecifications.owner(scope, "assignedEmployee"));
+    }
+
+    private Specification<Inquiry> withScope(Specification<Inquiry> spec) {
+        return dataScopeFilter.restriction().map(scope -> spec.and(scopeSpec(scope))).orElse(spec);
     }
 
     private void validateInquiryStatusTransition(InquiryStatus from, InquiryStatus to) {

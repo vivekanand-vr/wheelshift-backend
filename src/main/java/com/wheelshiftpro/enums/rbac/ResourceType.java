@@ -18,8 +18,8 @@ public enum ResourceType {
     }
 
     /**
-     * The resource part of the seeded permission names ({@code cars:read}, {@code inquiries:write}, …).
-     * Seeded names are plural and do not always follow the enum name (INQUIRY → inquiries).
+     * The resource part of the catalog permission codes ({@code cars:read}, {@code inquiries:write}, …).
+     * Codes are plural and do not always follow the enum name (INQUIRY → inquiries).
      */
     public String permissionResource() {
         return permissionResource;

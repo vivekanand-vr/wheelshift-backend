@@ -432,7 +432,10 @@ public class MotorcycleServiceImpl implements MotorcycleService {
     @Transactional(readOnly = true)
     public Long countMotorcyclesByStatus(MotorcycleStatus status) {
         log.debug("Counting motorcycles with status: {}", status);
-        return motorcycleRepository.countByStatus(status);
+        return dataScopeFilter.locationRestriction()
+                .map(s -> motorcycleRepository.count(ScopeSpecifications.<Motorcycle>locationScope(s)
+                        .and((r, q, cb) -> cb.equal(r.get("status"), status))))
+                .orElseGet(() -> motorcycleRepository.countByStatus(status));
     }
 
     @Override
@@ -440,6 +443,10 @@ public class MotorcycleServiceImpl implements MotorcycleService {
     public BigDecimal getTotalInventoryValue() {
         log.debug("Calculating total motorcycle inventory value");
 
+        Optional<LocationScope> scope = dataScopeFilter.locationRestriction();
+        if (scope.isPresent()) {
+            return scopedPrices(scope.get(), true, Motorcycle::getPurchasePrice).reduce(BigDecimal.ZERO, BigDecimal::add);
+        }
         BigDecimal total = motorcycleRepository.getTotalInventoryValue();
         return total != null ? total : BigDecimal.ZERO;
     }
@@ -449,8 +456,27 @@ public class MotorcycleServiceImpl implements MotorcycleService {
     public BigDecimal getAverageSellingPrice() {
         log.debug("Calculating average motorcycle selling price");
 
+        Optional<LocationScope> scope = dataScopeFilter.locationRestriction();
+        if (scope.isPresent()) {
+            List<BigDecimal> prices = scopedPrices(scope.get(), false, Motorcycle::getSellingPrice).toList();
+            return prices.isEmpty() ? BigDecimal.ZERO
+                    : prices.stream().reduce(BigDecimal.ZERO, BigDecimal::add)
+                            .divide(BigDecimal.valueOf(prices.size()), 2, java.math.RoundingMode.HALF_UP);
+        }
         BigDecimal average = motorcycleRepository.getAverageSellingPrice();
         return average != null ? average : BigDecimal.ZERO;
+    }
+
+    /** Prices of the motorcycles in scope, matching the populations of the repository aggregates. */
+    private java.util.stream.Stream<BigDecimal> scopedPrices(LocationScope scope, boolean unsoldOnly,
+                                                             java.util.function.Function<Motorcycle, BigDecimal> price) {
+        Specification<Motorcycle> spec = ScopeSpecifications.locationScope(scope);
+        if (unsoldOnly) {
+            spec = spec.and((r, q, cb) -> cb.notEqual(r.get("status"), MotorcycleStatus.SOLD));
+        }
+        return motorcycleRepository.findAll(spec).stream()
+                .map(price)
+                .filter(java.util.Objects::nonNull);
     }
 
     @Override

@@ -261,7 +261,7 @@ erDiagram
     %% Transactions - Reservations
     RESERVATIONS {
         BIGINT id PK
-        BIGINT car_id FK
+        BIGINT car_id FK "Not unique since V27 (index idx_reservation_car)"
         BIGINT motorcycle_id FK
         VARCHAR vehicle_type
         BIGINT client_id FK
@@ -661,11 +661,11 @@ erDiagram
 
 ### 7. **RBAC Integration**
 - Role-based permissions apply across all entities
-- `employee_data_scopes` allows location/department-based data filtering per employee
+- `employee_data_scopes` allows location / assignment / department-based data filtering per employee, enforced in every business module (see [rbac/README.md](rbac/README.md) section 6)
 - `resource_acl` supports per-resource ACLs for CAR, CLIENT, INQUIRY, RESERVATION, SALE, TRANSACTION
 - `employee_permissions` allows custom permissions assigned directly to individual employees
-- Data scopes can filter by vehicle type
-- Resource ACLs work for both cars and motorcycles
+- LOCATION scopes apply to cars and motorcycles alike (by storage location); there is no vehicle-type scope
+- Resource ACLs cover cars but not motorcycles (motorcycles are not an ACL resource type)
 
 ## File Storage Column Summary
 
@@ -708,7 +708,7 @@ erDiagram
 | **Cars** | → Car Models, Storage Locations, Inspections, Movements |
 | **Motorcycles** | → Motorcycle Models, Storage Locations, Inspections, Movements |
 | **Inquiries** | → Cars OR Motorcycles, Clients, Employees |
-| **Reservations** | → Cars OR Motorcycles, Clients |
+| **Reservations** | → Cars OR Motorcycles (many-to-one: a vehicle can have many reservations over time, at most one `PENDING`/`CONFIRMED`), Clients |
 | **Sales** | → Cars OR Motorcycles, Clients, Employees |
 | **Financial Transactions** | → Cars OR Motorcycles |
 | **Events** | → Cars OR Motorcycles, Clients (optional), Employees via Event Attendees |
@@ -777,7 +777,20 @@ Entity → File ID (VARCHAR) → File Metadata Table → S3 Storage Path
 - Application code remains unchanged
 - URLs updated automatically via file_metadata table
 
-## Recent Schema Changes (V15–V26)
+## Recent Schema Changes (V15–V27)
+
+### V27: Allow Repeat Reservations per Car
+**Date:** December 2026
+
+**Changes:**
+1. **Added index `idx_reservation_car`** on `reservations.car_id` (the foreign key `fk_reservation_car` needs an index once the unique one is gone)
+2. **Dropped unique index `uk_reservation_car`** on `reservations.car_id`
+
+**Why:** the unique index meant a car could only ever be reserved once: after a cancelled or expired reservation, reserving it again failed. `Reservation.car` / `Reservation.motorcycle` are now `@ManyToOne` and `Car.reservations` is a list. The rule "only one active (`PENDING`/`CONFIRMED`) reservation per vehicle" is enforced in `ReservationServiceImpl` (`existsByCarIdAndStatusIn` / `existsByMotorcycleIdAndStatusIn`, `409 RESERVATION_EXISTS`).
+
+**Rollback:** no rollback script; re-adding the unique index fails once a car has more than one reservation row.
+
+---
 
 ### V26: Event Client, Attendees, Location and Notes
 **Date:** December 2026
@@ -912,5 +925,5 @@ Entity → File ID (VARCHAR) → File Metadata Table → S3 Storage Path
 
 ---
 
-**Last Updated:** December 4, 2026
-**Version:** 2.6 (V24–V26: nullable vehicle FKs on sales / financial transactions; event client, attendees, location and notes)
+**Last Updated:** December 5, 2026
+**Version:** 2.7 (V24–V27: nullable vehicle FKs on sales / financial transactions; event client, attendees, location and notes; repeat reservations per car)

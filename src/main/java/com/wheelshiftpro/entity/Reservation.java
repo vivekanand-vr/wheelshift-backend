@@ -27,12 +27,13 @@ public class Reservation extends BaseEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @OneToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "car_id", unique = true, foreignKey = @ForeignKey(name = "fk_reservation_car"))
+    // Many over time: only one may be active (PENDING/CONFIRMED), enforced in ReservationServiceImpl.
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "car_id", foreignKey = @ForeignKey(name = "fk_reservation_car"))
     private Car car;
 
-    @OneToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "motorcycle_id", unique = true, foreignKey = @ForeignKey(name = "fk_reservation_motorcycle"))
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "motorcycle_id", foreignKey = @ForeignKey(name = "fk_reservation_motorcycle"))
     private Motorcycle motorcycle;
 
     @Enumerated(EnumType.STRING)

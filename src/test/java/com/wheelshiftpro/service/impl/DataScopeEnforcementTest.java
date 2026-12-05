@@ -22,6 +22,7 @@ import com.wheelshiftpro.repository.InquiryRepository;
 import com.wheelshiftpro.repository.MotorcycleRepository;
 import com.wheelshiftpro.repository.TaskRepository;
 import com.wheelshiftpro.service.rbac.DataScopeFilter;
+import com.wheelshiftpro.service.rbac.ScopeContext;
 import com.wheelshiftpro.service.rbac.LocationScope;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -240,7 +241,7 @@ class DataScopeEnforcementTest {
         @DisplayName("restricted list only queries the employee's own inquiries")
         @SuppressWarnings("unchecked")
         void listRestricted() {
-            when(dataScopeFilter.assignmentRestriction()).thenReturn(Optional.of(7L));
+            when(dataScopeFilter.restriction()).thenReturn(Optional.of(new ScopeContext(null, 7L, null)));
             when(inquiryRepository.findAll(any(Specification.class), any(Pageable.class))).thenReturn(Page.empty());
 
             service.getAllInquiries(0, 20);
@@ -252,7 +253,7 @@ class DataScopeEnforcementTest {
         }
 
         @Test
-        @DisplayName("by-id read passes the inquiry's assignee and the INQUIRY ACL type to the filter")
+        @DisplayName("by-id read of an inquiry assigned to someone else is denied")
         void detailGuard() {
             Employee assignee = new Employee();
             assignee.setId(8L);
@@ -260,19 +261,19 @@ class DataScopeEnforcementTest {
             inquiry.setId(4L);
             inquiry.setAssignedEmployee(assignee);
             when(inquiryRepository.findById(4L)).thenReturn(Optional.of(inquiry));
-            doThrow(denied()).when(dataScopeFilter).assertAssignedToCurrentEmployee(8L, ResourceType.INQUIRY, 4L);
+            enforce(dataScopeFilter, new ScopeContext(null, 7L, null));
 
             assertThatThrownBy(() -> service.getInquiryById(4L)).isInstanceOf(ForbiddenException.class);
             verify(inquiryMapper, never()).toResponse(any());
         }
 
         @Test
-        @DisplayName("an unassigned inquiry is passed as assignee=null")
+        @DisplayName("an unassigned inquiry is outside an ASSIGNMENT scope")
         void unassigned() {
             Inquiry inquiry = new Inquiry();
             inquiry.setId(4L);
             when(inquiryRepository.findById(4L)).thenReturn(Optional.of(inquiry));
-            doThrow(denied()).when(dataScopeFilter).assertAssignedToCurrentEmployee(null, ResourceType.INQUIRY, 4L);
+            enforce(dataScopeFilter, new ScopeContext(null, 7L, null));
 
             assertThatThrownBy(() -> service.getInquiryById(4L)).isInstanceOf(ForbiddenException.class);
         }
@@ -292,7 +293,7 @@ class DataScopeEnforcementTest {
         @DisplayName("restricted list, status and priority queries are scoped to the employee's tasks")
         @SuppressWarnings("unchecked")
         void listsRestricted() {
-            when(dataScopeFilter.assignmentRestriction()).thenReturn(Optional.of(7L));
+            when(dataScopeFilter.restriction()).thenReturn(Optional.of(new ScopeContext(null, 7L, null)));
             when(taskRepository.findAll(any(Specification.class), any(Pageable.class))).thenReturn(Page.empty());
 
             service.getAllTasks(null, 0, 20);
@@ -308,7 +309,7 @@ class DataScopeEnforcementTest {
         @Test
         @DisplayName("unrestricted: plain list keeps the original repository call")
         void listUnrestricted() {
-            when(dataScopeFilter.assignmentRestriction()).thenReturn(Optional.empty());
+            when(dataScopeFilter.restriction()).thenReturn(Optional.empty());
             when(taskRepository.findAll(any(Pageable.class))).thenReturn(new PageImpl<>(List.of()));
 
             service.getAllTasks(null, 0, 20);
@@ -326,11 +327,24 @@ class DataScopeEnforcementTest {
             task.setAssignee(other);
             task.setStatus(TaskStatus.TODO);
             when(taskRepository.findById(2L)).thenReturn(Optional.of(task));
-            doThrow(denied()).when(dataScopeFilter).assertAssignedToCurrentEmployee(8L, null, null);
+            enforce(dataScopeFilter, new ScopeContext(null, 7L, null));
 
             assertThatThrownBy(() -> service.getTaskById(2L)).isInstanceOf(ForbiddenException.class);
             assertThatThrownBy(() -> service.updateTaskStatus(2L, TaskStatus.IN_PROGRESS)).isInstanceOf(ForbiddenException.class);
             verify(taskRepository, never()).save(any());
         }
+    }
+
+    /** Makes the mocked filter evaluate the service's visibility predicate against {@code scope}, like the real one. */
+    @SuppressWarnings("unchecked")
+    static void enforce(DataScopeFilter filter, ScopeContext scope) {
+        org.mockito.Mockito.lenient().when(filter.restriction()).thenReturn(Optional.of(scope));
+        org.mockito.Mockito.lenient().doAnswer(invocation -> {
+            java.util.function.Predicate<ScopeContext> visible = invocation.getArgument(0);
+            if (!visible.test(scope)) {
+                throw denied();
+            }
+            return null;
+        }).when(filter).check(any(), any(), any());
     }
 }

@@ -18,6 +18,7 @@ import com.wheelshiftpro.enums.EmployeeStatus;
 import com.wheelshiftpro.enums.rbac.RoleType;
 import com.wheelshiftpro.exception.BusinessException;
 import com.wheelshiftpro.exception.DuplicateResourceException;
+import com.wheelshiftpro.exception.ForbiddenException;
 import com.wheelshiftpro.exception.ResourceNotFoundException;
 import com.wheelshiftpro.mapper.EmployeeMapper;
 import com.wheelshiftpro.repository.EmployeeRepository;
@@ -27,6 +28,11 @@ import com.wheelshiftpro.service.AuditService;
 import com.wheelshiftpro.service.EmployeeService;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import com.wheelshiftpro.security.CurrentEmployee;
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
+import com.wheelshiftpro.service.rbac.RbacAdministrationGuard;
+import com.wheelshiftpro.service.rbac.DepartmentScope;
+import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -58,6 +64,7 @@ public class EmployeeServiceImpl implements EmployeeService {
     private final EmployeeMapper employeeMapper;
     private final PasswordEncoder passwordEncoder;
     private final AuditService auditService;
+    private final DataScopeFilter dataScopeFilter;
 
     @Override
     public EmployeeResponse createEmployee(EmployeeRequest request) {
@@ -90,6 +97,8 @@ public class EmployeeServiceImpl implements EmployeeService {
 
         Employee employee = employeeRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", id));
+        assertInScope(employee);
+        assertMayManageAccount(employee);
 
         if (request.getEmail() != null &&
                 employeeRepository.existsByEmailAndIdNot(request.getEmail(), id)) {
@@ -119,6 +128,7 @@ public class EmployeeServiceImpl implements EmployeeService {
 
         Employee employee = employeeRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", id));
+        assertInScope(employee);
 
         return employeeMapper.toResponse(employee);
     }
@@ -132,9 +142,9 @@ public class EmployeeServiceImpl implements EmployeeService {
         Page<Employee> employeesPage;
         
         if (search != null && !search.trim().isEmpty()) {
-            employeesPage = employeeRepository.searchEmployeesByPattern(search, pageable);
+            employeesPage = inScope(p -> employeeRepository.searchEmployeesByPattern(search, p), pageable);
         } else {
-            employeesPage = employeeRepository.findAll(pageable);
+            employeesPage = inScope(employeeRepository::findAll, pageable);
         }
 
         return buildPageResponse(employeesPage);
@@ -146,6 +156,8 @@ public class EmployeeServiceImpl implements EmployeeService {
 
         Employee employee = employeeRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", id));
+        assertInScope(employee);
+        assertMayManageAccount(employee);
 
         // Check if employee has associated sales
         if (!employee.getHandledSales().isEmpty()) {
@@ -176,7 +188,7 @@ public class EmployeeServiceImpl implements EmployeeService {
         log.debug("Searching employees");
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
-        Page<Employee> employeesPage = employeeRepository.searchEmployees(name, pageable);
+        Page<Employee> employeesPage = inScope(p -> employeeRepository.searchEmployees(name, p), pageable);
 
         return buildPageResponse(employeesPage);
     }
@@ -187,7 +199,7 @@ public class EmployeeServiceImpl implements EmployeeService {
         log.debug("Fetching employees by role: {}", role);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
-        List<Employee> employeesList = employeeRepository.findByPosition(role);
+        List<Employee> employeesList = inScope(employeeRepository.findByPosition(role));
         Page<Employee> employeesPage = new PageImpl<>(employeesList, pageable, employeesList.size());
 
         return buildPageResponse(employeesPage);
@@ -199,7 +211,7 @@ public class EmployeeServiceImpl implements EmployeeService {
         log.debug("Fetching active employees");
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
-        Page<Employee> employeesPage = employeeRepository.findByStatus(EmployeeStatus.ACTIVE, pageable);
+        Page<Employee> employeesPage = inScope(p -> employeeRepository.findByStatus(EmployeeStatus.ACTIVE, p), pageable);
 
         return buildPageResponse(employeesPage);
     }
@@ -210,6 +222,7 @@ public class EmployeeServiceImpl implements EmployeeService {
 
         Employee employee = employeeRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", id));
+        assertInScope(employee);
 
         EmployeeUserDetails currentUser = null;
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
@@ -223,6 +236,14 @@ public class EmployeeServiceImpl implements EmployeeService {
                     "SELF_STATUS_CHANGE_FORBIDDEN");
         }
 
+        assertMayManageAccount(employee);
+        if (RbacAdministrationGuard.isSuperAdmin(employee) && employee.getStatus() == EmployeeStatus.ACTIVE
+                && status != EmployeeStatus.ACTIVE
+                && employeeRepository.countByRoleAndStatus(RoleType.SUPER_ADMIN, EmployeeStatus.ACTIVE) <= 1) {
+            throw new BusinessException("The last active SUPER_ADMIN cannot be deactivated or suspended",
+                    RbacAdministrationGuard.LAST_SUPER_ADMIN);
+        }
+
         EmployeeStatus previous = employee.getStatus();
         employee.setStatus(status);
         Employee updated = employeeRepository.save(employee);
@@ -232,6 +253,23 @@ public class EmployeeServiceImpl implements EmployeeService {
                 "From " + previous + " to " + status);
         log.info("Updated employee ID: {} status to: {}", id, status);
         return employeeMapper.toResponse(updated);
+    }
+
+    /**
+     * Only a SUPER_ADMIN may edit, re-password, change the status of or delete a SUPER_ADMIN's account
+     * (403 {@code SUPER_ADMIN_PROTECTED}); calls without an authenticated employee (internal) are not limited.
+     */
+    private static void assertMayManageAccount(Employee target) {
+        if (!RbacAdministrationGuard.isSuperAdmin(target)) {
+            return;
+        }
+        CurrentEmployee.get().ifPresent(actor -> {
+            if (!actor.getId().equals(target.getId())
+                    && !CurrentEmployee.hasAuthority("ROLE_" + RoleType.SUPER_ADMIN.name())) {
+                throw new ForbiddenException("Only a SUPER_ADMIN can change a SUPER_ADMIN's account",
+                        RbacAdministrationGuard.SUPER_ADMIN_PROTECTED);
+            }
+        });
     }
 
     @Override
@@ -251,6 +289,7 @@ public class EmployeeServiceImpl implements EmployeeService {
 
         Employee employee = employeeRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", id));
+        assertInScope(employee);
 
         LocalDateTime from = startDate != null ? startDate.atStartOfDay() : PERFORMANCE_RANGE_MIN;
         LocalDateTime to = endDate != null ? endDate.plusDays(1).atStartOfDay() : PERFORMANCE_RANGE_MAX;
@@ -291,7 +330,7 @@ public class EmployeeServiceImpl implements EmployeeService {
     public PageResponse<EmployeeLookupResponse> lookupEmployees(String query, RoleType role, EmployeeStatus status,
                                                                 int page, int size) {
         String q = StringUtils.hasText(query) ? query.trim() : null;
-        Page<Employee> result = employeeRepository.lookup(q, status, role,
+        Page<Employee> result = inScope(p -> employeeRepository.lookup(q, status, role, p),
                 PageRequests.of(page, size, Sort.by("name")));
 
         List<EmployeeLookupResponse> content = result.getContent().stream()
@@ -334,5 +373,39 @@ public class EmployeeServiceImpl implements EmployeeService {
     @Transactional(readOnly = true)
     public Optional<Employee> findByEmail(String email) {
         return employeeRepository.findByEmail(email);
+    }
+    // ---- data scope ----
+
+    /**
+     * The employee directory follows DEPARTMENT scope only (an employee always sees their own record).
+     * Directory queries are small, so a restricted employee's results are filtered in memory and re-paged.
+     */
+    private boolean visible(DepartmentScope scope, Employee employee) {
+        return CurrentEmployee.get().map(me -> me.getId().equals(employee.getId())).orElse(false)
+                || scope.allows(employee.getDepartment());
+    }
+
+    private void assertInScope(Employee employee) {
+        dataScopeFilter.check(scope -> scope.departments() == null || visible(scope.departments(), employee),
+                null, null);
+    }
+
+    private Page<Employee> inScope(Function<Pageable, Page<Employee>> query, Pageable pageable) {
+        Optional<DepartmentScope> scope = dataScopeFilter.departmentRestriction();
+        if (scope.isEmpty()) {
+            return query.apply(pageable);
+        }
+        List<Employee> all = query.apply(Pageable.unpaged(pageable.getSort())).getContent().stream()
+                .filter(e -> visible(scope.get(), e))
+                .toList();
+        int from = (int) Math.min(pageable.getOffset(), all.size());
+        int to = Math.min(from + pageable.getPageSize(), all.size());
+        return new PageImpl<>(all.subList(from, to), pageable, all.size());
+    }
+
+    private List<Employee> inScope(List<Employee> employees) {
+        return dataScopeFilter.departmentRestriction()
+                .map(scope -> employees.stream().filter(e -> visible(scope, e)).toList())
+                .orElse(employees);
     }
 }

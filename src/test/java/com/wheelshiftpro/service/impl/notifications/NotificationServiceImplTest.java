@@ -88,7 +88,7 @@ class NotificationServiceImplTest {
         when(principal.getId()).thenReturn(employeeId);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(principal, null,
-                        List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+                        List.of(new SimpleGrantedAuthority("ROLE_ADMIN"), new SimpleGrantedAuthority("notifications:admin"))));
         Employee e = new Employee();
         e.setId(employeeId);
         lenient().when(employeeRepository.getReferenceById(employeeId)).thenReturn(e);

@@ -41,3 +41,6 @@ build/
 ### Application Logs ###
 logs/
 *.log
+
+# Local issue drafts (not tracked)
+/issues/

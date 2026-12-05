@@ -5,6 +5,7 @@ import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.LeadScoreBatchResponse;
 import com.wheelshiftpro.dto.response.LeadScoreResponse;
 import com.wheelshiftpro.service.LeadScoringService;
+import com.wheelshiftpro.security.Perm;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -23,7 +24,7 @@ public class LeadScoringController {
     private final LeadScoringService leadScoringService;
 
     @GetMapping("/inquiries/{inquiryId}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','STORE_MANAGER')")
+    @PreAuthorize("hasAuthority('" + Perm.LEAD_SCORING_READ + "')")
     @Operation(
             summary = "Score a single inquiry",
             description = "Returns an AI-computed lead score (0–100) and priority tier (Hot/Warm/Cold) " +
@@ -37,7 +38,7 @@ public class LeadScoringController {
     }
 
     @PostMapping("/inquiries/batch")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES','STORE_MANAGER')")
+    @PreAuthorize("hasAuthority('" + Perm.LEAD_SCORING_READ + "')")
     @Operation(
             summary = "Score multiple inquiries",
             description = "Scores up to 50 inquiries in a single AI service call. " +

@@ -27,6 +27,7 @@ import com.wheelshiftpro.service.AuditService;
 import com.wheelshiftpro.service.StorageLocationService;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import com.wheelshiftpro.utils.ScopeSpecifications;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -77,6 +78,7 @@ public class StorageLocationServiceImpl implements StorageLocationService {
         
         StorageLocation location = storageLocationRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("StorageLocation", "id", id));
+        dataScopeFilter.assertLocationAllowed(location.getId(), null, null);
 
         if (request.getName() != null &&
                 storageLocationRepository.existsByNameAndIdNot(request.getName(), id)) {
@@ -106,6 +108,7 @@ public class StorageLocationServiceImpl implements StorageLocationService {
         
         StorageLocation location = storageLocationRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("StorageLocation", "id", id));
+        dataScopeFilter.assertLocationAllowed(location.getId(), null, null);
 
         dataScopeFilter.assertLocationAllowed(location.getId(), null, null);
         
@@ -118,7 +121,9 @@ public class StorageLocationServiceImpl implements StorageLocationService {
         log.debug("Fetching all storage locations - page: {}, size: {}", page, size);
         
         Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
-        Page<StorageLocation> locationsPage = storageLocationRepository.findAll(pageable);
+        Page<StorageLocation> locationsPage = dataScopeFilter.restriction()
+                .map(scope -> storageLocationRepository.findAll(ScopeSpecifications.<StorageLocation>storageLocations(scope), pageable))
+                .orElseGet(() -> storageLocationRepository.findAll(pageable));
         
         return buildPageResponse(locationsPage);
     }
@@ -128,7 +133,9 @@ public class StorageLocationServiceImpl implements StorageLocationService {
     public List<StorageLocationResponse> getAvailableStorageLocations() {
         log.debug("Fetching available storage locations");
         
-        List<StorageLocation> locations = storageLocationRepository.findAvailableLocations();
+        List<StorageLocation> locations = storageLocationRepository.findAvailableLocations().stream()
+                .filter(l -> dataScopeFilter.restriction().map(scope -> scope.allowsLocation(l.getId())).orElse(true))
+                .toList();
         return storageLocationMapper.toResponseList(locations);
     }
 
@@ -138,6 +145,7 @@ public class StorageLocationServiceImpl implements StorageLocationService {
         
         StorageLocation location = storageLocationRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("StorageLocation", "id", id));
+        dataScopeFilter.assertLocationAllowed(location.getId(), null, null);
 
         if (location.getCurrentVehicleCount() > 0) {
             throw new BusinessException(
@@ -208,6 +216,7 @@ public class StorageLocationServiceImpl implements StorageLocationService {
         
         StorageLocation location = storageLocationRepository.findById(locationId)
                 .orElseThrow(() -> new ResourceNotFoundException("StorageLocation", "id", locationId));
+        dataScopeFilter.assertLocationAllowed(location.getId(), null, null);
         
         return location.hasCapacity();
     }

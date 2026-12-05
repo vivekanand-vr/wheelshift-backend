@@ -27,6 +27,7 @@ import com.wheelshiftpro.repository.notifications.NotificationJobRepository;
 import com.wheelshiftpro.repository.notifications.NotificationPreferenceRepository;
 import com.wheelshiftpro.repository.notifications.NotificationTemplateRepository;
 import com.wheelshiftpro.security.EmployeeUserDetails;
+import com.wheelshiftpro.security.Perm;
 import com.wheelshiftpro.service.AuditService;
 import com.wheelshiftpro.service.notifications.NotificationService;
 import com.wheelshiftpro.service.notifications.NotificationTemplateService;
@@ -211,10 +212,9 @@ public class NotificationServiceImpl implements NotificationService {
     private void validateNotificationOwnership(NotificationJob job) {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !(auth.getPrincipal() instanceof EmployeeUserDetails u)) return;
-        boolean isAdminOrSuperAdmin = auth.getAuthorities().stream()
-                .anyMatch(a -> a.getAuthority().equals("ROLE_SUPER_ADMIN")
-                        || a.getAuthority().equals("ROLE_ADMIN"));
-        if (!isAdminOrSuperAdmin && !Objects.equals(job.getRecipientId(), u.getId())) {
+        boolean notificationAdmin = auth.getAuthorities().stream()
+                .anyMatch(a -> a.getAuthority().equals(Perm.NOTIFICATIONS_ADMIN));
+        if (!notificationAdmin && !Objects.equals(job.getRecipientId(), u.getId())) {
             throw new ForbiddenException(
                     "You can only manage your own notifications", "NOT_NOTIFICATION_RECIPIENT");
         }

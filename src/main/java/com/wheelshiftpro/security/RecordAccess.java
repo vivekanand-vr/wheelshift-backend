@@ -10,10 +10,10 @@ import org.springframework.stereotype.Component;
  * Record-level (ACL) checks for use inside {@code @PreAuthorize}:
  *
  * <pre>{@code
- * @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN') or @recordAccess.canWrite('CAR', #id)")
+ * @PreAuthorize("hasAuthority('" + Perm.CARS_WRITE + "') or @recordAccess.canWrite('CAR', #id)")
  * }</pre>
  *
- * An ACL grant adds access to <i>one record</i> for an employee whose role does not already allow it:
+ * An ACL grant adds access to <i>one record</i> for an employee whose permissions do not already allow it:
  * {@code READ} allows reading, {@code WRITE} and {@code ADMIN} allow updating. SUPER_ADMIN always passes.
  */
 @Component("recordAccess")

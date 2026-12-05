@@ -10,6 +10,7 @@ import com.wheelshiftpro.dto.response.EmployeeResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
 import com.wheelshiftpro.enums.EmployeeStatus;
 import com.wheelshiftpro.service.EmployeeService;
+import com.wheelshiftpro.security.Perm;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -29,7 +30,7 @@ public class EmployeeController {
     private final EmployeeService employeeService;
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.EMPLOYEES_WRITE + "')")
     @Operation(summary = "Create a new employee", description = "Registers a new employee in the system")
     public ResponseEntity<ApiResponse<EmployeeResponse>> createEmployee(
             @Valid @RequestBody EmployeeRequest request) {
@@ -39,7 +40,7 @@ public class EmployeeController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.EMPLOYEES_WRITE + "')")
     @Operation(summary = "Update an employee", description = "Updates an existing employee by ID")
     public ResponseEntity<ApiResponse<EmployeeResponse>> updateEmployee(
             @Parameter(description = "Employee ID") @PathVariable Long id,
@@ -49,7 +50,7 @@ public class EmployeeController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.EMPLOYEES_LOOKUP + "')")
     @Operation(summary = "Get employee by ID", description = "Retrieves a specific employee by their ID")
     public ResponseEntity<ApiResponse<EmployeeResponse>> getEmployeeById(
             @Parameter(description = "Employee ID") @PathVariable Long id) {
@@ -58,7 +59,7 @@ public class EmployeeController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.EMPLOYEES_READ + "')")
     @Operation(summary = "Get all employees", description = "Retrieves all employees with pagination and optional regex search")
     public ResponseEntity<ApiResponse<PageResponse<EmployeeResponse>>> getAllEmployees(
             @Parameter(description = "Search term (regex pattern) to filter employees by name, email, position, or department") @RequestParam(required = false) String search,
@@ -69,7 +70,7 @@ public class EmployeeController {
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.EMPLOYEES_DELETE + "')")
     @Operation(summary = "Delete an employee", description = "Deletes an employee by ID")
     public ResponseEntity<ApiResponse<Void>> deleteEmployee(
             @Parameter(description = "Employee ID") @PathVariable Long id) {
@@ -78,7 +79,7 @@ public class EmployeeController {
     }
 
     @GetMapping("/search")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.EMPLOYEES_READ + "')")
     @Operation(summary = "Search employees", description = "Search employees by name, role, or status")
     public ResponseEntity<ApiResponse<PageResponse<EmployeeResponse>>> searchEmployees(
             @Parameter(description = "Name filter") @RequestParam(required = false) String name,
@@ -91,7 +92,7 @@ public class EmployeeController {
     }
 
     @GetMapping("/role/{role}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.EMPLOYEES_READ + "')")
     @Operation(summary = "Get employees by role", description = "Retrieves all employees with a specific role")
     public ResponseEntity<ApiResponse<PageResponse<EmployeeResponse>>> getEmployeesByRole(
             @Parameter(description = "Employee role") @PathVariable String role,
@@ -102,7 +103,7 @@ public class EmployeeController {
     }
 
     @GetMapping("/lookup")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.EMPLOYEES_LOOKUP + "')")
     @Operation(summary = "Employee picker lookup",
                description = "Lightweight list (id, name, position, status, roles) for assignment pickers. "
                        + "Available to any authenticated user; no contact details are returned.")
@@ -117,7 +118,7 @@ public class EmployeeController {
     }
 
     @GetMapping("/active")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.EMPLOYEES_READ + "')")
     @Operation(summary = "Get active employees", description = "Retrieves all active employees")
     public ResponseEntity<ApiResponse<PageResponse<EmployeeResponse>>> getActiveEmployees(
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
@@ -127,7 +128,7 @@ public class EmployeeController {
     }
 
     @PutMapping("/{id}/status")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.EMPLOYEES_WRITE + "')")
     @Operation(summary = "Update employee status", description = "Updates the status of an employee")
     public ResponseEntity<ApiResponse<Void>> updateEmployeeStatus(
             @Parameter(description = "Employee ID") @PathVariable Long id,
@@ -139,7 +140,7 @@ public class EmployeeController {
     }
 
     @GetMapping("/{id}/performance")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.EMPLOYEES_READ + "')")
     @Operation(summary = "Get employee performance", description = "Retrieves performance metrics for an employee")
     public ResponseEntity<ApiResponse<EmployeePerformanceResponse>> getEmployeePerformance(
             @Parameter(description = "Employee ID") @PathVariable Long id) {

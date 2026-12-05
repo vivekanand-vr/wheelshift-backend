@@ -1,490 +1,277 @@
 package com.wheelshiftpro.service.impl.rbac;
 
-import com.wheelshiftpro.dto.request.rbac.RoleRequest;
+import com.wheelshiftpro.dto.response.rbac.PermissionResponse;
 import com.wheelshiftpro.dto.response.rbac.RoleResponse;
 import com.wheelshiftpro.entity.Employee;
-import com.wheelshiftpro.entity.rbac.Permission;
 import com.wheelshiftpro.entity.rbac.Role;
 import com.wheelshiftpro.enums.AuditCategory;
 import com.wheelshiftpro.enums.AuditLevel;
+import com.wheelshiftpro.enums.rbac.PermissionCode;
 import com.wheelshiftpro.enums.rbac.RoleType;
 import com.wheelshiftpro.exception.BusinessException;
-import com.wheelshiftpro.exception.DuplicateResourceException;
+import com.wheelshiftpro.exception.ForbiddenException;
 import com.wheelshiftpro.exception.ResourceNotFoundException;
 import com.wheelshiftpro.repository.EmployeeRepository;
-import com.wheelshiftpro.repository.rbac.PermissionRepository;
 import com.wheelshiftpro.repository.rbac.RoleRepository;
-import com.wheelshiftpro.security.EmployeeUserDetails;
+import com.wheelshiftpro.security.RbacTestSupport;
+import com.wheelshiftpro.security.RolePermissions;
 import com.wheelshiftpro.service.AuditService;
-import com.wheelshiftpro.service.CacheInvalidationService;
+import com.wheelshiftpro.service.rbac.PermissionService;
+import com.wheelshiftpro.service.rbac.RbacAdministrationGuard;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 
-import java.util.Collections;
-import java.util.HashSet;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 
+import static com.wheelshiftpro.security.RbacTestSupport.employee;
+import static com.wheelshiftpro.security.RbacTestSupport.role;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-@DisplayName("RoleServiceImpl Tests")
+@MockitoSettings(strictness = Strictness.LENIENT)
+@DisplayName("RoleServiceImpl")
 class RoleServiceImplTest {
 
     @Mock private RoleRepository roleRepository;
-    @Mock private PermissionRepository permissionRepository;
     @Mock private EmployeeRepository employeeRepository;
+    @Mock private PermissionService permissionService;
     @Mock private AuditService auditService;
-    @Mock private CacheInvalidationService cacheInvalidationService;
 
-    @InjectMocks private RoleServiceImpl roleService;
+    private RoleServiceImpl roleService;
+
+    private final Employee superAdmin = employee(1L, RoleType.SUPER_ADMIN);
+    private final Employee admin = employee(2L, RoleType.ADMIN);
+
+    @BeforeEach
+    void setUp() {
+        roleService = new RoleServiceImpl(roleRepository, employeeRepository, permissionService,
+                new RbacAdministrationGuard(employeeRepository), auditService);
+        when(permissionService.describe(any())).thenAnswer(inv -> ((Collection<PermissionCode>) inv.getArgument(0))
+                .stream().map(c -> PermissionResponse.builder().name(c.code()).build()).toList());
+        for (RoleType t : RoleType.values()) {
+            when(roleRepository.findById((long) t.ordinal() + 1)).thenReturn(Optional.of(role(t)));
+        }
+        when(employeeRepository.getReferenceById(any())).thenAnswer(inv -> employee(inv.getArgument(0)));
+    }
 
     @AfterEach
-    void clearSecurityContext() {
-        SecurityContextHolder.clearContext();
+    void tearDown() {
+        RbacTestSupport.clear();
     }
 
-    private void setUpAuthenticatedEmployee(Long employeeId) {
-        Employee e = new Employee();
-        e.setId(employeeId);
-        EmployeeUserDetails principal = mock(EmployeeUserDetails.class);
-        when(principal.getId()).thenReturn(employeeId);
-        SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(principal, null, Collections.emptyList()));
-        when(employeeRepository.getReferenceById(employeeId)).thenReturn(e);
+    private static long id(RoleType t) {
+        return t.ordinal() + 1;
     }
 
-    private Role buildCustomRole(Long id, RoleType name) {
-        return Role.builder()
-                .id(id)
-                .name(name)
-                .description("desc")
-                .isSystem(false)
-                .permissions(new HashSet<>())
-                .employees(new HashSet<>())
-                .build();
+    private void given(Employee e) {
+        when(employeeRepository.findById(e.getId())).thenReturn(Optional.of(e));
     }
 
-    private Role buildSystemRole(Long id, RoleType name) {
-        return Role.builder()
-                .id(id)
-                .name(name)
-                .description("desc")
-                .isSystem(true)
-                .permissions(new HashSet<>())
-                .employees(new HashSet<>())
-                .build();
+    private static void assertForbidden(Runnable call, String code) {
+        assertThatThrownBy(call::run).isInstanceOf(ForbiddenException.class)
+                .extracting(e -> ((ForbiddenException) e).getErrorCode()).isEqualTo(code);
     }
 
-    // -------------------------------------------------------------------------
     @Nested
-    @DisplayName("createRole")
-    class CreateRole {
+    @DisplayName("reading roles")
+    class Reading {
 
         @Test
-        @DisplayName("should create a custom role and log CRITICAL audit")
-        void happyPath() {
-            RoleRequest request = new RoleRequest();
-            request.setName(RoleType.SALES);
-            request.setDescription("Sales team role");
+        @DisplayName("a role's permissions come from the code matrix")
+        void permissionsFromMatrix() {
+            RoleResponse finance = roleService.getRoleById(id(RoleType.FINANCE));
 
-            when(roleRepository.existsByName(RoleType.SALES)).thenReturn(false);
-
-            Role saved = buildCustomRole(10L, RoleType.SALES);
-            when(roleRepository.save(any(Role.class))).thenReturn(saved);
-
-            RoleResponse result = roleService.createRole(request);
-
-            assertThat(result).isNotNull();
-            assertThat(result.getName()).isEqualTo(RoleType.SALES);
-            assertThat(result.getIsSystem()).isFalse();
-
-            ArgumentCaptor<Role> captor = ArgumentCaptor.forClass(Role.class);
-            verify(roleRepository).save(captor.capture());
-            assertThat(captor.getValue().getIsSystem()).isFalse();
-
-            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(10L), eq("CREATE_ROLE"),
-                    eq(AuditLevel.CRITICAL), any(), any());
+            assertThat(finance.getPermissions()).extracting(PermissionResponse::getName)
+                    .containsExactlyInAnyOrderElementsOf(RolePermissions.of(RoleType.FINANCE).stream()
+                            .map(PermissionCode::code).toList());
         }
 
         @Test
-        @DisplayName("should throw DuplicateResourceException when role name already exists")
-        void duplicateName_throws() {
-            RoleRequest request = new RoleRequest();
-            request.setName(RoleType.ADMIN);
+        @DisplayName("all roles, sorted by RoleType")
+        void allRoles() {
+            when(roleRepository.findAll()).thenReturn(List.of(role(RoleType.SALES), role(RoleType.SUPER_ADMIN)));
 
-            when(roleRepository.existsByName(RoleType.ADMIN)).thenReturn(true);
-
-            assertThatThrownBy(() -> roleService.createRole(request))
-                    .isInstanceOf(DuplicateResourceException.class);
-
-            verify(roleRepository, never()).save(any());
-            verifyNoInteractions(auditService);
+            assertThat(roleService.getAllRoles()).extracting(RoleResponse::getName)
+                    .containsExactly(RoleType.SUPER_ADMIN, RoleType.SALES);
         }
 
         @Test
-        @DisplayName("audit level must be CRITICAL for role creation")
-        void auditLevelCritical() {
-            RoleRequest request = new RoleRequest();
-            request.setName(RoleType.SALES);
-
-            when(roleRepository.existsByName(RoleType.SALES)).thenReturn(false);
-            when(roleRepository.save(any())).thenReturn(buildCustomRole(1L, RoleType.SALES));
-
-            roleService.createRole(request);
-
-            verify(auditService).log(any(), any(), any(), eq(AuditLevel.CRITICAL), any(), any());
-        }
-
-        @Test
-        @DisplayName("audit performedBy is populated when authenticated")
-        void auditFieldPopulatedWhenAuthenticated() {
-            setUpAuthenticatedEmployee(99L);
-
-            RoleRequest request = new RoleRequest();
-            request.setName(RoleType.SALES);
-
-            when(roleRepository.existsByName(RoleType.SALES)).thenReturn(false);
-            when(roleRepository.save(any())).thenReturn(buildCustomRole(1L, RoleType.SALES));
-
-            roleService.createRole(request);
-
-            ArgumentCaptor<Employee> empCaptor = ArgumentCaptor.forClass(Employee.class);
-            verify(auditService).log(any(), any(), any(), any(), empCaptor.capture(), any());
-            assertThat(empCaptor.getValue()).isNotNull();
-            assertThat(empCaptor.getValue().getId()).isEqualTo(99L);
-        }
-
-        @Test
-        @DisplayName("audit performedBy is null when unauthenticated")
-        void auditFieldNullWhenUnauthenticated() {
-            RoleRequest request = new RoleRequest();
-            request.setName(RoleType.SALES);
-
-            when(roleRepository.existsByName(RoleType.SALES)).thenReturn(false);
-            when(roleRepository.save(any())).thenReturn(buildCustomRole(1L, RoleType.SALES));
-
-            roleService.createRole(request);
-
-            ArgumentCaptor<Employee> empCaptor = ArgumentCaptor.forClass(Employee.class);
-            verify(auditService).log(any(), any(), any(), any(), empCaptor.capture(), any());
-            assertThat(empCaptor.getValue()).isNull();
+        @DisplayName("unknown role → 404")
+        void unknown() {
+            assertThatThrownBy(() -> roleService.getRoleById(99L)).isInstanceOf(ResourceNotFoundException.class);
         }
     }
 
-    // -------------------------------------------------------------------------
-    @Nested
-    @DisplayName("updateRole")
-    class UpdateRole {
-
-        @Test
-        @DisplayName("should update description of a custom role")
-        void happyPath() {
-            Role existing = buildCustomRole(5L, RoleType.SALES);
-            when(roleRepository.findById(5L)).thenReturn(Optional.of(existing));
-            when(roleRepository.save(existing)).thenReturn(existing);
-
-            RoleRequest request = new RoleRequest();
-            request.setName(RoleType.SALES);
-            request.setDescription("updated description");
-
-            RoleResponse result = roleService.updateRole(5L, request);
-
-            assertThat(result).isNotNull();
-            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(5L), eq("UPDATE_ROLE"),
-                    eq(AuditLevel.CRITICAL), any(), any());
-        }
-
-        @Test
-        @DisplayName("should throw BusinessException when trying to update a system role")
-        void systemRole_throws() {
-            Role sysRole = buildSystemRole(1L, RoleType.SUPER_ADMIN);
-            when(roleRepository.findById(1L)).thenReturn(Optional.of(sysRole));
-
-            assertThatThrownBy(() -> roleService.updateRole(1L, new RoleRequest()))
-                    .isInstanceOf(BusinessException.class)
-                    .hasMessageContaining("system role")
-                    .extracting(ex -> ((BusinessException) ex).getErrorCode())
-                    .isEqualTo("SYSTEM_ROLE_MODIFY");
-
-            verify(roleRepository, never()).save(any());
-            verifyNoInteractions(auditService);
-        }
-
-        @Test
-        @DisplayName("should throw ResourceNotFoundException when role not found")
-        void notFound_throws() {
-            when(roleRepository.findById(99L)).thenReturn(Optional.empty());
-
-            assertThatThrownBy(() -> roleService.updateRole(99L, new RoleRequest()))
-                    .isInstanceOf(ResourceNotFoundException.class);
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    @Nested
-    @DisplayName("deleteRole")
-    class DeleteRole {
-
-        @Test
-        @DisplayName("should delete a custom role with no assigned employees")
-        void happyPath() {
-            Role role = buildCustomRole(5L, RoleType.SALES);
-            when(roleRepository.findById(5L)).thenReturn(Optional.of(role));
-
-            roleService.deleteRole(5L);
-
-            verify(roleRepository).delete(role);
-            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(5L), eq("DELETE_ROLE"),
-                    eq(AuditLevel.CRITICAL), any(), any());
-        }
-
-        @Test
-        @DisplayName("should throw BusinessException when deleting a system role")
-        void systemRole_throws() {
-            Role sysRole = buildSystemRole(1L, RoleType.ADMIN);
-            when(roleRepository.findById(1L)).thenReturn(Optional.of(sysRole));
-
-            assertThatThrownBy(() -> roleService.deleteRole(1L))
-                    .isInstanceOf(BusinessException.class)
-                    .extracting(ex -> ((BusinessException) ex).getErrorCode())
-                    .isEqualTo("SYSTEM_ROLE_DELETE");
-
-            verify(roleRepository, never()).delete(any());
-            verifyNoInteractions(auditService);
-        }
-
-        @Test
-        @DisplayName("should throw BusinessException when role is assigned to employees")
-        void roleHasEmployees_throws() {
-            Employee emp = new Employee();
-            emp.setId(1L);
-            Role role = Role.builder()
-                    .id(5L).name(RoleType.SALES).isSystem(false)
-                    .employees(Set.of(emp)).permissions(new HashSet<>())
-                    .build();
-            when(roleRepository.findById(5L)).thenReturn(Optional.of(role));
-
-            assertThatThrownBy(() -> roleService.deleteRole(5L))
-                    .isInstanceOf(BusinessException.class)
-                    .extracting(ex -> ((BusinessException) ex).getErrorCode())
-                    .isEqualTo("ROLE_HAS_EMPLOYEES");
-
-            verify(roleRepository, never()).delete(any());
-            verifyNoInteractions(auditService);
-        }
-
-        @Test
-        @DisplayName("should throw ResourceNotFoundException when role not found")
-        void notFound_throws() {
-            when(roleRepository.findById(99L)).thenReturn(Optional.empty());
-
-            assertThatThrownBy(() -> roleService.deleteRole(99L))
-                    .isInstanceOf(ResourceNotFoundException.class);
-        }
-
-        @Test
-        @DisplayName("audit level must be CRITICAL for delete")
-        void auditLevelCritical() {
-            Role role = buildCustomRole(5L, RoleType.SALES);
-            when(roleRepository.findById(5L)).thenReturn(Optional.of(role));
-
-            roleService.deleteRole(5L);
-
-            verify(auditService).log(any(), any(), any(), eq(AuditLevel.CRITICAL), any(), any());
-        }
-    }
-
-    // -------------------------------------------------------------------------
     @Nested
     @DisplayName("assignRoleToEmployee")
-    class AssignRoleToEmployee {
+    class Assign {
 
         @Test
-        @DisplayName("should assign role to employee and log CRITICAL audit")
+        @DisplayName("ADMIN assigns SALES to another employee; audited CRITICAL")
         void happyPath() {
-            Employee employee = new Employee();
-            employee.setId(1L);
-            employee.setRoles(new HashSet<>());
+            Employee target = employee(5L, RoleType.INSPECTOR);
+            given(target);
+            RbacTestSupport.authenticate(admin);
 
-            Role role = buildCustomRole(5L, RoleType.SALES);
+            roleService.assignRoleToEmployee(5L, id(RoleType.SALES));
 
-            when(employeeRepository.findById(1L)).thenReturn(Optional.of(employee));
-            when(roleRepository.findById(5L)).thenReturn(Optional.of(role));
-            when(employeeRepository.save(employee)).thenReturn(employee);
-
-            roleService.assignRoleToEmployee(1L, 5L);
-
-            verify(employeeRepository).save(employee);
-            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(1L), eq("ASSIGN_ROLE"),
-                    eq(AuditLevel.CRITICAL), any(), any());
+            assertThat(target.getRoles()).extracting(Role::getName).contains(RoleType.SALES, RoleType.INSPECTOR);
+            verify(employeeRepository).save(target);
+            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(5L), eq("ASSIGN_ROLE"),
+                    eq(AuditLevel.CRITICAL), any(), anyString());
         }
 
         @Test
-        @DisplayName("should throw ResourceNotFoundException when employee not found")
-        void employeeNotFound_throws() {
-            when(employeeRepository.findById(99L)).thenReturn(Optional.empty());
+        @DisplayName("ADMIN cannot assign SUPER_ADMIN or ADMIN (403 PRIVILEGED_ROLE_FORBIDDEN)")
+        void adminCannotAssignPrivileged() {
+            given(employee(5L, RoleType.SALES));
+            RbacTestSupport.authenticate(admin);
 
-            assertThatThrownBy(() -> roleService.assignRoleToEmployee(99L, 5L))
-                    .isInstanceOf(ResourceNotFoundException.class)
-                    .hasMessageContaining("Employee");
+            assertForbidden(() -> roleService.assignRoleToEmployee(5L, id(RoleType.SUPER_ADMIN)),
+                    RbacAdministrationGuard.PRIVILEGED_ROLE_FORBIDDEN);
+            assertForbidden(() -> roleService.assignRoleToEmployee(5L, id(RoleType.ADMIN)),
+                    RbacAdministrationGuard.PRIVILEGED_ROLE_FORBIDDEN);
+            verify(employeeRepository, never()).save(any());
         }
 
         @Test
-        @DisplayName("should throw ResourceNotFoundException when role not found")
-        void roleNotFound_throws() {
-            Employee employee = new Employee();
-            employee.setId(1L);
-            when(employeeRepository.findById(1L)).thenReturn(Optional.of(employee));
-            when(roleRepository.findById(99L)).thenReturn(Optional.empty());
+        @DisplayName("ADMIN cannot assign anything to themselves (403 SELF_MODIFICATION_FORBIDDEN)")
+        void adminCannotSelfAssign() {
+            given(admin);
+            RbacTestSupport.authenticate(admin);
 
-            assertThatThrownBy(() -> roleService.assignRoleToEmployee(1L, 99L))
-                    .isInstanceOf(ResourceNotFoundException.class)
-                    .hasMessageContaining("Role");
+            assertForbidden(() -> roleService.assignRoleToEmployee(2L, id(RoleType.SUPER_ADMIN)),
+                    RbacAdministrationGuard.SELF_MODIFICATION_FORBIDDEN);
+            assertForbidden(() -> roleService.assignRoleToEmployee(2L, id(RoleType.FINANCE)),
+                    RbacAdministrationGuard.SELF_MODIFICATION_FORBIDDEN);
+        }
+
+        @Test
+        @DisplayName("ADMIN cannot change a SUPER_ADMIN's roles (403 SUPER_ADMIN_PROTECTED)")
+        void adminCannotTouchSuperAdmin() {
+            given(superAdmin);
+            RbacTestSupport.authenticate(admin);
+
+            assertForbidden(() -> roleService.assignRoleToEmployee(1L, id(RoleType.SALES)),
+                    RbacAdministrationGuard.SUPER_ADMIN_PROTECTED);
+        }
+
+        @Test
+        @DisplayName("SUPER_ADMIN assigns ADMIN")
+        void superAdminAssignsAdmin() {
+            Employee target = employee(5L, RoleType.SALES);
+            given(target);
+            RbacTestSupport.authenticate(superAdmin);
+
+            roleService.assignRoleToEmployee(5L, id(RoleType.ADMIN));
+
+            assertThat(target.getRoles()).extracting(Role::getName).contains(RoleType.ADMIN);
+        }
+
+        @Test
+        @DisplayName("already held → 409 ROLE_ALREADY_ASSIGNED")
+        void alreadyAssigned() {
+            given(employee(5L, RoleType.SALES));
+            RbacTestSupport.authenticate(admin);
+
+            assertThatThrownBy(() -> roleService.assignRoleToEmployee(5L, id(RoleType.SALES)))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(RoleServiceImpl.ROLE_ALREADY_ASSIGNED);
+        }
+
+        @Test
+        @DisplayName("unknown employee or role → 404")
+        void notFound() {
+            RbacTestSupport.authenticate(admin);
+            assertThatThrownBy(() -> roleService.assignRoleToEmployee(99L, id(RoleType.SALES)))
+                    .isInstanceOf(ResourceNotFoundException.class);
+            given(employee(5L));
+            assertThatThrownBy(() -> roleService.assignRoleToEmployee(5L, 99L))
+                    .isInstanceOf(ResourceNotFoundException.class);
         }
     }
 
-    // -------------------------------------------------------------------------
     @Nested
     @DisplayName("removeRoleFromEmployee")
-    class RemoveRoleFromEmployee {
+    class Remove {
 
         @Test
-        @DisplayName("should remove role from employee and log CRITICAL audit")
+        @DisplayName("ADMIN removes SALES from another employee; audited CRITICAL")
         void happyPath() {
-            Role role = buildCustomRole(5L, RoleType.SALES);
-            Employee employee = new Employee();
-            employee.setId(1L);
-            employee.setRoles(new HashSet<>(Set.of(role)));
+            Employee target = employee(5L, RoleType.SALES, RoleType.FINANCE);
+            given(target);
+            RbacTestSupport.authenticate(admin);
 
-            when(employeeRepository.findById(1L)).thenReturn(Optional.of(employee));
-            when(roleRepository.findById(5L)).thenReturn(Optional.of(role));
-            when(employeeRepository.save(employee)).thenReturn(employee);
+            roleService.removeRoleFromEmployee(5L, id(RoleType.SALES));
 
-            roleService.removeRoleFromEmployee(1L, 5L);
-
-            verify(employeeRepository).save(employee);
-            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(1L), eq("REMOVE_ROLE"),
-                    eq(AuditLevel.CRITICAL), any(), any());
+            assertThat(target.getRoles()).extracting(Role::getName).containsExactly(RoleType.FINANCE);
+            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(5L), eq("REMOVE_ROLE"),
+                    eq(AuditLevel.CRITICAL), any(), anyString());
         }
 
         @Test
-        @DisplayName("should throw ResourceNotFoundException when employee not found")
-        void employeeNotFound_throws() {
-            when(employeeRepository.findById(99L)).thenReturn(Optional.empty());
+        @DisplayName("ADMIN cannot remove ADMIN from another admin (403 PRIVILEGED_ROLE_FORBIDDEN)")
+        void adminCannotDemoteAdmin() {
+            given(employee(6L, RoleType.ADMIN));
+            RbacTestSupport.authenticate(admin);
 
-            assertThatThrownBy(() -> roleService.removeRoleFromEmployee(99L, 5L))
-                    .isInstanceOf(ResourceNotFoundException.class);
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    @Nested
-    @DisplayName("addPermissionToRole")
-    class AddPermissionToRole {
-
-        @Test
-        @DisplayName("should add permission to role, evict cache, and log CRITICAL audit")
-        void happyPath() {
-            Employee emp = new Employee();
-            emp.setId(7L);
-            Role role = Role.builder()
-                    .id(5L).name(RoleType.SALES).isSystem(false)
-                    .permissions(new HashSet<>())
-                    .employees(new HashSet<>(Set.of(emp)))
-                    .build();
-            Permission permission = Permission.builder()
-                    .id(10L).name("cars:read").resource("cars").action("read")
-                    .roles(new HashSet<>()).build();
-
-            when(roleRepository.findById(5L)).thenReturn(Optional.of(role));
-            when(permissionRepository.findById(10L)).thenReturn(Optional.of(permission));
-            when(roleRepository.save(role)).thenReturn(role);
-
-            roleService.addPermissionToRole(5L, 10L);
-
-            verify(roleRepository).save(role);
-            verify(cacheInvalidationService).evictCache("employeePermissions", 7L);
-            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(5L),
-                    eq("ADD_PERMISSION_TO_ROLE"), eq(AuditLevel.CRITICAL), any(), any());
+            assertForbidden(() -> roleService.removeRoleFromEmployee(6L, id(RoleType.ADMIN)),
+                    RbacAdministrationGuard.PRIVILEGED_ROLE_FORBIDDEN);
         }
 
         @Test
-        @DisplayName("should throw ResourceNotFoundException when permission not found")
-        void permissionNotFound_throws() {
-            Role role = buildCustomRole(5L, RoleType.SALES);
-            when(roleRepository.findById(5L)).thenReturn(Optional.of(role));
-            when(permissionRepository.findById(99L)).thenReturn(Optional.empty());
+        @DisplayName("not held → 409 ROLE_NOT_ASSIGNED")
+        void notAssigned() {
+            given(employee(5L, RoleType.SALES));
+            RbacTestSupport.authenticate(admin);
 
-            assertThatThrownBy(() -> roleService.addPermissionToRole(5L, 99L))
-                    .isInstanceOf(ResourceNotFoundException.class)
-                    .hasMessageContaining("Permission");
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    @Nested
-    @DisplayName("removePermissionFromRole")
-    class RemovePermissionFromRole {
-
-        @Test
-        @DisplayName("should remove permission from role, evict cache, and log CRITICAL audit")
-        void happyPath() {
-            Employee emp = new Employee();
-            emp.setId(7L);
-            Permission permission = Permission.builder()
-                    .id(10L).name("cars:read").resource("cars").action("read")
-                    .roles(new HashSet<>()).build();
-            Role role = Role.builder()
-                    .id(5L).name(RoleType.SALES).isSystem(false)
-                    .permissions(new HashSet<>(Set.of(permission)))
-                    .employees(new HashSet<>(Set.of(emp)))
-                    .build();
-            permission.getRoles().add(role);
-
-            when(roleRepository.findById(5L)).thenReturn(Optional.of(role));
-            when(permissionRepository.findById(10L)).thenReturn(Optional.of(permission));
-            when(roleRepository.save(role)).thenReturn(role);
-
-            roleService.removePermissionFromRole(5L, 10L);
-
-            verify(roleRepository).save(role);
-            verify(cacheInvalidationService).evictCache("employeePermissions", 7L);
-            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(5L),
-                    eq("REMOVE_PERMISSION_FROM_ROLE"), eq(AuditLevel.CRITICAL), any(), any());
+            assertThatThrownBy(() -> roleService.removeRoleFromEmployee(5L, id(RoleType.FINANCE)))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(RoleServiceImpl.ROLE_NOT_ASSIGNED);
         }
 
         @Test
-        @DisplayName("should throw ResourceNotFoundException when role not found")
-        void roleNotFound_throws() {
-            when(roleRepository.findById(99L)).thenReturn(Optional.empty());
+        @DisplayName("the last SUPER_ADMIN keeps the role (409 LAST_SUPER_ADMIN)")
+        void lastSuperAdmin() {
+            Employee other = employee(4L, RoleType.SUPER_ADMIN);
+            given(other);
+            RbacTestSupport.authenticate(superAdmin);
+            when(employeeRepository.countByRolesName(RoleType.SUPER_ADMIN)).thenReturn(1L);
 
-            assertThatThrownBy(() -> roleService.removePermissionFromRole(99L, 10L))
-                    .isInstanceOf(ResourceNotFoundException.class);
+            assertThatThrownBy(() -> roleService.removeRoleFromEmployee(4L, id(RoleType.SUPER_ADMIN)))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo(RbacAdministrationGuard.LAST_SUPER_ADMIN);
+
+            when(employeeRepository.countByRolesName(RoleType.SUPER_ADMIN)).thenReturn(2L);
+            roleService.removeRoleFromEmployee(4L, id(RoleType.SUPER_ADMIN));
+            assertThat(other.getRoles()).isEmpty();
         }
 
         @Test
-        @DisplayName("should throw ResourceNotFoundException when permission not found")
-        void permissionNotFound_throws() {
-            Role role = buildCustomRole(5L, RoleType.SALES);
-            when(roleRepository.findById(5L)).thenReturn(Optional.of(role));
-            when(permissionRepository.findById(99L)).thenReturn(Optional.empty());
+        @DisplayName("SUPER_ADMIN cannot remove their own SUPER_ADMIN role (403 SELF_MODIFICATION_FORBIDDEN)")
+        void superAdminSelf() {
+            given(superAdmin);
+            RbacTestSupport.authenticate(superAdmin);
 
-            assertThatThrownBy(() -> roleService.removePermissionFromRole(5L, 99L))
-                    .isInstanceOf(ResourceNotFoundException.class);
+            assertForbidden(() -> roleService.removeRoleFromEmployee(1L, id(RoleType.SUPER_ADMIN)),
+                    RbacAdministrationGuard.SELF_MODIFICATION_FORBIDDEN);
         }
     }
 }

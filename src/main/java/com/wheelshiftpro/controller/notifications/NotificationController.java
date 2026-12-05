@@ -14,6 +14,7 @@ import com.wheelshiftpro.notification.NotificationSseEmitterManager;
 import com.wheelshiftpro.security.CurrentEmployee;
 import com.wheelshiftpro.service.notifications.NotificationService;
 import com.wheelshiftpro.service.notifications.SseTicketService;
+import com.wheelshiftpro.security.Perm;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -49,7 +50,7 @@ public class NotificationController {
     // ── Admin: create ────────────────────────────────────────────────────────
 
     @PostMapping("/events")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.NOTIFICATIONS_ADMIN + "')")
     @Operation(summary = "Create a notification event", description = "Creates a new notification event and generates jobs for recipients")
     public ResponseEntity<ApiResponse<NotificationEventResponse>> createEvent(
             @Valid @RequestBody CreateNotificationEventRequest request) {
@@ -58,7 +59,7 @@ public class NotificationController {
     }
 
     @PostMapping("/jobs")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.NOTIFICATIONS_ADMIN + "')")
     @Operation(summary = "Create a notification job", description = "Creates a specific notification job for a recipient")
     public ResponseEntity<ApiResponse<NotificationJobResponse>> createJob(
             @Valid @RequestBody CreateNotificationJobRequest request) {
@@ -67,7 +68,7 @@ public class NotificationController {
     }
 
     @GetMapping("/events")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAuthority('" + Perm.NOTIFICATIONS_ADMIN + "')")
     @Operation(summary = "Get all notification events", description = "Retrieves all notification events")
     public ResponseEntity<ApiResponse<PageResponse<NotificationEventResponse>>> getAllEvents(
             @ParameterObject @PageableDefault(size = 20) Pageable pageable) {
@@ -224,6 +225,6 @@ public class NotificationController {
     }
 
     private void assertCanAccessRecipient(RecipientType recipientType, Long recipientId) {
-        CurrentEmployee.assertSelfOrAdmin(recipientType == RecipientType.EMPLOYEE, recipientId);
+        CurrentEmployee.assertSelfOr(Perm.NOTIFICATIONS_ADMIN, recipientType == RecipientType.EMPLOYEE, recipientId);
     }
 }

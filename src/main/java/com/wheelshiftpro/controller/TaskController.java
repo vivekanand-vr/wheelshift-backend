@@ -12,6 +12,7 @@ import com.wheelshiftpro.dto.response.TaskResponse;
 import com.wheelshiftpro.enums.TaskPriority;
 import com.wheelshiftpro.enums.TaskStatus;
 import com.wheelshiftpro.service.TaskService;
+import com.wheelshiftpro.security.Perm;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -36,7 +37,7 @@ public class TaskController {
 
     @PostMapping
     @Operation(summary = "Create a new task", description = "Creates a new task")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.TASKS_WRITE + "')")
     public ResponseEntity<ApiResponse<TaskResponse>> createTask(
             @Valid @RequestBody TaskRequest request) {
         TaskResponse response = taskService.createTask(request);
@@ -46,7 +47,7 @@ public class TaskController {
 
     @PutMapping("/{id}")
     @Operation(summary = "Update a task", description = "Updates an existing task by ID")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.TASKS_WRITE + "')")
     public ResponseEntity<ApiResponse<TaskResponse>> updateTask(
             @Parameter(description = "Task ID") @PathVariable Long id,
             @Valid @RequestBody TaskRequest request) {
@@ -56,7 +57,7 @@ public class TaskController {
 
     @GetMapping("/{id}")
     @Operation(summary = "Get task by ID", description = "Retrieves a specific task by its ID")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.TASKS_READ + "')")
     public ResponseEntity<ApiResponse<TaskResponse>> getTaskById(
             @Parameter(description = "Task ID") @PathVariable Long id) {
         TaskResponse response = taskService.getTaskById(id);
@@ -66,7 +67,7 @@ public class TaskController {
 
     @GetMapping
     @Operation(summary = "Get all tasks", description = "Retrieves all tasks with pagination and optional text search")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.TASKS_READ + "')")
     public ResponseEntity<ApiResponse<PageResponse<TaskResponse>>> getAllTasks(
             @Parameter(description = "Search text (searches in title and description)") @RequestParam(required = false) String search,
             @Parameter(description = "Page number (0-indexed)") @RequestParam(defaultValue = "0") int page,
@@ -77,7 +78,7 @@ public class TaskController {
 
     @DeleteMapping("/{id}")
     @Operation(summary = "Delete a task", description = "Deletes a task by ID")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
+    @PreAuthorize("hasAuthority('" + Perm.TASKS_DELETE + "')")
     public ResponseEntity<ApiResponse<Void>> deleteTask(
             @Parameter(description = "Task ID") @PathVariable Long id) {
         taskService.deleteTask(id);
@@ -86,7 +87,7 @@ public class TaskController {
 
     @GetMapping("/search")
     @Operation(summary = "Search tasks", description = "Search tasks with multiple filter criteria")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.TASKS_READ + "')")
     public ResponseEntity<ApiResponse<PageResponse<TaskResponse>>> searchTasks(
             @Parameter(description = "Search text (searches in title and description)") @RequestParam(required = false) String search,
             @Parameter(description = "Assigned employee ID filter") @RequestParam(required = false) Long assignedToId,
@@ -102,7 +103,7 @@ public class TaskController {
 
     @GetMapping("/employee/{employeeId}")
     @Operation(summary = "Get tasks by employee", description = "Retrieves all tasks assigned to a specific employee with optional text search")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.TASKS_READ + "')")
     public ResponseEntity<ApiResponse<PageResponse<TaskResponse>>> getTasksByEmployee(
             @Parameter(description = "Employee ID") @PathVariable Long employeeId,
             @Parameter(description = "Search text (searches in title and description)") @RequestParam(required = false) String search,
@@ -114,7 +115,7 @@ public class TaskController {
 
     @GetMapping("/status/{status}")
     @Operation(summary = "Get tasks by status", description = "Retrieves all tasks with a specific status")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.TASKS_READ + "')")
     public ResponseEntity<ApiResponse<PageResponse<TaskResponse>>> getTasksByStatus(
             @Parameter(description = "Task status") @PathVariable TaskStatus status,
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
@@ -125,7 +126,7 @@ public class TaskController {
 
     @GetMapping("/priority/{priority}")
     @Operation(summary = "Get tasks by priority", description = "Retrieves all tasks with a specific priority")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.TASKS_READ + "')")
     public ResponseEntity<ApiResponse<PageResponse<TaskResponse>>> getTasksByPriority(
             @Parameter(description = "Task priority") @PathVariable TaskPriority priority,
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
@@ -138,7 +139,7 @@ public class TaskController {
     @Operation(summary = "Get Kanban board",
                description = "Tasks grouped by status (TODO, IN_PROGRESS, REVIEW, DONE). Open columns sorted by due date; "
                        + "DONE holds the most recently updated. 'totals' gives full counts per status.")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.TASKS_READ + "')")
     public ResponseEntity<ApiResponse<TaskBoardResponse>> getTaskBoard(
             @Parameter(description = "Assignee filter") @RequestParam(required = false) Long assigneeId,
             @Parameter(description = "Priority filter") @RequestParam(required = false) TaskPriority priority,
@@ -150,7 +151,7 @@ public class TaskController {
 
     @GetMapping("/overdue")
     @Operation(summary = "Get overdue tasks", description = "Retrieves all overdue tasks")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.TASKS_READ + "')")
     public ResponseEntity<ApiResponse<PageResponse<TaskResponse>>> getOverdueTasks(
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Page size") @RequestParam(defaultValue = "20") int size) {
@@ -160,7 +161,7 @@ public class TaskController {
 
     @PutMapping("/{id}/status")
     @Operation(summary = "Update task status", description = "Updates the status of a task")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.TASKS_WRITE + "')")
     public ResponseEntity<ApiResponse<Void>> updateTaskStatus(
             @Parameter(description = "Task ID") @PathVariable Long id,
             @Valid @RequestBody(required = false) StatusUpdateRequest<TaskStatus> body,
@@ -172,7 +173,7 @@ public class TaskController {
 
     @PutMapping("/{id}/assign")
     @Operation(summary = "Assign task", description = "Assigns a task to an employee")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
+    @PreAuthorize("hasAuthority('" + Perm.TASKS_ASSIGN + "')")
     public ResponseEntity<ApiResponse<Void>> assignTask(
             @Parameter(description = "Task ID") @PathVariable Long id,
             @Valid @RequestBody(required = false) AssignEmployeeRequest body,
@@ -184,7 +185,7 @@ public class TaskController {
 
     @GetMapping("/statistics")
     @Operation(summary = "Get task statistics", description = "Retrieves task statistics by status and priority")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','STORE_MANAGER')")
+    @PreAuthorize("hasAuthority('" + Perm.TASKS_STATISTICS + "')")
     public ResponseEntity<ApiResponse<TaskStatisticsResponse>> getTaskStatistics() {
         TaskStatisticsResponse statistics = taskService.getTaskStatistics();
         return ResponseEntity.ok(ApiResponse.success(statistics));

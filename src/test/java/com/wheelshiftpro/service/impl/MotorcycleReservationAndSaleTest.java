@@ -86,6 +86,8 @@ class MotorcycleReservationAndSaleTest {
         @Mock ReservationMapper reservationMapper;
         @Mock AuditService auditService;
         @Mock SaleService saleService;
+
+        @Mock com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
         @InjectMocks ReservationServiceImpl service;
 
         private ReservationRequest request() {
@@ -230,6 +232,7 @@ class MotorcycleReservationAndSaleTest {
         @Mock SaleMapper saleMapper;
         @Mock ClientService clientService;
         @Mock AuditService auditService;
+        @Mock com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
         @InjectMocks SaleServiceImpl service;
 
         private SaleRequest request() {
@@ -337,7 +340,7 @@ class MotorcycleReservationAndSaleTest {
             sale.setMotorcycle(moto);
             sale.setClient(c);
             when(saleRepository.findById(5L)).thenReturn(Optional.of(sale));
-            when(financialTransactionRepository.existsByMotorcycleId(7L)).thenReturn(false);
+            when(financialTransactionRepository.existsPostSaleActivityForMotorcycle(org.mockito.ArgumentMatchers.eq(7L), any())).thenReturn(false);
 
             service.deleteSale(5L);
 
@@ -353,11 +356,11 @@ class MotorcycleReservationAndSaleTest {
             sale.setMotorcycle(motorcycle(MotorcycleStatus.SOLD));
             sale.setClient(client());
             when(saleRepository.findById(5L)).thenReturn(Optional.of(sale));
-            when(financialTransactionRepository.existsByMotorcycleId(7L)).thenReturn(true);
+            when(financialTransactionRepository.existsPostSaleActivityForMotorcycle(org.mockito.ArgumentMatchers.eq(7L), any())).thenReturn(true);
 
             assertThatThrownBy(() -> service.deleteSale(5L))
                     .hasFieldOrPropertyWithValue("errorCode", "HAS_FINANCIAL_TRANSACTIONS");
-            verify(saleRepository, never()).delete(any());
+            verify(saleRepository, never()).delete(any(com.wheelshiftpro.entity.Sale.class));
         }
 
         private Long eqL(long v) {

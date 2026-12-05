@@ -9,17 +9,22 @@ import com.wheelshiftpro.security.CurrentEmployee;
 import com.wheelshiftpro.security.EmployeeUserDetails;
 import com.wheelshiftpro.service.rbac.DataScopeFilter;
 import com.wheelshiftpro.service.rbac.DataScopeService;
+import com.wheelshiftpro.service.rbac.DepartmentScope;
+import com.wheelshiftpro.service.rbac.ScopeContext;
 import com.wheelshiftpro.service.rbac.LocationScope;
 import com.wheelshiftpro.service.rbac.ResourceACLService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 
 @Service
 @RequiredArgsConstructor
@@ -35,6 +40,56 @@ public class DataScopeFilterImpl implements DataScopeFilter {
 
     private final DataScopeService dataScopeService;
     private final ResourceACLService aclService;
+
+    /** Request attribute holding the resolved restriction, so one request looks the scopes up once. */
+    private static final String REQUEST_CACHE = DataScopeFilterImpl.class.getName() + ".restriction";
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public Optional<ScopeContext> restriction() {
+        RequestAttributes request = RequestContextHolder.getRequestAttributes();
+        if (request != null && request.getAttribute(REQUEST_CACHE, RequestAttributes.SCOPE_REQUEST) instanceof Optional<?> hit) {
+            return (Optional<ScopeContext>) hit;
+        }
+        Optional<ScopeContext> resolved = resolveRestriction();
+        if (request != null) {
+            request.setAttribute(REQUEST_CACHE, resolved, RequestAttributes.SCOPE_REQUEST);
+        }
+        return resolved;
+    }
+
+    private Optional<ScopeContext> resolveRestriction() {
+        Optional<EmployeeUserDetails> me = CurrentEmployee.get();
+        if (me.isEmpty() || isSuperAdmin(me.get())) {
+            return Optional.empty();
+        }
+        ScopeContext context = new ScopeContext(
+                locationRestriction().orElse(null),
+                assignmentRestriction().orElse(null),
+                departmentRestriction().orElse(null));
+        return context.restrictsLocation() || context.restrictsOwner() ? Optional.of(context) : Optional.empty();
+    }
+
+    @Override
+    public void check(Predicate<ScopeContext> visible, ResourceType resourceType, Long resourceId) {
+        Optional<ScopeContext> scope = restriction();
+        if (scope.isPresent() && !visible.test(scope.get())) {
+            denyUnlessAclGrantsRead(resourceType, resourceId);
+        }
+    }
+
+    @Override
+    public Optional<DepartmentScope> departmentRestriction() {
+        Optional<EmployeeUserDetails> me = CurrentEmployee.get();
+        if (me.isEmpty() || isSuperAdmin(me.get())) {
+            return Optional.empty();
+        }
+        Long employeeId = me.get().getId();
+        DepartmentScope scope = new DepartmentScope(
+                dataScopeService.getScopeValues(employeeId, ScopeType.DEPARTMENT, ScopeEffect.INCLUDE),
+                dataScopeService.getScopeValues(employeeId, ScopeType.DEPARTMENT, ScopeEffect.EXCLUDE));
+        return scope.isRestricted() ? Optional.of(scope) : Optional.empty();
+    }
 
     @Override
     public Optional<LocationScope> locationRestriction() {

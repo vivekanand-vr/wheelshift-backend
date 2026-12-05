@@ -6,29 +6,30 @@ import com.wheelshiftpro.enums.ReservationStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Optional;
 
 /**
  * Repository interface for Reservation entity.
  */
 @Repository
-public interface ReservationRepository extends JpaRepository<Reservation, Long> {
+public interface ReservationRepository extends JpaRepository<Reservation, Long>, JpaSpecificationExecutor<Reservation> {
 
     /**
-     * Find reservation by car.
+     * Check whether a car has a reservation in one of the given statuses
+     * (pass PENDING/CONFIRMED for "active"). A car may have many past reservations.
      */
-    Optional<Reservation> findByCarId(Long carId);
+    boolean existsByCarIdAndStatusIn(Long carId, Collection<ReservationStatus> statuses);
 
     /**
-     * Check if reservation exists for a car.
+     * Reservations of a car in one of the given statuses.
      */
-    boolean existsByCarId(Long carId);
+    List<Reservation> findByCarIdAndStatusIn(Long carId, Collection<ReservationStatus> statuses);
 
     /**
      * Check whether a motorcycle has a reservation in one of the given statuses

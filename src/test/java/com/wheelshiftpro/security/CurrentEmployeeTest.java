@@ -44,7 +44,7 @@ class CurrentEmployeeTest {
     void selfAllowed() {
         authenticateAs(7L, RoleType.SALES);
 
-        assertThatCode(() -> CurrentEmployee.assertSelfOrAdmin(true, 7L)).doesNotThrowAnyException();
+        assertThatCode(() -> CurrentEmployee.assertSelfOr(Perm.NOTIFICATIONS_ADMIN, true, 7L)).doesNotThrowAnyException();
     }
 
     @Test
@@ -52,7 +52,7 @@ class CurrentEmployeeTest {
     void otherEmployeeDenied() {
         authenticateAs(7L, RoleType.SALES);
 
-        assertThatThrownBy(() -> CurrentEmployee.assertSelfOrAdmin(true, 8L))
+        assertThatThrownBy(() -> CurrentEmployee.assertSelfOr(Perm.NOTIFICATIONS_ADMIN, true, 8L))
                 .isInstanceOf(AccessDeniedException.class);
     }
 
@@ -61,19 +61,30 @@ class CurrentEmployeeTest {
     void nonEmployeeTargetDenied() {
         authenticateAs(7L, RoleType.INSPECTOR);
 
-        assertThatThrownBy(() -> CurrentEmployee.assertSelfOrAdmin(false, 7L))
+        assertThatThrownBy(() -> CurrentEmployee.assertSelfOr(Perm.NOTIFICATIONS_ADMIN, false, 7L))
                 .isInstanceOf(AccessDeniedException.class);
     }
 
     @Test
-    @DisplayName("ADMIN and SUPER_ADMIN may access any target")
+    @DisplayName("holders of notifications:admin (ADMIN, SUPER_ADMIN) may access any target")
     void adminsAllowed() {
         authenticateAs(1L, RoleType.ADMIN);
-        assertThatCode(() -> CurrentEmployee.assertSelfOrAdmin(false, 99L)).doesNotThrowAnyException();
+        assertThatCode(() -> CurrentEmployee.assertSelfOr(Perm.NOTIFICATIONS_ADMIN, false, 99L)).doesNotThrowAnyException();
 
         authenticateAs(2L, RoleType.SUPER_ADMIN);
-        assertThatCode(() -> CurrentEmployee.assertSelfOrAdmin(true, 99L)).doesNotThrowAnyException();
-        assertThat(CurrentEmployee.isAdmin()).isTrue();
+        assertThatCode(() -> CurrentEmployee.assertSelfOr(Perm.NOTIFICATIONS_ADMIN, true, 99L)).doesNotThrowAnyException();
+        assertThat(CurrentEmployee.hasAuthority(Perm.NOTIFICATIONS_ADMIN)).isTrue();
+    }
+
+    @Test
+    @DisplayName("a custom grant of the permission also allows any target")
+    void customGrantAllowed() {
+        Employee e = RbacTestSupport.employee(9L, RoleType.SALES);
+        RbacTestSupport.authenticate(e, Perm.NOTIFICATIONS_ADMIN);
+
+        assertThatCode(() -> CurrentEmployee.assertSelfOr(Perm.NOTIFICATIONS_ADMIN, true, 99L)).doesNotThrowAnyException();
+        assertThat(CurrentEmployee.hasAuthority("ROLE_SALES")).isTrue();
+        assertThat(CurrentEmployee.hasAuthority("ROLE_ADMIN")).isFalse();
     }
 
     @Test

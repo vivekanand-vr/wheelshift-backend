@@ -49,6 +49,9 @@ class CarInspectionServiceImplTest {
     @Mock EmployeeRepository employeeRepository;
     @Mock AuditService auditService;
 
+    @Mock
+    private com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
+
     @InjectMocks
     CarInspectionServiceImpl carInspectionService;
 

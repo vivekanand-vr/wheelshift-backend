@@ -28,6 +28,11 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import com.wheelshiftpro.utils.PageRequests;
+import com.wheelshiftpro.utils.ScopeSpecifications;
+import com.wheelshiftpro.enums.rbac.ResourceType;
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
+import com.wheelshiftpro.service.rbac.ScopeContext;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -36,6 +41,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.Map;
 
 @Service
@@ -48,6 +55,7 @@ public class ClientServiceImpl implements ClientService {
     private final ClientMapper clientMapper;
     private final EmployeeRepository employeeRepository;
     private final AuditService auditService;
+    private final DataScopeFilter dataScopeFilter;
 
     @Override
     public ClientResponse createClient(ClientRequest request) {
@@ -72,6 +80,7 @@ public class ClientServiceImpl implements ClientService {
 
         Client client = clientRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Client", "id", id));
+        assertClientInScope(client);
 
         if (request.getEmail() != null &&
                 clientRepository.existsByEmailAndIdNot(request.getEmail(), id)) {
@@ -94,6 +103,7 @@ public class ClientServiceImpl implements ClientService {
 
         Client client = clientRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Client", "id", id));
+        assertClientInScope(client);
 
         return clientMapper.toResponse(client);
     }
@@ -105,6 +115,7 @@ public class ClientServiceImpl implements ClientService {
 
         Client client = clientRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("Client", "email", email));
+        assertClientInScope(client);
 
         return clientMapper.toResponse(client);
     }
@@ -115,7 +126,7 @@ public class ClientServiceImpl implements ClientService {
         log.debug("Fetching all clients - page: {}, size: {}", page, size);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
-        Page<Client> clientsPage = clientRepository.findAll(pageable);
+        Page<Client> clientsPage = page(ScopeSpecifications.all(), pageable, () -> clientRepository.findAll(pageable));
 
         return buildPageResponse(clientsPage);
     }
@@ -126,6 +137,7 @@ public class ClientServiceImpl implements ClientService {
 
         Client client = clientRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Client", "id", id));
+        assertClientInScope(client);
 
         boolean hasOpenInquiries = client.getInquiries().stream()
                 .anyMatch(i -> i.getStatus() == InquiryStatus.OPEN
@@ -155,7 +167,7 @@ public class ClientServiceImpl implements ClientService {
         log.debug("Searching clients with term: {}", searchTerm);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
-        Page<Client> clientsPage = clientRepository.searchClients(searchTerm, pageable);
+        Page<Client> clientsPage = page(matches(searchTerm), pageable, () -> clientRepository.searchClients(searchTerm, pageable));
 
         return buildPageResponse(clientsPage);
     }
@@ -166,7 +178,7 @@ public class ClientServiceImpl implements ClientService {
         log.debug("Fetching clients by status: {}", status);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
-        Page<Client> clientsPage = clientRepository.findByStatus(status, pageable);
+        Page<Client> clientsPage = page(statusIs(status), pageable, () -> clientRepository.findByStatus(status, pageable));
 
         return buildPageResponse(clientsPage);
     }
@@ -177,7 +189,12 @@ public class ClientServiceImpl implements ClientService {
         log.debug("Fetching top {} buyers", limit);
 
         Pageable pageable = PageRequest.of(0, limit);
-        List<Client> topBuyers = clientRepository.findTopBuyers(pageable);
+        List<Client> topBuyers = dataScopeFilter.restriction()
+                .map(scope -> clientRepository.findAll(
+                        ((Specification<Client>) (r, q, cb) -> cb.greaterThan(r.get("totalPurchases"), 0))
+                                .and(ScopeSpecifications.clients(scope)),
+                        PageRequest.of(0, limit, Sort.by("totalPurchases").descending())).getContent())
+                .orElseGet(() -> clientRepository.findTopBuyers(pageable));
 
         return clientMapper.toResponseList(topBuyers);
     }
@@ -201,8 +218,13 @@ public class ClientServiceImpl implements ClientService {
     public ClientStatisticsResponse getClientStatistics() {
         log.debug("Calculating overall client statistics");
 
-        long totalClients = clientRepository.count();
-        long activeClients = clientRepository.findByStatus(ClientStatus.ACTIVE, Pageable.unpaged()).getTotalElements();
+        Optional<ScopeContext> scope = dataScopeFilter.restriction();
+        long totalClients = scope
+                .map(s -> clientRepository.count(ScopeSpecifications.<Client>clients(s)))
+                .orElseGet(clientRepository::count);
+        long activeClients = scope
+                .map(s -> clientRepository.count(statusIs(ClientStatus.ACTIVE).and(ScopeSpecifications.clients(s))))
+                .orElseGet(() -> clientRepository.findByStatus(ClientStatus.ACTIVE, Pageable.unpaged()).getTotalElements());
 
         return ClientStatisticsResponse.builder()
                 .totalClients(totalClients)
@@ -217,6 +239,7 @@ public class ClientServiceImpl implements ClientService {
 
         Client client = clientRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Client", "id", id));
+        assertClientInScope(client);
 
         ClientStatus previous = client.getStatus();
         client.setStatus(status);
@@ -241,7 +264,10 @@ public class ClientServiceImpl implements ClientService {
     @Transactional(readOnly = true)
     public PageResponse<ClientLookupResponse> lookupClients(String query, ClientStatus status, int page, int size) {
         String q = StringUtils.hasText(query) ? query.trim() : null;
-        Page<Client> result = clientRepository.lookup(q, status, PageRequests.of(page, size, Sort.by("name")));
+        Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
+        Specification<Client> criteria = (q == null ? ScopeSpecifications.<Client>all() : matches(q))
+                .and(status == null ? ScopeSpecifications.all() : statusIs(status));
+        Page<Client> result = page(criteria, pageable, () -> clientRepository.lookup(q, status, pageable));
 
         List<ClientLookupResponse> content = result.getContent().stream()
                 .map(c -> ClientLookupResponse.builder()
@@ -276,5 +302,39 @@ public class ClientServiceImpl implements ClientService {
                 .last(page.isLast())
                 .first(page.isFirst())
                 .build();
+    }
+    // ---- data scope ----
+
+    /**
+     * Clients have no location (a client can buy at any branch). Under ASSIGNMENT / DEPARTMENT scope an
+     * employee sees their clients: those with an inquiry or sale owned within the scope, plus clients
+     * with no inquiry or sale yet.
+     */
+    private void assertClientInScope(Client client) {
+        dataScopeFilter.check(scope -> clientRepository.exists(
+                ((Specification<Client>) (r, q, cb) -> cb.equal(r.get("id"), client.getId()))
+                        .and(ScopeSpecifications.clients(scope))),
+                ResourceType.CLIENT, client.getId());
+    }
+
+    private Page<Client> page(Specification<Client> criteria, Pageable pageable, Supplier<Page<Client>> unrestricted) {
+        return dataScopeFilter.restriction()
+                .map(scope -> clientRepository.findAll(criteria.and(ScopeSpecifications.clients(scope)), pageable))
+                .orElseGet(unrestricted);
+    }
+
+    private static Specification<Client> statusIs(ClientStatus status) {
+        return (r, q, cb) -> cb.equal(r.get("status"), status);
+    }
+
+    /** Same matching as {@code ClientRepository.searchClients}: name, email or phone contains the term. */
+    private static Specification<Client> matches(String term) {
+        return (r, q, cb) -> {
+            String like = "%" + term.toLowerCase() + "%";
+            return cb.or(
+                    cb.like(cb.lower(r.get("name")), like),
+                    cb.like(cb.lower(r.get("email")), like),
+                    cb.like(r.get("phone"), "%" + term + "%"));
+        };
     }
 }

@@ -86,21 +86,27 @@ class TokenAndAuthorityTest {
     }
 
     @Test
-    @DisplayName("custom employee permissions become authorities next to role permissions")
-    void customPermissionsAreAuthorities() {
-        Permission rolePermission = new Permission();
-        rolePermission.setName("cars:read");
-        Role role = Role.builder().name(RoleType.SALES).permissions(new HashSet<>(Set.of(rolePermission)))
+    @DisplayName("authorities = ROLE_<role> + the role's matrix permissions + catalog custom grants")
+    void authoritiesComeFromTheMatrix() {
+        // a permission row stored on the role in the database is ignored: the code matrix is the source
+        Permission stale = new Permission();
+        stale.setName("cars:manage");
+        Role role = Role.builder().name(RoleType.SALES).permissions(new HashSet<>(Set.of(stale)))
                 .employees(new HashSet<>()).build();
         Employee e = Employee.builder().email("e@wheelshift.com").passwordHash("x").status(EmployeeStatus.ACTIVE)
                 .roles(new HashSet<>(Set.of(role))).build();
         e.setId(7L);
 
-        Set<String> authorities = new EmployeeUserDetails(e, Set.of("reports:export")).getAuthorities().stream()
-                .map(GrantedAuthority::getAuthority).collect(Collectors.toSet());
+        Set<String> authorities = new EmployeeUserDetails(e, Set.of("inquiries:delete", "reports:export"))
+                .getAuthorities().stream().map(GrantedAuthority::getAuthority).collect(Collectors.toSet());
 
-        assertThat(authorities).containsExactlyInAnyOrder("ROLE_SALES", "cars:read", "reports:export");
+        Set<String> expected = new HashSet<>();
+        expected.add("ROLE_SALES");
+        RolePermissions.of(RoleType.SALES).forEach(p -> expected.add(p.code()));
+        expected.add("inquiries:delete");               // catalog custom grant
+        assertThat(authorities).containsExactlyInAnyOrderElementsOf(expected)
+                .doesNotContain("cars:manage", "reports:export"); // not in the catalog
         assertThat(new EmployeeUserDetails(e).getAuthorities().stream().map(GrantedAuthority::getAuthority))
-                .doesNotContain("reports:export");
+                .doesNotContain("inquiries:delete");
     }
 }

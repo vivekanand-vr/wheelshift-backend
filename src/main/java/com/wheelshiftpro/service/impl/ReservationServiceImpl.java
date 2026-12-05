@@ -34,6 +34,11 @@ import org.springframework.data.domain.Page;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import com.wheelshiftpro.utils.PageRequests;
+import com.wheelshiftpro.utils.ScopeSpecifications;
+import com.wheelshiftpro.enums.rbac.ResourceType;
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
+import com.wheelshiftpro.service.rbac.ScopeContext;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.core.Authentication;
@@ -42,6 +47,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.function.Supplier;
 
 @Service
 @RequiredArgsConstructor
@@ -60,6 +67,7 @@ public class ReservationServiceImpl implements ReservationService {
     private final ReservationMapper reservationMapper;
     private final AuditService auditService;
     private final SaleService saleService;
+    private final DataScopeFilter dataScopeFilter;
 
     @Override
     public ReservationResponse createReservation(ReservationRequest request) {
@@ -111,9 +119,16 @@ public class ReservationServiceImpl implements ReservationService {
             if (reservationRepository.existsByMotorcycleIdAndStatusIn(motorcycle.getId(), ACTIVE_STATUSES)) {
                 throw new BusinessException("Motorcycle already has an active reservation", "RESERVATION_EXISTS");
             }
-        } else if (reservationRepository.existsByCarId(request.getCarId())) {
+        } else if (reservationRepository.existsByCarIdAndStatusIn(request.getCarId(), ACTIVE_STATUSES)) {
             throw new BusinessException("Car already has an active reservation", "RESERVATION_EXISTS");
         }
+
+        // A scoped employee may only reserve vehicles and clients within their scope
+        Car scopedCar = car;
+        Motorcycle scopedMotorcycle = motorcycle;
+        dataScopeFilter.check(scope -> scope.allowsVehicle(scopedCar, scopedMotorcycle)
+                && clientRepository.exists(idIs(Client.class, client.getId()).and(ScopeSpecifications.clients(scope))),
+                null, null);
 
         Reservation reservation = reservationMapper.toEntity(request);
         reservation.setClient(client);
@@ -149,6 +164,7 @@ public class ReservationServiceImpl implements ReservationService {
 
         Reservation reservation = reservationRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation", "id", id));
+        assertReservationInScope(reservation);
 
         reservationMapper.updateEntityFromRequest(request, reservation);
         Reservation updated = reservationRepository.save(reservation);
@@ -167,6 +183,7 @@ public class ReservationServiceImpl implements ReservationService {
 
         Reservation reservation = reservationRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation", "id", id));
+        assertReservationInScope(reservation);
 
         return reservationMapper.toResponse(reservation);
     }
@@ -177,7 +194,7 @@ public class ReservationServiceImpl implements ReservationService {
         log.debug("Fetching all reservations - page: {}, size: {}", page, size);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("reservationDate").descending());
-        Page<Reservation> reservationsPage = reservationRepository.findAll(pageable);
+        Page<Reservation> reservationsPage = page(ScopeSpecifications.all(), pageable, () -> reservationRepository.findAll(pageable));
 
         return buildPageResponse(reservationsPage);
     }
@@ -187,6 +204,7 @@ public class ReservationServiceImpl implements ReservationService {
 
         Reservation reservation = reservationRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation", "id", id));
+        assertReservationInScope(reservation);
 
         // Revert vehicle status if reservation is active
         if (reservation.getStatus() == ReservationStatus.CONFIRMED || reservation.getStatus() == ReservationStatus.PENDING) {
@@ -206,7 +224,7 @@ public class ReservationServiceImpl implements ReservationService {
         log.debug("Fetching reservations by status: {}", status);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("reservationDate").descending());
-        Page<Reservation> reservationsPage = reservationRepository.findByStatus(status, pageable);
+        Page<Reservation> reservationsPage = page(statusIs(status), pageable, () -> reservationRepository.findByStatus(status, pageable));
 
         return buildPageResponse(reservationsPage);
     }
@@ -221,7 +239,8 @@ public class ReservationServiceImpl implements ReservationService {
         }
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("reservationDate").descending());
-        Page<Reservation> reservationsPage = reservationRepository.findByClientId(clientId, pageable);
+        Page<Reservation> reservationsPage = page((r, q, cb) -> cb.equal(r.get("client").get("id"), clientId), pageable,
+                () -> reservationRepository.findByClientId(clientId, pageable));
 
         return buildPageResponse(reservationsPage);
     }
@@ -232,7 +251,8 @@ public class ReservationServiceImpl implements ReservationService {
         log.debug("Fetching active reservations");
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("reservationDate").descending());
-        Page<Reservation> reservationsPage = reservationRepository.findByStatus(ReservationStatus.CONFIRMED, pageable);
+        Page<Reservation> reservationsPage = page(statusIs(ReservationStatus.CONFIRMED), pageable,
+                () -> reservationRepository.findByStatus(ReservationStatus.CONFIRMED, pageable));
 
         return buildPageResponse(reservationsPage);
     }
@@ -243,6 +263,7 @@ public class ReservationServiceImpl implements ReservationService {
 
         Reservation reservation = reservationRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation", "id", id));
+        assertReservationInScope(reservation);
 
         ReservationStatus previousStatus = reservation.getStatus();
         reservation.setStatus(status);
@@ -269,7 +290,12 @@ public class ReservationServiceImpl implements ReservationService {
 
         LocalDateTime startTime = LocalDateTime.now();
         LocalDateTime endTime = startTime.plusDays(daysUntilExpiry);
-        List<Reservation> reservations = reservationRepository.findReservationsExpiringSoon(startTime, endTime);
+        Optional<ScopeContext> scope = dataScopeFilter.restriction();
+        List<Reservation> reservations = scope.isEmpty()
+                ? reservationRepository.findReservationsExpiringSoon(startTime, endTime)
+                : reservationRepository.findAll(statusIs(ReservationStatus.CONFIRMED)
+                        .and((r, q, cb) -> cb.between(r.get("expiryDate"), startTime, endTime))
+                        .and(scopeSpec(scope.get())));
         Pageable pageable = PageRequests.of(page, size, Sort.by("expiryDate"));
         Page<Reservation> reservationsPage = new org.springframework.data.domain.PageImpl<>(reservations, pageable, reservations.size());
 
@@ -282,6 +308,7 @@ public class ReservationServiceImpl implements ReservationService {
 
         Reservation reservation = reservationRepository.findById(reservationId)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation", "id", reservationId));
+        assertReservationInScope(reservation);
 
         if (reservation.getStatus() != ReservationStatus.CONFIRMED) {
             throw new BusinessException("Only confirmed reservations can be converted to sales", "INVALID_RESERVATION_STATUS");
@@ -343,6 +370,7 @@ public class ReservationServiceImpl implements ReservationService {
 
         Reservation reservation = reservationRepository.findById(reservationId)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation", "id", reservationId));
+        assertReservationInScope(reservation);
 
         if (reservation.getStatus() != ReservationStatus.CONFIRMED && reservation.getStatus() != ReservationStatus.PENDING) {
             throw new BusinessException("Only confirmed or pending reservations can be cancelled", "INVALID_RESERVATION_STATUS");
@@ -390,6 +418,7 @@ public class ReservationServiceImpl implements ReservationService {
 
         Reservation reservation = reservationRepository.findById(reservationId)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation", "id", reservationId));
+        assertReservationInScope(reservation);
 
         reservation.setDepositPaid(depositPaid);
         Reservation updated = reservationRepository.save(reservation);
@@ -443,5 +472,33 @@ public class ReservationServiceImpl implements ReservationService {
             return employeeRepository.getReferenceById(u.getId());
         }
         return null;
+    }
+    // ---- data scope ----
+
+    /** Reservations follow the vehicle's location, and the client under ASSIGNMENT / DEPARTMENT scope. */
+    static Specification<Reservation> scopeSpec(ScopeContext scope) {
+        return ScopeSpecifications.<Reservation>vehicleLocation(scope, "car", "motorcycle")
+                .and(ScopeSpecifications.clientRelation(scope, root -> root.get("client").get("id")));
+    }
+
+    private void assertReservationInScope(Reservation reservation) {
+        dataScopeFilter.check(scope -> reservationRepository.exists(
+                idIs(Reservation.class, reservation.getId()).and(scopeSpec(scope))),
+                ResourceType.RESERVATION, reservation.getId());
+    }
+
+    private Page<Reservation> page(Specification<Reservation> criteria, Pageable pageable,
+                                   Supplier<Page<Reservation>> unrestricted) {
+        return dataScopeFilter.restriction()
+                .map(scope -> reservationRepository.findAll(criteria.and(scopeSpec(scope)), pageable))
+                .orElseGet(unrestricted);
+    }
+
+    private static Specification<Reservation> statusIs(ReservationStatus status) {
+        return (r, q, cb) -> cb.equal(r.get("status"), status);
+    }
+
+    private static <T> Specification<T> idIs(Class<T> type, Long id) {
+        return (r, q, cb) -> cb.equal(r.get("id"), id);
     }
 }

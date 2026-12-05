@@ -2,6 +2,7 @@ package com.wheelshiftpro.repository;
 
 import com.wheelshiftpro.entity.StorageLocation;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.stereotype.Repository;
 
@@ -11,7 +12,7 @@ import java.util.List;
  * Repository interface for StorageLocation entity.
  */
 @Repository
-public interface StorageLocationRepository extends JpaRepository<StorageLocation, Long> {
+public interface StorageLocationRepository extends JpaRepository<StorageLocation, Long>, JpaSpecificationExecutor<StorageLocation> {
 
     /**
      * Find storage locations with available capacity.

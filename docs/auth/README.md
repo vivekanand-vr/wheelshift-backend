@@ -48,9 +48,9 @@ sequenceDiagram
 4. **JwtTokenProvider** - JWT token generation and validation
 5. **JwtAuthenticationFilter** - Request interceptor for JWT validation (plus SSE ticket authentication, see below)
 6. **EmployeeUserDetailsService** - User data access
-7. **CurrentEmployee** (`security/CurrentEmployee`) - Static helpers for the authenticated employee: `get()`, `require()`, `requireId()`, `isAdmin()`, `assertSelfOrAdmin(...)`
+7. **CurrentEmployee** (`security/CurrentEmployee`) - Static helpers for the authenticated employee: `get()`, `require()`, `requireId()`, `hasAuthority(code)`, `assertSelfOr(permission, ...)`
 8. **CustomAuthenticationEntryPoint / CustomAccessDeniedHandler** - JSON 401 / 403 responses from the filter chain
-9. **RBAC System** - Role and permission management
+9. **RBAC System** - Permission catalog and role matrix in code, custom grants, data scopes, ACLs ([RBAC](../rbac/README.md))
 
 ### SSE Ticket Authentication
 
@@ -89,7 +89,7 @@ The ticket is accepted **only** on `GET /api/v1/notifications/stream/me` and onl
       "position": "System Administrator",
       "status": "ACTIVE",
       "roles": ["ADMIN"],
-      "permissions": ["cars:read", "cars:write", "inquiries:read", "reports:export"],
+      "permissions": ["audit-logs:read", "cars:read", "cars:write", "inquiries:read"],
       "dataScopes": [
         {
           "id": 1,
@@ -110,7 +110,7 @@ The ticket is accepted **only** on `GET /api/v1/notifications/stream/me` and onl
     "timestamp": "2026-12-04T10:15:30Z"
   }
   ```
-  - `permissions` are the **effective** permissions: role permissions plus custom employee permissions.
+  - `permissions` are the **effective** permissions — the permissions of the employee's roles (fixed matrix, see [RBAC §4](../rbac/README.md#4-roles-the-permission-catalog-and-the-matrix)) plus their custom grants — sorted. These are exactly the authorities endpoints check with `hasAuthority(...)`; gate the UI on them.
   - `dataScopes` restrict which records the employee can see; `tokenExpiresAt` is the JWT expiry (UTC).
 - **Error Responses**:
   - `401 AUTHENTICATION_FAILED` - "Invalid email or password." Returned for both an unknown email and a wrong password, so account existence cannot be probed.
@@ -365,7 +365,7 @@ Returned when a `@PreAuthorize` rule or URL rule rejects an authenticated user:
 | `SESSION_EXPIRED` | 401 | `/auth/me*` called without an authenticated employee | Re-authenticate |
 | `ACCOUNT_INACTIVE` | 403 | Valid credentials but account is INACTIVE / SUSPENDED | Contact admin |
 | `INSUFFICIENT_PERMISSIONS` | 403 | User lacks required permissions | Contact admin for role assignment |
-| `ACCESS_DENIED` | 403 | Role / ownership check failed | Check permissions |
+| `ACCESS_DENIED` | 403 | The endpoint's permission is missing (and no record ACL grant applies), or an ownership check failed | Ask an admin for the role or a custom grant |
 | `INVALID_CURRENT_PASSWORD` | 409 | Password change: current password is wrong | Re-enter current password |
 | `PASSWORD_UNCHANGED` | 409 | Password change: new password equals current | Choose a different password |
 | `TOKEN_EXPIRED` (validate-session) | 200 | Also the value of `data.errorCode` in a `validate-session` response with `valid: false` (not an HTTP error there) | Re-authenticate |
@@ -588,7 +588,7 @@ cors.allowed-origins=${CORS_ALLOWED_ORIGINS:http://localhost:3000,...}
     .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()   // SSE re-dispatches
     .requestMatchers("/api/v1/auth/**").permitAll()
     .requestMatchers(HttpMethod.GET, "/api/v1/files/public/**").permitAll() // signed file URLs
-    // ... RBAC URL rules, then
+    .requestMatchers("/api/v1/rbac/**").hasAnyAuthority(RBAC_AUTHORITIES)    // any rbac:* permission
     .anyRequest().authenticated()
 )
 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)

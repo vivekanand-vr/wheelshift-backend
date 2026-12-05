@@ -4,6 +4,7 @@ import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.SimilarCarsResponse;
 import com.wheelshiftpro.dto.response.SimilarMotorcyclesResponse;
 import com.wheelshiftpro.service.RecommendationService;
+import com.wheelshiftpro.security.Perm;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -25,7 +26,7 @@ public class RecommendationController {
     private final RecommendationService recommendationService;
 
     @GetMapping("/cars/{id}/similar")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.CARS_READ + "')")
     @Operation(
             summary = "Get similar cars",
             description = "Returns cars similar to the given car, ranked by the AI service using hybrid " +
@@ -41,7 +42,7 @@ public class RecommendationController {
     }
 
     @GetMapping("/motorcycles/{id}/similar")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('" + Perm.MOTORCYCLES_READ + "')")
     @Operation(
             summary = "Get similar motorcycles",
             description = "Returns motorcycles similar to the given motorcycle, ranked by the AI service " +

@@ -7,6 +7,7 @@ import com.wheelshiftpro.enums.AuditCategory;
 import com.wheelshiftpro.enums.AuditLevel;
 import com.wheelshiftpro.enums.CarStatus;
 import com.wheelshiftpro.enums.ReservationStatus;
+import com.wheelshiftpro.entity.FinancialTransaction;
 import com.wheelshiftpro.enums.TransactionType;
 import com.wheelshiftpro.exception.BusinessException;
 import com.wheelshiftpro.exception.ResourceNotFoundException;
@@ -31,6 +32,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.*;
@@ -70,6 +72,9 @@ class SaleServiceImplTest {
 
     @Mock
     private AuditService auditService;
+
+    @Mock
+    private com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
 
     @InjectMocks
     private SaleServiceImpl saleService;
@@ -139,7 +144,7 @@ class SaleServiceImplTest {
             when(saleMapper.toEntity(request)).thenReturn(sale);
             when(carRepository.save(car)).thenReturn(car);
             when(storageLocationRepository.save(location)).thenReturn(location);
-            when(reservationRepository.findByCarId(1L)).thenReturn(Optional.empty());
+            when(reservationRepository.findByCarIdAndStatusIn(eq(1L), anyCollection())).thenReturn(List.of());
             when(saleRepository.save(any(Sale.class))).thenReturn(sale);
             when(financialTransactionRepository.save(any(FinancialTransaction.class))).thenReturn(new FinancialTransaction());
             when(saleMapper.toResponse(sale)).thenReturn(new SaleResponse());
@@ -251,7 +256,7 @@ class SaleServiceImplTest {
             when(saleMapper.toEntity(request)).thenReturn(sale);
             when(carRepository.save(car)).thenReturn(car);
             when(storageLocationRepository.save(location)).thenReturn(location);
-            when(reservationRepository.findByCarId(1L)).thenReturn(Optional.empty());
+            when(reservationRepository.findByCarIdAndStatusIn(eq(1L), anyCollection())).thenReturn(List.of());
             when(saleRepository.save(any(Sale.class))).thenAnswer(invocation -> invocation.getArgument(0));
             when(financialTransactionRepository.save(any(FinancialTransaction.class))).thenReturn(new FinancialTransaction());
             when(saleMapper.toResponse(any())).thenReturn(new SaleResponse());
@@ -279,7 +284,7 @@ class SaleServiceImplTest {
             when(saleMapper.toEntity(request)).thenReturn(sale);
             when(carRepository.save(car)).thenReturn(car);
             when(storageLocationRepository.save(location)).thenReturn(location);
-            when(reservationRepository.findByCarId(1L)).thenReturn(Optional.of(reservation));
+            when(reservationRepository.findByCarIdAndStatusIn(eq(1L), anyCollection())).thenReturn(List.of(reservation));
             when(reservationRepository.save(reservation)).thenReturn(reservation);
             when(saleRepository.save(any(Sale.class))).thenReturn(sale);
             when(financialTransactionRepository.save(any(FinancialTransaction.class))).thenReturn(new FinancialTransaction());
@@ -301,7 +306,7 @@ class SaleServiceImplTest {
             when(saleMapper.toEntity(request)).thenReturn(sale);
             when(carRepository.save(car)).thenReturn(car);
             when(storageLocationRepository.save(location)).thenReturn(location);
-            when(reservationRepository.findByCarId(1L)).thenReturn(Optional.empty());
+            when(reservationRepository.findByCarIdAndStatusIn(eq(1L), anyCollection())).thenReturn(List.of());
             when(saleRepository.save(any(Sale.class))).thenReturn(sale);
             when(financialTransactionRepository.save(any(FinancialTransaction.class))).thenAnswer(invocation -> invocation.getArgument(0));
             when(saleMapper.toResponse(sale)).thenReturn(new SaleResponse());
@@ -326,7 +331,7 @@ class SaleServiceImplTest {
             when(employeeRepository.findById(1L)).thenReturn(Optional.of(employee));
             when(saleMapper.toEntity(request)).thenReturn(sale);
             when(carRepository.save(car)).thenReturn(car);
-            when(reservationRepository.findByCarId(1L)).thenReturn(Optional.empty());
+            when(reservationRepository.findByCarIdAndStatusIn(eq(1L), anyCollection())).thenReturn(List.of());
             when(saleRepository.save(any(Sale.class))).thenReturn(sale);
             when(financialTransactionRepository.save(any(FinancialTransaction.class))).thenReturn(new FinancialTransaction());
             when(saleMapper.toResponse(sale)).thenReturn(new SaleResponse());
@@ -406,7 +411,7 @@ class SaleServiceImplTest {
             setUpAuthenticatedEmployee(1L);
             client.setTotalPurchases(1);
             when(saleRepository.findById(1L)).thenReturn(Optional.of(sale));
-            when(financialTransactionRepository.existsBySaleCarId(1L)).thenReturn(false);
+            when(financialTransactionRepository.existsPostSaleActivityForCar(eq(1L), any())).thenReturn(false);
             when(carRepository.save(car)).thenReturn(car);
             when(clientRepository.save(client)).thenReturn(client);
 
@@ -422,10 +427,31 @@ class SaleServiceImplTest {
         }
 
         @Test
+        @DisplayName("removes the sale's own SALE ledger row; only post-sale rows block")
+        void deletesOwnSaleLedgerRow() {
+            setUpAuthenticatedEmployee(1L);
+            client.setTotalPurchases(1);
+            FinancialTransaction own = FinancialTransaction.builder().transactionType(TransactionType.SALE).build();
+            when(saleRepository.findById(1L)).thenReturn(Optional.of(sale));
+            when(financialTransactionRepository.existsPostSaleActivityForCar(eq(1L), any())).thenReturn(false);
+            when(financialTransactionRepository.findByCarIdAndTransactionType(1L, TransactionType.SALE))
+                    .thenReturn(List.of(own));
+            Reservation consumed = new Reservation();
+            consumed.setStatus(ReservationStatus.CONFIRMED);
+            when(reservationRepository.findByCarIdAndStatusIn(eq(1L), anyCollection())).thenReturn(List.of(consumed));
+
+            saleService.deleteSale(1L);
+
+            verify(financialTransactionRepository).deleteAll(List.of(own));
+            assertThat(consumed.getStatus()).isEqualTo(ReservationStatus.CANCELLED); // car can be reserved again
+            verify(saleRepository).delete(sale);
+        }
+
+        @Test
         @DisplayName("should throw exception when financial transactions exist")
         void hasFinancialTransactions_throws() {
             when(saleRepository.findById(1L)).thenReturn(Optional.of(sale));
-            when(financialTransactionRepository.existsBySaleCarId(1L)).thenReturn(true);
+            when(financialTransactionRepository.existsPostSaleActivityForCar(eq(1L), any())).thenReturn(true);
 
             assertThatThrownBy(() -> saleService.deleteSale(1L))
                     .isInstanceOf(BusinessException.class)
@@ -448,7 +474,7 @@ class SaleServiceImplTest {
             setUpAuthenticatedEmployee(1L);
             client.setTotalPurchases(0);
             when(saleRepository.findById(1L)).thenReturn(Optional.of(sale));
-            when(financialTransactionRepository.existsBySaleCarId(1L)).thenReturn(false);
+            when(financialTransactionRepository.existsPostSaleActivityForCar(eq(1L), any())).thenReturn(false);
             when(carRepository.save(car)).thenReturn(car);
 
             saleService.deleteSale(1L);

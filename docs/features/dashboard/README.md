@@ -125,10 +125,14 @@ Labels for every enum are available from `GET /api/v1/meta/enums`.
 
 ## Data Scopes
 
-> **Current behavior:** dashboard queries do **not** apply employee data scopes (`LOCATION`, `DEPARTMENT`,
-> `ASSIGNMENT`), even though vehicle, inquiry and task endpoints now enforce them. Personal widgets (sales personal stats/pipeline/performance/quick actions, inspector personal
-> stats/assigned tasks/recent inspections, notifications) are filtered by the requesting employee's ID; all other
-> widgets show company-wide figures. Access is controlled only by the role checks in the table above.
+All five dashboards and `/dashboard/me` apply the requesting employee's data scopes (`LOCATION`, `ASSIGNMENT`,
+`DEPARTMENT`) to every widget, using the same rules as the underlying modules (vehicles and locations by storage
+location; inquiries, tasks, sales and events by owner; clients and reservations by "my clients"; ledger rows by the
+vehicle's location). See the module table in [rbac/README.md §6](../../rbac/README.md#6-data-scopes-by-module).
+Personal widgets (sales personal stats/pipeline/performance/quick actions, inspector personal stats/assigned
+tasks/recent inspections, notifications) already count only the requesting employee's records. `SUPER_ADMIN` and
+employees without scopes see company-wide figures. Because results differ per employee, dashboards are cached per
+employee and cleared whenever scopes, roles, permissions or ACLs change (see Caching).
 
 ## Response Structure
 
@@ -165,8 +169,9 @@ Each endpoint validates:
 - Role dashboards are cached in Redis per employee (`@Cacheable`, key = employee ID) in the caches
   `adminDashboard`, `salesDashboard`, `inspectorDashboard`, `financeDashboard`, `storeManagerDashboard`.
 - Eviction: `DashboardCacheEvictionAspect` clears all five dashboard caches after any successful write-style method
-  (`create*`, `update*`, `delete*`, `move*`, `assign*`, `cancel*`, `convert*`, `expire*`, `mark*`, `increment*`) of a
-  `service.impl.*ServiceImpl` or `service.impl.notifications.*ServiceImpl` class. It runs after the transaction commits;
+  (`create*`, `update*`, `delete*`, `move*`, `assign*`, `cancel*`, `convert*`, `expire*`, `mark*`, `increment*`, `add*`,
+  `remove*`) of a `service.impl.*ServiceImpl`, `service.impl.notifications.*ServiceImpl` or `service.impl.rbac.*ServiceImpl`
+  class (the last covers data-scope, role, permission and ACL changes). It runs after the transaction commits;
   cache errors are logged and never fail the write. Dashboards are therefore refreshed on the next read after a write.
 - TTL: 5 minutes for all five caches (`RedisConfig`) — only the fallback now (e.g. for changes made outside the service layer).
 - `GET /dashboard/me` calls the role builders through the Spring proxy (`@Lazy self`), so it is served from and populates

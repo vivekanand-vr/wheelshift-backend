@@ -7,73 +7,29 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Service interface for managing custom employee permissions.
- * Allows super admins to assign permissions directly to employees.
+ * Custom grants: catalog permissions given to one employee on top of their roles. They become Spring
+ * authorities on the employee's next request, so they open exactly the endpoints gated on that permission.
+ * Writes are guarded by {@link RbacAdministrationGuard} and audited at CRITICAL level.
  */
 public interface EmployeePermissionService {
 
     /**
-     * Assign a custom permission to an employee.
-     * Only super admins can perform this operation.
-     *
-     * @param employeeId the employee ID
-     * @param request the permission assignment request
-     * @param grantedBy the ID of the admin granting the permission
-     * @return the created employee permission response
-     * @throws com.wheelshiftpro.exception.ResourceNotFoundException if employee or permission not found
-     * @throws com.wheelshiftpro.exception.DuplicateResourceException if permission already assigned
+     * 404 employee; 422 {@code UNKNOWN_PERMISSION}; 403 {@code SELF_MODIFICATION_FORBIDDEN},
+     * {@code SUPER_ADMIN_PROTECTED}, {@code RBAC_PERMISSION_GRANT_FORBIDDEN}, {@code PERMISSION_NOT_HELD};
+     * 409 when already granted. The granting employee is the authenticated one.
      */
-    EmployeePermissionResponse assignPermissionToEmployee(Long employeeId, 
-                                                          EmployeePermissionRequest request,
-                                                          Long grantedBy);
+    EmployeePermissionResponse assignPermissionToEmployee(Long employeeId, EmployeePermissionRequest request);
 
     /**
-     * Remove a custom permission from an employee.
-     *
-     * @param employeeId the employee ID
-     * @param permissionId the permission ID
-     * @throws com.wheelshiftpro.exception.ResourceNotFoundException if assignment not found
+     * @param permission the permission code ({@code clients:read}) or its row id
      */
-    void removePermissionFromEmployee(Long employeeId, Long permissionId);
+    void removePermissionFromEmployee(Long employeeId, String permission);
 
-    /**
-     * Get all custom permissions for an employee.
-     *
-     * @param employeeId the employee ID
-     * @return list of employee permission responses
-     */
     List<EmployeePermissionResponse> getEmployeeCustomPermissions(Long employeeId);
 
-    /**
-     * Get custom permission names for an employee.
-     *
-     * @param employeeId the employee ID
-     * @return set of permission names (e.g., "cars:write", "transactions:read")
-     */
     Set<String> getEmployeeCustomPermissionNames(Long employeeId);
 
-    /**
-     * Remove all custom permissions from an employee.
-     *
-     * @param employeeId the employee ID
-     */
     void removeAllCustomPermissions(Long employeeId);
 
-    /**
-     * Get a specific employee permission assignment by ID.
-     *
-     * @param id the employee permission ID
-     * @return the employee permission response
-     * @throws com.wheelshiftpro.exception.ResourceNotFoundException if not found
-     */
     EmployeePermissionResponse getEmployeePermissionById(Long id);
-
-    /**
-     * Check if an employee has a specific custom permission.
-     *
-     * @param employeeId the employee ID
-     * @param permissionName the permission name (e.g., "cars:write")
-     * @return true if employee has the custom permission
-     */
-    boolean hasCustomPermission(Long employeeId, String permissionName);
 }

@@ -29,6 +29,12 @@ import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
+import com.wheelshiftpro.entity.Sale;
+import com.wheelshiftpro.enums.rbac.ResourceType;
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
+import com.wheelshiftpro.service.rbac.ScopeContext;
+import com.wheelshiftpro.utils.ScopeSpecifications;
+import java.util.Optional;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -53,6 +59,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
     private final EmployeeRepository employeeRepository;
     private final SaleRepository saleRepository;
     private final AuditService auditService;
+    private final DataScopeFilter dataScopeFilter;
 
     @Override
     public FinancialTransactionResponse createTransaction(FinancialTransactionRequest request) {
@@ -74,6 +81,9 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
                     .orElseThrow(() -> new ResourceNotFoundException("Car", "id", request.getCarId()));
         }
 
+        Car scopedCar = car;
+        dataScopeFilter.check(scope -> scope.allowsVehicle(scopedCar, null), null, null);
+
         FinancialTransaction transaction = financialTransactionMapper.toEntity(request);
         if (car != null) {
             transaction.setCar(car);
@@ -94,6 +104,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
 
         FinancialTransaction transaction = financialTransactionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("FinancialTransaction", "id", id));
+        assertInScope(transaction);
 
         // Block auto-created SALE transactions from being freely edited
         if (transaction.getTransactionType() == TransactionType.SALE) {
@@ -117,6 +128,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
 
         FinancialTransaction transaction = financialTransactionRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("FinancialTransaction", "id", id));
+        assertInScope(transaction);
 
         return financialTransactionMapper.toResponse(transaction);
     }
@@ -127,7 +139,8 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
         log.debug("Fetching all transactions - page: {}, size: {}", page, size);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("transactionDate").descending());
-        Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findAll(pageable);
+        Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findAll(
+                scoped(ScopeSpecifications.all()), pageable);
 
         return buildPageResponse(transactionsPage);
     }
@@ -139,6 +152,9 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
         if (!financialTransactionRepository.existsById(id)) {
             throw new ResourceNotFoundException("FinancialTransaction", "id", id);
         }
+        dataScopeFilter.check(scope -> financialTransactionRepository.exists(
+                ((Specification<FinancialTransaction>) (r, q, cb) -> cb.equal(r.get("id"), id)).and(scopeSpec(scope))),
+                ResourceType.TRANSACTION, id);
 
         auditService.log(AuditCategory.FINANCIAL_TRANSACTION, id, "DELETE", AuditLevel.CRITICAL,
                 resolveCurrentEmployee(), "Transaction deleted");
@@ -182,7 +198,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
             spec = spec.and((root, query, cb) -> cb.lessThan(root.get("transactionDate"), endDateTime));
         }
 
-        Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findAll(spec, pageable);
+        Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findAll(scoped(spec), pageable);
 
         return buildPageResponse(transactionsPage);
     }
@@ -198,7 +214,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("transactionDate").descending());
         Specification<FinancialTransaction> spec = (root, query, cb) -> cb.equal(root.get("sale").get("id"), saleId);
-        Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findAll(spec, pageable);
+        Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findAll(scoped(spec), pageable);
 
         return buildPageResponse(transactionsPage);
     }
@@ -209,8 +225,10 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
         log.debug("Fetching transactions by type: {}", transactionType);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("transactionDate").descending());
-        Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findByTransactionType(
-                transactionType, pageable);
+        Page<FinancialTransaction> transactionsPage = dataScopeFilter.restriction().isPresent()
+                ? financialTransactionRepository.findAll(scoped(
+                        (root, query, cb) -> cb.equal(root.get("transactionType"), transactionType)), pageable)
+                : financialTransactionRepository.findByTransactionType(transactionType, pageable);
 
         return buildPageResponse(transactionsPage);
     }
@@ -222,7 +240,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("transactionDate").descending());
         Specification<FinancialTransaction> spec = (root, query, cb) -> cb.equal(root.get("paymentMethod"), paymentMethod);
-        Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findAll(spec, pageable);
+        Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findAll(scoped(spec), pageable);
 
         return buildPageResponse(transactionsPage);
     }
@@ -237,8 +255,10 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
         LocalDateTime startDateTime = startDate.atStartOfDay();
         LocalDateTime endDateTime = endDate.plusDays(1).atStartOfDay();
 
-        Page<FinancialTransaction> transactionsPage = financialTransactionRepository.findByTransactionDateBetween(
-                startDateTime, endDateTime, pageable);
+        Page<FinancialTransaction> transactionsPage = dataScopeFilter.restriction().isPresent()
+                ? financialTransactionRepository.findAll(scoped(
+                        (root, query, cb) -> cb.between(root.get("transactionDate"), startDateTime, endDateTime)), pageable)
+                : financialTransactionRepository.findByTransactionDateBetween(startDateTime, endDateTime, pageable);
 
         return buildPageResponse(transactionsPage);
     }
@@ -255,7 +275,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
                 cb.equal(root.get("transactionType"), transactionType),
                 cb.between(root.get("transactionDate"), startDateTime, endDateTime)
         );
-        List<FinancialTransaction> transactions = financialTransactionRepository.findAll(spec);
+        List<FinancialTransaction> transactions = financialTransactionRepository.findAll(scoped(spec));
 
         double total = transactions.stream()
                 .map(FinancialTransaction::getAmount)
@@ -274,12 +294,12 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
         LocalDateTime startInclusive = startDate.atStartOfDay();
         LocalDateTime endExclusive = endDate.plusDays(1).atStartOfDay();
 
-        List<FinancialTransaction> transactions = financialTransactionRepository.findAll(
+        List<FinancialTransaction> transactions = financialTransactionRepository.findAll(scoped(
                 (root, query, cb) -> cb.and(
                         cb.greaterThanOrEqualTo(root.get("transactionDate"), startInclusive),
                         cb.lessThan(root.get("transactionDate"), endExclusive)
                 )
-        );
+        ));
 
         // Every enum value is present (zero when no transactions) so clients get a stable shape.
         Map<String, BigDecimal> totalsByType = new LinkedHashMap<>();
@@ -298,9 +318,21 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
         for (PaymentMethod method : PaymentMethod.values()) {
             salesByPaymentMethod.put(method.name(), BigDecimal.ZERO);
         }
-        for (Object[] row : saleRepository.sumSalePriceByPaymentMethod(startInclusive, endExclusive)) {
-            if (row[0] instanceof PaymentMethod method && row[1] instanceof BigDecimal total) {
-                salesByPaymentMethod.put(method.name(), total);
+        Optional<ScopeContext> scope = dataScopeFilter.restriction();
+        if (scope.isPresent()) {
+            Specification<Sale> inRange = (root, query, cb) -> cb.and(
+                    cb.greaterThanOrEqualTo(root.get("saleDate"), startInclusive),
+                    cb.lessThan(root.get("saleDate"), endExclusive));
+            for (Sale sale : saleRepository.findAll(inRange.and(SaleServiceImpl.scopeSpec(scope.get())))) {
+                if (sale.getPaymentMethod() != null && sale.getSalePrice() != null) {
+                    salesByPaymentMethod.merge(sale.getPaymentMethod().name(), sale.getSalePrice(), BigDecimal::add);
+                }
+            }
+        } else {
+            for (Object[] row : saleRepository.sumSalePriceByPaymentMethod(startInclusive, endExclusive)) {
+                if (row[0] instanceof PaymentMethod method && row[1] instanceof BigDecimal total) {
+                    salesByPaymentMethod.put(method.name(), total);
+                }
             }
         }
 
@@ -334,5 +366,20 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
             return employeeRepository.getReferenceById(u.getId());
         }
         return null;
+    }
+    // ---- data scope ----
+
+    /** Ledger rows follow their vehicle's location; rows tied to no vehicle are not location-bound. */
+    static Specification<FinancialTransaction> scopeSpec(ScopeContext scope) {
+        return ScopeSpecifications.vehicleLocation(scope, "car", "motorcycle");
+    }
+
+    private Specification<FinancialTransaction> scoped(Specification<FinancialTransaction> criteria) {
+        return dataScopeFilter.restriction().map(scope -> criteria.and(scopeSpec(scope))).orElse(criteria);
+    }
+
+    private void assertInScope(FinancialTransaction transaction) {
+        dataScopeFilter.check(scope -> scope.allowsVehicle(transaction.getCar(), transaction.getMotorcycle()),
+                ResourceType.TRANSACTION, transaction.getId());
     }
 }

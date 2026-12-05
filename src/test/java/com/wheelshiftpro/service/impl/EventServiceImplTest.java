@@ -65,6 +65,9 @@ class EventServiceImplTest {
     @Mock
     private AuditService auditService;
 
+    @Mock
+    private com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
+
     @InjectMocks
     private EventServiceImpl eventService;
 
@@ -481,7 +484,7 @@ class EventServiceImplTest {
                     .isInstanceOf(ResourceNotFoundException.class)
                     .hasMessageContaining("Event");
 
-            verify(eventRepository, never()).delete(any());
+            verify(eventRepository, never()).delete(any(com.wheelshiftpro.entity.Event.class));
         }
     }
 }

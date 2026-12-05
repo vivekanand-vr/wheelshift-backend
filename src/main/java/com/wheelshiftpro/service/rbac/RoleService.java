@@ -1,80 +1,34 @@
 package com.wheelshiftpro.service.rbac;
 
-import com.wheelshiftpro.dto.request.rbac.RoleRequest;
 import com.wheelshiftpro.dto.response.rbac.RoleResponse;
-import com.wheelshiftpro.entity.rbac.Role;
 import com.wheelshiftpro.enums.rbac.RoleType;
 
 import java.util.List;
 import java.util.Set;
 
 /**
- * Service interface for Role operations
+ * Roles are the six fixed {@link RoleType}s with the permissions of
+ * {@link com.wheelshiftpro.security.RolePermissions}; they cannot be created, edited or deleted.
+ * What can change is which employee holds which role, under the rules of {@link RbacAdministrationGuard}.
  */
 public interface RoleService {
 
-    /**
-     * Create a new role
-     */
-    RoleResponse createRole(RoleRequest request);
-
-    /**
-     * Update an existing role
-     */
-    RoleResponse updateRole(Long roleId, RoleRequest request);
-
-    /**
-     * Delete a role
-     */
-    void deleteRole(Long roleId);
-
-    /**
-     * Get role by ID
-     */
     RoleResponse getRoleById(Long roleId);
 
-    /**
-     * Get role by name
-     */
     RoleResponse getRoleByName(RoleType name);
 
-    /**
-     * Get all roles
-     */
     List<RoleResponse> getAllRoles();
 
-    /**
-     * Get roles by employee ID
-     */
     Set<RoleResponse> getRolesByEmployeeId(Long employeeId);
 
     /**
-     * Assign role to employee
+     * Assigns a role. 403 {@code SELF_MODIFICATION_FORBIDDEN}, {@code SUPER_ADMIN_PROTECTED},
+     * {@code PRIVILEGED_ROLE_FORBIDDEN}; 409 {@code ROLE_ALREADY_ASSIGNED}.
      */
     void assignRoleToEmployee(Long employeeId, Long roleId);
 
     /**
-     * Remove role from employee
+     * Removes a role. Same 403 codes as assigning; 409 {@code ROLE_NOT_ASSIGNED}, {@code LAST_SUPER_ADMIN}.
      */
     void removeRoleFromEmployee(Long employeeId, Long roleId);
-
-    /**
-     * Add permission to role
-     */
-    void addPermissionToRole(Long roleId, Long permissionId);
-
-    /**
-     * Remove permission from role
-     */
-    void removePermissionFromRole(Long roleId, Long permissionId);
-
-    /**
-     * Get role entity by ID (for internal use)
-     */
-    Role getRoleEntityById(Long roleId);
-
-    /**
-     * Get role entity by name (for internal use)
-     */
-    Role getRoleEntityByName(RoleType name);
 }
