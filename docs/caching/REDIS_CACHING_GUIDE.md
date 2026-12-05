@@ -1,7 +1,7 @@
 # Redis Caching Implementation Guide
 
 **Version:** 1.1  
-**Last Updated:** December 2026  
+**Last Updated:** December 5, 2026  
 **Author:** WheelShift Pro Development Team
 
 ---
@@ -41,11 +41,12 @@ Redis caching in WheelShift Pro provides:
 | `@EnableCaching` + `RedisCacheManager` with 26 named regions and per-region TTLs | ✅ Implemented | `config/RedisConfig.java` |
 | `@Cacheable` on the 5 role dashboards (`adminDashboard`, `salesDashboard`, `inspectorDashboard`, `financeDashboard`, `storeManagerDashboard`, key = `#employeeId`) | ✅ Implemented | `service/impl/DashboardServiceImpl.java` |
 | `@Cacheable` / `@CacheEvict` / `@CachePut` / `@Caching` anywhere else (cars, clients, sales, RBAC, …) | ⏳ Not yet wired — regions are configured but nothing reads or writes them | — |
-| `CacheInvalidationService` helpers (`invalidateCarCaches()`, `invalidateDashboards()`, …) | ✅ Exists, ⏳ largely not called — the only caller is `RoleServiceImpl`, which evicts an `employeePermissions` region that is never populated | `service/CacheInvalidationService.java` |
-| Dashboard invalidation on writes | ⏳ Not yet wired — dashboard entries expire by TTL (5 min) only | — |
+| `CacheInvalidationService` helpers (`invalidateCarCaches()`, `invalidateEmployeeDashboards()`, …) | ✅ Exist, ⏳ unused except `invalidateDashboards()` (called by the aspect below) and `RoleServiceImpl`, which evicts an `employeePermissions` region that is never populated | `service/CacheInvalidationService.java` |
+| Dashboard invalidation on writes | ✅ Implemented — `DashboardCacheEvictionAspect` clears the five dashboard caches after any successful write-style service method (`create*`, `update*`, `delete*`, `move*`, `assign*`, `cancel*`, `convert*`, `expire*`, `mark*`, `increment*`), after the transaction commits; the 5-min TTL is only the fallback | `config/DashboardCacheEvictionAspect.java` |
 
 Notes:
-- `GET /api/v1/dashboard/me` (`getCurrentUserDashboard`) calls the role dashboard methods from inside the same class, so the Spring cache proxy is bypassed (self-invocation, see [Troubleshooting → Issue 1](#issue-1-cache-not-working)). Only the role-specific dashboard endpoints hit the cache.
+- `GET /api/v1/dashboard/me` (`getCurrentUserDashboard`) calls the role dashboard methods through the Spring proxy (an `@Lazy` self reference) instead of `this`, so it avoids the self-invocation pitfall (see [Troubleshooting → Issue 1](#issue-1-cache-not-working)) and uses the same cache as the role-specific endpoints.
+- The aspect swallows cache errors (they are logged) so a Redis outage never fails a business write.
 - Caching is disabled in tests (`spring.cache.type=none` in `application-test.properties`); in dev it can be disabled by uncommenting the same line in `application-dev.properties`.
 - The `@Cacheable`/`@CacheEvict` examples on `CarServiceImpl`, `SaleService` etc. later in this guide are **illustrative patterns** for when those regions get wired, not descriptions of current code.
 
@@ -264,7 +265,7 @@ public List<SaleDTO> getSalesByYear(int year) { ... }
 
 ## Cache Invalidation
 
-> **Status:** No service currently uses `@CacheEvict`, `@CachePut` or `@Caching`, and no write path calls `CacheInvalidationService` except `RoleServiceImpl` (role permission changes → `evictCache("employeePermissions", employeeId)`). Dashboard caches therefore refresh only via their 5-minute TTL. The patterns below are the intended approach (⏳ not yet wired).
+> **Status:** No service uses `@CacheEvict`, `@CachePut` or `@Caching`. The one wired invalidation is for dashboards: `DashboardCacheEvictionAspect` (`@AfterReturning`, post-commit) calls `CacheInvalidationService.invalidateDashboards()` after every successful write-style method of the `*ServiceImpl` classes, so dashboards are fresh after writes and the 5-minute TTL is only the fallback. Apart from that, only `RoleServiceImpl` calls `CacheInvalidationService` (role permission changes → `evictCache("employeePermissions", employeeId)`). The per-resource patterns below are the intended approach for the other regions (⏳ not yet wired).
 
 ### Using @CacheEvict
 
@@ -954,4 +955,5 @@ redis-cli PSUBSCRIBE 'notification:*:*'
 
 **Version History:**
 - v1.0 (Jan 2026) - Initial documentation
+- v1.2 (Dec 5, 2026) - Aspect-based dashboard eviction after writes, `/dashboard/me` now uses the cache
 - v1.1 (Dec 2026) - Implementation status (only dashboards cached), real config properties, signed file URL interaction, non-cache Redis uses (SSE tickets, Pub/Sub, ShedLock), caching-flow diagram

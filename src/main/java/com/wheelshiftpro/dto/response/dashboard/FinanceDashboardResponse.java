@@ -89,7 +89,10 @@ public class FinanceDashboardResponse {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class VehicleProfitability {
+        /** ID of the sold vehicle (a car or a motorcycle, see {@link #vehicleType}). */
         private Long carId;
+        /** {@code CAR} or {@code MOTORCYCLE}. */
+        private String vehicleType;
         private String vinNumber;
         private String make;
         private String model;

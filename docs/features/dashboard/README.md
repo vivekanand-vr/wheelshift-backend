@@ -109,6 +109,7 @@ Labels for every enum are available from `GET /api/v1/meta/enums`.
 - Total revenue, expenses, net profit, profit margin
 - Pending transactions, recent payments
 - Avg profit per vehicle, margins, ROI
+- Profitability rows (`profitability`) carry `carId` (the vehicle id of either kind) and `vehicleType` (`CAR` / `MOTORCYCLE`); motorcycle sales no longer break the dashboards (admin recent-activity text reads "Motorcycle <VIN> sold…")
 - Overdue payments, pending deposits
 - Budget spent vs remaining
 
@@ -125,7 +126,7 @@ Labels for every enum are available from `GET /api/v1/meta/enums`.
 ## Data Scopes
 
 > **Current behavior:** dashboard queries do **not** apply employee data scopes (`LOCATION`, `DEPARTMENT`,
-> `ASSIGNMENT`). Personal widgets (sales personal stats/pipeline/performance/quick actions, inspector personal
+> `ASSIGNMENT`), even though vehicle, inquiry and task endpoints now enforce them. Personal widgets (sales personal stats/pipeline/performance/quick actions, inspector personal
 > stats/assigned tasks/recent inspections, notifications) are filtered by the requesting employee's ID; all other
 > widgets show company-wide figures. Access is controlled only by the role checks in the table above.
 
@@ -149,9 +150,9 @@ All dashboards return role-specific data objects (see `dto/response/dashboard/*.
 ```
 
 > **Date fields inside dashboard widgets** (`createdAt`, `timestamp`, `transactionDate`,
-> `inspectionDate`) are pre-formatted **strings** (`yyyy-MM-dd'T'HH:mm:ss`, UTC, no `Z` suffix;
-> `inspectionDate` is `yyyy-MM-dd`). They are not covered by the global `LocalDateTime` → `...Z` serializer,
-> so clients should parse them as UTC. The envelope `timestamp` does carry `Z`.
+> `inspectionDate`) are pre-formatted **strings** (`yyyy-MM-dd'T'HH:mm:ss'Z'`, UTC, ending in `Z` like every other
+> API timestamp; `inspectionDate` is `yyyy-MM-dd`). They are formatted by the service rather than the global
+> `LocalDateTime` → `...Z` serializer, but the result is the same UTC ISO-8601 shape.
 
 ## Authorization
 
@@ -163,6 +164,10 @@ Each endpoint validates:
 
 - Role dashboards are cached in Redis per employee (`@Cacheable`, key = employee ID) in the caches
   `adminDashboard`, `salesDashboard`, `inspectorDashboard`, `financeDashboard`, `storeManagerDashboard`.
-- TTL: 5 minutes for all five caches (`RedisConfig`). There is no event-driven invalidation today — data can be up
-  to 5 minutes stale (`CacheInvalidationService.invalidateDashboards()` exists but is not called by any write path).
-- `GET /dashboard/me` builds its response by calling the role builders internally, so it is not served from these caches.
+- Eviction: `DashboardCacheEvictionAspect` clears all five dashboard caches after any successful write-style method
+  (`create*`, `update*`, `delete*`, `move*`, `assign*`, `cancel*`, `convert*`, `expire*`, `mark*`, `increment*`) of a
+  `service.impl.*ServiceImpl` or `service.impl.notifications.*ServiceImpl` class. It runs after the transaction commits;
+  cache errors are logged and never fail the write. Dashboards are therefore refreshed on the next read after a write.
+- TTL: 5 minutes for all five caches (`RedisConfig`) — only the fallback now (e.g. for changes made outside the service layer).
+- `GET /dashboard/me` calls the role builders through the Spring proxy (`@Lazy self`), so it is served from and populates
+  the same caches as the role endpoints.

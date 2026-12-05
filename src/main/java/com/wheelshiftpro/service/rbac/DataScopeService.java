@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service.rbac;
 
+import com.wheelshiftpro.enums.rbac.ScopeEffect;
 import com.wheelshiftpro.dto.request.rbac.DataScopeRequest;
 import com.wheelshiftpro.dto.response.rbac.DataScopeResponse;
 import com.wheelshiftpro.enums.rbac.ScopeType;
@@ -56,4 +57,13 @@ public interface DataScopeService {
      * Get all department scope values for an employee
      */
     Set<String> getDepartmentScopes(Long employeeId);
+
+    /**
+     * Scope values of one type and effect for an employee.
+     * <p>Semantics used across the system: for each scope type, an employee with <b>no INCLUDE</b> values is
+     * unrestricted by that type, otherwise limited to the INCLUDE values; EXCLUDE values are always removed.
+     *
+     * @return e.g. the location IDs (as strings) the employee is limited to / barred from
+     */
+    Set<String> getScopeValues(Long employeeId, ScopeType scopeType, ScopeEffect effect);
 }

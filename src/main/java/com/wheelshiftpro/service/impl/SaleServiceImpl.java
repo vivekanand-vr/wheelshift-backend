@@ -1,5 +1,9 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.entity.Motorcycle;
+import com.wheelshiftpro.enums.VehicleType;
+import com.wheelshiftpro.enums.MotorcycleStatus;
+import com.wheelshiftpro.repository.MotorcycleRepository;
 import com.wheelshiftpro.dto.request.SaleRequest;
 import com.wheelshiftpro.dto.response.PageResponse;
 import com.wheelshiftpro.dto.response.SaleResponse;
@@ -44,7 +48,11 @@ import java.util.Map;
 public class SaleServiceImpl implements SaleService {
 
     private final SaleRepository saleRepository;
+    private static final List<ReservationStatus> ACTIVE_RESERVATION_STATUSES =
+            List.of(ReservationStatus.PENDING, ReservationStatus.CONFIRMED);
+
     private final CarRepository carRepository;
+    private final MotorcycleRepository motorcycleRepository;
     private final ClientRepository clientRepository;
     private final EmployeeRepository employeeRepository;
     private final ReservationRepository reservationRepository;
@@ -56,7 +64,7 @@ public class SaleServiceImpl implements SaleService {
 
     @Override
     public SaleResponse createSale(SaleRequest request) {
-        log.debug("Creating sale for car ID: {}", request.getCarId());
+        log.debug("Creating sale for car ID: {} / motorcycle ID: {}", request.getCarId(), request.getMotorcycleId());
 
         // Validate sale price
         if (request.getSalePrice() == null || request.getSalePrice().compareTo(BigDecimal.ZERO) <= 0) {
@@ -68,11 +76,29 @@ public class SaleServiceImpl implements SaleService {
             throw new BusinessException("Sale date cannot be in the future", "INVALID_SALE_DATE");
         }
 
-        Car car = carRepository.findById(request.getCarId())
-                .orElseThrow(() -> new ResourceNotFoundException("Car", "id", request.getCarId()));
+        // Exactly one vehicle (car XOR motorcycle)
+        boolean forMotorcycle = request.getMotorcycleId() != null;
+        if (forMotorcycle && request.getCarId() != null) {
+            throw new BusinessException("Provide either carId or motorcycleId, not both", "SINGLE_VEHICLE_REQUIRED");
+        }
+        if (!forMotorcycle && request.getCarId() == null) {
+            throw new BusinessException("A carId or motorcycleId is required", "VEHICLE_REQUIRED");
+        }
 
-        if (car.getStatus() == CarStatus.SOLD) {
-            throw new BusinessException("Car is already sold", "CAR_ALREADY_SOLD");
+        Car car = null;
+        Motorcycle motorcycle = null;
+        if (forMotorcycle) {
+            motorcycle = motorcycleRepository.findById(request.getMotorcycleId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Motorcycle", "id", request.getMotorcycleId()));
+            if (motorcycle.getStatus() == MotorcycleStatus.SOLD) {
+                throw new BusinessException("Motorcycle is already sold", "MOTORCYCLE_ALREADY_SOLD");
+            }
+        } else {
+            car = carRepository.findById(request.getCarId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Car", "id", request.getCarId()));
+            if (car.getStatus() == CarStatus.SOLD) {
+                throw new BusinessException("Car is already sold", "CAR_ALREADY_SOLD");
+            }
         }
 
         Client client = clientRepository.findById(request.getClientId())
@@ -82,30 +108,56 @@ public class SaleServiceImpl implements SaleService {
                 .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", request.getEmployeeId()));
 
         Sale sale = saleMapper.toEntity(request);
-        sale.setCar(car);
         sale.setClient(client);
         sale.setEmployee(employee);
+        if (forMotorcycle) {
+            sale.setMotorcycle(motorcycle);
+            sale.setVehicleType(VehicleType.MOTORCYCLE);
+        } else {
+            sale.setCar(car);
+            sale.setVehicleType(VehicleType.CAR);
+        }
 
         // Calculate commission
         sale.calculateCommission();
 
-        // Update car status
-        car.setStatus(CarStatus.SOLD);
-        carRepository.save(car);
+        String vehicleLabel;
+        String vin;
+        if (forMotorcycle) {
+            // Vehicle -> SOLD. Storage-location counts are maintained by the DB triggers added in V19
+            // (they fire on the status change), so the count is not touched here.
+            motorcycle.setStatus(MotorcycleStatus.SOLD);
+            motorcycleRepository.save(motorcycle);
 
-        // Decrement storage location count
-        if (car.getStorageLocation() != null) {
-            StorageLocation location = car.getStorageLocation();
-            location.setCurrentCarCount(location.getCurrentCarCount() - 1);
-            storageLocationRepository.save(location);
+            // Fulfil any active reservation of this motorcycle
+            reservationRepository.findByMotorcycleIdAndStatusIn(motorcycle.getId(), ACTIVE_RESERVATION_STATUSES)
+                    .forEach(reservation -> {
+                        reservation.setStatus(ReservationStatus.CONFIRMED);
+                        reservationRepository.save(reservation);
+                    });
+            vehicleLabel = "Motorcycle ID: " + motorcycle.getId();
+            vin = motorcycle.getVinNumber();
+        } else {
+            // Update car status
+            car.setStatus(CarStatus.SOLD);
+            carRepository.save(car);
+
+            // Decrement storage location count
+            if (car.getStorageLocation() != null) {
+                StorageLocation location = car.getStorageLocation();
+                location.setCurrentCarCount(location.getCurrentCarCount() - 1);
+                storageLocationRepository.save(location);
+            }
+
+            // If there's an active reservation, mark it as converted/fulfilled
+            reservationRepository.findByCarId(car.getId())
+                    .ifPresent(reservation -> {
+                        reservation.setStatus(ReservationStatus.CONFIRMED);
+                        reservationRepository.save(reservation);
+                    });
+            vehicleLabel = "Car ID: " + car.getId();
+            vin = car.getVinNumber();
         }
-
-        // If there's an active reservation, mark it as converted/fulfilled
-        reservationRepository.findByCarId(car.getId())
-                .ifPresent(reservation -> {
-                    reservation.setStatus(ReservationStatus.CONFIRMED);
-                    reservationRepository.save(reservation);
-                });
 
         // Increment client purchase count
         clientService.incrementPurchaseCount(request.getClientId());
@@ -115,16 +167,18 @@ public class SaleServiceImpl implements SaleService {
         // Create financial transaction for the sale
         FinancialTransaction transaction = FinancialTransaction.builder()
                 .car(car)
+                .motorcycle(motorcycle)
+                .vehicleType(forMotorcycle ? VehicleType.MOTORCYCLE : VehicleType.CAR)
                 .transactionType(TransactionType.SALE)
                 .amount(request.getSalePrice())
                 .transactionDate(request.getSaleDate() != null ? request.getSaleDate() : LocalDateTime.now())
-                .description("Sale transaction for car VIN: " + car.getVinNumber())
+                .description("Sale transaction for " + (forMotorcycle ? "motorcycle" : "car") + " VIN: " + vin)
                 .build();
         financialTransactionRepository.save(transaction);
 
         auditService.log(AuditCategory.SALE, saved.getId(), "CREATE", AuditLevel.CRITICAL,
-                resolveCurrentEmployee(), 
-                "Car ID: " + car.getId() + ", Price: " + request.getSalePrice() + ", Commission: " + saved.getTotalCommission());
+                resolveCurrentEmployee(),
+                vehicleLabel + ", Price: " + request.getSalePrice() + ", Commission: " + saved.getTotalCommission());
 
         log.info("Created sale with ID: {}", saved.getId());
         return saleMapper.toResponse(saved);
@@ -138,8 +192,13 @@ public class SaleServiceImpl implements SaleService {
                 .orElseThrow(() -> new ResourceNotFoundException("Sale", "id", id));
 
         // Prevent changing the car/motorcycle after sale is created
-        if (request.getCarId() != null && !request.getCarId().equals(sale.getCar().getId())) {
+        if (request.getCarId() != null
+                && (sale.getCar() == null || !request.getCarId().equals(sale.getCar().getId()))) {
             throw new BusinessException("Cannot change car after sale is recorded", "IMMUTABLE_VEHICLE");
+        }
+        if (request.getMotorcycleId() != null
+                && (sale.getMotorcycle() == null || !request.getMotorcycleId().equals(sale.getMotorcycle().getId()))) {
+            throw new BusinessException("Cannot change motorcycle after sale is recorded", "IMMUTABLE_VEHICLE");
         }
 
         BigDecimal previousPrice = sale.getSalePrice();
@@ -199,15 +258,28 @@ public class SaleServiceImpl implements SaleService {
         Sale sale = saleRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Sale", "id", id));
 
+        boolean motorcycleSale = sale.getMotorcycle() != null;
+
         // Block if financial transactions exist
-        if (financialTransactionRepository.existsBySaleCarId(sale.getCar().getId())) {
+        if (motorcycleSale) {
+            if (financialTransactionRepository.existsByMotorcycleId(sale.getMotorcycle().getId())) {
+                throw new BusinessException(
+                        "Cannot delete sale: financial transactions exist for this motorcycle", "HAS_FINANCIAL_TRANSACTIONS");
+            }
+        } else if (financialTransactionRepository.existsBySaleCarId(sale.getCar().getId())) {
             throw new BusinessException("Cannot delete sale: financial transactions exist for this car", "HAS_FINANCIAL_TRANSACTIONS");
         }
 
-        // Revert car status
-        Car car = sale.getCar();
-        car.setStatus(CarStatus.AVAILABLE);
-        carRepository.save(car);
+        // Revert vehicle status
+        if (motorcycleSale) {
+            Motorcycle motorcycle = sale.getMotorcycle();
+            motorcycle.setStatus(MotorcycleStatus.AVAILABLE);
+            motorcycleRepository.save(motorcycle);
+        } else {
+            Car car = sale.getCar();
+            car.setStatus(CarStatus.AVAILABLE);
+            carRepository.save(car);
+        }
 
         // Decrement client purchase count
         Client client = sale.getClient();
@@ -217,7 +289,7 @@ public class SaleServiceImpl implements SaleService {
         }
 
         auditService.log(AuditCategory.SALE, id, "DELETE", AuditLevel.CRITICAL,
-                resolveCurrentEmployee(), "Sale deleted, car reverted to AVAILABLE");
+                resolveCurrentEmployee(), "Sale deleted, " + (motorcycleSale ? "motorcycle" : "car") + " reverted to AVAILABLE");
 
         saleRepository.delete(sale);
         log.info("Deleted sale ID: {}", id);

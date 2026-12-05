@@ -1,7 +1,7 @@
 # WheelShift Pro — Business Logic Specification
 
 **Version:** 1.1  
-**Last Updated:** December 4, 2026  
+**Last Updated:** December 5, 2026  
 **Status:** Living Document — update as features are implemented or revised
 
 ---
@@ -66,7 +66,7 @@ This document defines all business rules, workflows, side effects, validations, 
 
 **API conventions referenced in this document:**
 - All endpoints live under `/api/v1`. Successful responses use the `ApiResponse` envelope `{ success, message, data, timestamp }`; deletes and pure actions return **200** with `ApiResponse<Void>` (never 204). Errors use the RFC-7807-style `ErrorResponse` (`type, title, status, detail, instance, code, timestamp, errors[]`).
-- Business-rule violations (`BusinessException`) return **409** with a `code` (e.g. `INVALID_STATUS_TRANSITION`); `@Valid` body failures return **422**; malformed JSON / bad enum or date values return **400 `MALFORMED_REQUEST`**; missing role returns **403**.
+- Business-rule violations (`BusinessException`) return **409** with a `code` (e.g. `INVALID_STATUS_TRANSITION`); `@Valid` body failures return **422**; malformed JSON / bad enum or date values return **400 `MALFORMED_REQUEST`**; missing role returns **403**; a record outside the caller's data scope returns **403 `DATA_SCOPE_DENIED`** (see Cross-Cutting Rules).
 - Action endpoints (status change, move, assign, deposit, conversions) take a **JSON body**. The old query parameters are still accepted but deprecated; the body wins when both are present.
 - Timestamps are UTC ISO-8601 with `Z` (e.g. `2026-12-04T10:15:30Z`).
 - Detail endpoints for cars, motorcycles, inquiries, reservations and tasks return an `allowedActions` array computed from the record status, the caller's roles and (for tasks) the assignee. The rules below are what that array advertises.
@@ -213,6 +213,8 @@ All business logic mirrors the car section (1.1–1.5) with the following differ
 | Extra fields to validate | — | `engineNumber`, `chassisNumber`, `insuranceExpiryDate`, `pollutionCertificateExpiry` |
 | Status blocker on delete | `RESERVED`, `SOLD` | `RESERVED`, `SOLD` |
 | Movement record entity | `CarMovement` | `MotorcycleMovement` |
+| Reservations / sales | `carId`, `409 CAR_NOT_AVAILABLE` / `CAR_ALREADY_SOLD` | `motorcycleId`, `409 MOTORCYCLE_NOT_AVAILABLE` / `MOTORCYCLE_ALREADY_SOLD`; storage `currentMotorcycleCount` is maintained by V19 DB triggers, not the service |
+| Data scope / ACL | `LOCATION` scope and per-record ACLs apply | `LOCATION` scope applies; motorcycles are not an ACL resource type |
 | Statuses | `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE` | `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE`, `INSPECTION_PENDING`, `ON_HOLD`, `DAMAGED`, `TRANSFER_PENDING`, `EXPORTED` |
 | Manual status changes (`PUT /motorcycles/{id}/status {status}`) | `AVAILABLE` ⇄ `MAINTENANCE` | Any non-`RESERVED`/`SOLD` status; `RESERVED`/`SOLD` only via workflows |
 
@@ -601,7 +603,7 @@ IN_PROGRESS → CLOSED
 
 **Reads** (`GET /api/v1/reservations`, `/{id}`, `/status/{status}`, `/client/{clientId}`, `/active`, `/expiring`): `SA`, `AD`, `SL`, `FI`
 
-> **Implementation note (motorcycles):** `ReservationRequest`/`SaleRequest` accept `motorcycleId` and the schema allows motorcycle-only sales (V25), but `ReservationServiceImpl.createReservation` and `SaleServiceImpl.createSale` currently resolve only `carId`. End-to-end motorcycle reservations and sales are therefore not yet supported; the rules below describe cars.
+> **Vehicle rules (cars and motorcycles):** `POST /reservations` and `POST /sales` accept `carId` **XOR** `motorcycleId`; the service enforces exactly one (`409 SINGLE_VEHICLE_REQUIRED` when both are sent, `409 VEHICLE_REQUIRED` when neither). `vehicleType` (`CAR` / `MOTORCYCLE`) is set on the `Reservation` and `Sale`. Motorcycle-specific codes: `MOTORCYCLE_NOT_AVAILABLE` (reservation) and `MOTORCYCLE_ALREADY_SOLD` (sale). Inquiry → reservation and reservation → sale conversions therefore work for motorcycles too. Reservation cancel / delete / status change and the expiry scheduler release whichever vehicle is held back to `AVAILABLE`.
 
 ### 10.1 Create a Reservation
 
@@ -610,15 +612,16 @@ IN_PROGRESS → CLOSED
 **Who can perform:** `SA`, `AD`, `SL`
 
 **Validations:**
-- ✅ **MUST** — Vehicle must be `AVAILABLE` (status check; `409 CAR_NOT_AVAILABLE`)
-- ✅ **MUST** — Vehicle must not already have an active reservation (unique constraint; `409 RESERVATION_EXISTS`)
+- ✅ **MUST** — Exactly one of `carId` / `motorcycleId` (`409 SINGLE_VEHICLE_REQUIRED` / `409 VEHICLE_REQUIRED`)
+- ✅ **MUST** — Vehicle must be `AVAILABLE` (status check; `409 CAR_NOT_AVAILABLE` / `409 MOTORCYCLE_NOT_AVAILABLE`)
+- ✅ **MUST** — Vehicle must not already have an active (`PENDING` / `CONFIRMED`) reservation (`409 RESERVATION_EXISTS`). A car that ever had a reservation cannot get a second one (DB unique constraint `uk_reservation_car`); this does not apply to motorcycles
 - ✅ **MUST** — `clientId` must reference a valid client
 - ✅ **MUST** — `expiryDate` must be in the future
 - ✅ **MUST** — `depositAmount` must be ≥ 0
 
 **Side Effects:**
 1. ✅ Reservation record is persisted with `status = CONFIRMED`
-2. ✅ **Vehicle Status** — Vehicle status is updated to `RESERVED`
+2. ✅ **Vehicle Status** — Car or motorcycle status is updated to `RESERVED`; `vehicleType` is set on the reservation
 3. 🔔 **Notify Client** — (Future: via email) Notify client that their reservation is confirmed
 4. 🔔 **Notify Sales Employee** — `RESERVATION_CREATED` notification to the employee who created it (or the assigned sales person)
 5. 🔔 **Notify Store Manager** — Inform that a vehicle has been reserved
@@ -705,7 +708,7 @@ IN_PROGRESS → CLOSED
 **Reads** (`GET /api/v1/sales`, `/{id}`, `/client/{id}`, `/employee/{id}`, `/date-range`, `/employee/{id}/performance`): `SA`, `AD`, `SL`, `FI`. Revenue / commission totals (`/revenue/total`, `/commission/total`): `SA`, `AD`, `FI`. `/sales/employee/{id}/performance` returns an `EmployeePerformanceResponse` scoped to that employee (optional `startDate`/`endDate`).
 
 **Validations:**
-- ✅ **MUST** — Vehicle must exist
+- ✅ **MUST** — Exactly one of `carId` / `motorcycleId` (`409 SINGLE_VEHICLE_REQUIRED` / `409 VEHICLE_REQUIRED`); the vehicle must exist
 - ✅ **MUST** — Vehicle must NOT already have a `SOLD` status (cannot sell twice)
 - ✅ **MUST** — `clientId` must reference a valid client
 - ✅ **MUST** — `employeeId` (sales rep) must reference a valid, active employee
@@ -719,8 +722,8 @@ IN_PROGRESS → CLOSED
 3. ✅ **Vehicle Status** — Vehicle status → `SOLD`
 4. ✅ **Client Purchase Count** — `client.totalPurchases` is incremented by 1; `client.lastPurchase` is set to today
 5. ✅ **Active Reservation** — If an active reservation exists for this vehicle, update its status to `CONFIRMED` (fulfilled)
-6. ✅ **Storage Location Count** — Vehicle is considered sold; `storageLocation.currentCarCount` (or motorcycle count) is decremented by 1
-7. ⚠️ **Financial Transaction** — Automatically create a `FinancialTransaction` of type `SALE` with `amount = salePrice`, linked to the sale
+6. ✅ **Storage Location Count** — Vehicle is considered sold; for a car the service explicitly decrements `storageLocation.currentCarCount` by 1. For a motorcycle the service does not touch the count: `currentMotorcycleCount` is maintained by the V19 database triggers
+7. ⚠️ **Financial Transaction** — Automatically create a `FinancialTransaction` of type `SALE` with `amount = salePrice`, linked to the sale and to the vehicle (for a motorcycle: `vehicleType = MOTORCYCLE`, description "…motorcycle VIN: …")
 8. 🔔 **Notify Finance Team** — `SALE_COMPLETED` notification for recording and commission confirmation
 9. 🔔 **Notify Admin/Store Manager** — Vehicle is sold and leaves inventory
 10. 🔔 **Notify Sales Employee** — Confirm sale and their commission amount
@@ -728,7 +731,8 @@ IN_PROGRESS → CLOSED
 12. ⚠️ **Cache Invalidation** — Clear vehicle, sales, and inventory caches
 
 **Error Responses:**
-- `409 CAR_ALREADY_SOLD` — Vehicle already has a SOLD status
+- `409 CAR_ALREADY_SOLD` / `409 MOTORCYCLE_ALREADY_SOLD` — Vehicle already has a SOLD status
+- `409 SINGLE_VEHICLE_REQUIRED` / `409 VEHICLE_REQUIRED` — Both or neither of `carId` / `motorcycleId` supplied
 - `404 CLIENT_NOT_FOUND`
 - `404 EMPLOYEE_NOT_FOUND`
 - `409 INVALID_SALE_PRICE` / `409 INVALID_SALE_DATE` — Non-positive price or future sale date
@@ -756,7 +760,7 @@ IN_PROGRESS → CLOSED
 - ✅ **MUST** — Sale must exist
 - ⚠️ **SHOULD** — Deleting a sale should revert the vehicle status to `AVAILABLE`
 - ⚠️ **SHOULD** — Deleting a sale should decrement `client.totalPurchases`
-- ✅ **MUST** — Blocked if financial transactions exist for the vehicle (`409 HAS_FINANCIAL_TRANSACTIONS`)
+- ✅ **MUST** — Blocked if financial transactions exist for the vehicle (`409 HAS_FINANCIAL_TRANSACTIONS`); works for car and motorcycle sales alike. Note the sale's own `SALE` ledger row counts, so in practice a sale with its auto-created transaction cannot be deleted until that ledger entry no longer exists
 
 **Side Effects:**
 1. ✅ Sale is deleted
@@ -1050,7 +1054,7 @@ The login / session response returns `permissions[]` as the **effective** set: r
 **Who can perform:** `SA`, `AD`
 
 **Side Effects:**
-1. ✅ `EmployeeDataScope` is persisted
+1. ✅ `EmployeeDataScope` is persisted and takes effect on the employee's next request: `LOCATION` scopes filter vehicles and storage locations, `ASSIGNMENT` scopes filter inquiries and tasks (see Cross-Cutting Rules). `DEPARTMENT` scopes are stored but not yet consumed by any query
 2. 🔔 **Notify Employee** — Their data visibility has been updated
 3. 📝 **Audit Log** — Entry: `{actorId} applied {scopeType} scope ({effect}) to employee {employeeId}`
 
@@ -1063,7 +1067,7 @@ The login / session response returns `permissions[]` as the **effective** set: r
 **Who can perform:** `SA`, `AD`
 
 **Side Effects:**
-1. ✅ `ResourceACL` entry is created/deleted
+1. ✅ `ResourceACL` entry is created/deleted. Grants are honoured on `GET /{id}` and `PUT /{id}` of the six ACL resource types (`READ` allows reading, `WRITE` / `ADMIN` allow updating; delete stays role-only)
 2. 📝 **Audit Log** — Entry: `{actorId} granted {accessLevel} on {resourceType}/{resourceId} to {subjectType}/{subjectId}`
 
 ---
@@ -1096,7 +1100,7 @@ Notifications are created by business events listed throughout this document. Ea
 
 ### 17.3 Mark Notification as Read
 
-**Who can perform:** The notification recipient only (and `SA`/`AD` for admin view)
+**Who can perform:** The notification recipient only (and `SA`/`AD` for admin view). Marking someone else's notification as read returns **403 `NOT_NOTIFICATION_RECIPIENT`**; admins are unaffected.
 
 The current user's notifications are addressed through `/api/v1/notifications/me` (paged list), `/me/unread-count`, `/me/stats` and `PUT /me/read-all`; the recipient comes from the JWT. The older `/notifications/recipient/{type}/{id}/**` paths remain for admin tooling but are self-or-admin (403 otherwise).
 
@@ -1173,12 +1177,17 @@ These are the rules enforced by the services and advertised to clients through `
 
 - 🔒 Every API call must include a valid JWT Bearer token, except the public endpoints: `POST /auth/login`, `GET /auth/validate-session`, signed file links (`GET /files/public/{fileId}?exp&sig`) and the SSE stream opened with a one-time ticket (`GET /notifications/stream/me?ticket=…`)
 - 🔒 Login failures return a generic `401 AUTHENTICATION_FAILED` for both unknown email and wrong password (no user enumeration); valid credentials on an `INACTIVE` / `SUSPENDED` account return `403 ACCOUNT_INACTIVE`
-- 🔒 Tokens are HS256 JWTs valid for 24 h with no refresh token; a missing, expired or invalid token returns `401 AUTHENTICATION_REQUIRED` (`/auth/me` returns `SESSION_EXPIRED`; `/auth/validate-session` answers 200 with `errorCode: TOKEN_EXPIRED`)
+- 🔒 Tokens are HS256 JWTs valid for 24 h with no refresh token; a protected call returns `401` with `AUTHENTICATION_REQUIRED` (no token), `TOKEN_EXPIRED` (expired token) or `INVALID_TOKEN` (malformed / forged / wrong-signature token) (`/auth/me` returns `SESSION_EXPIRED`; `/auth/validate-session` answers 200 with `errorCode: TOKEN_EXPIRED`)
 - 🔒 Role checks (`@PreAuthorize`) run before business logic; return `403 ACCESS_DENIED` if role is insufficient
 - 🔒 Employees manage their own account via `PUT /auth/me/password` (`409 INVALID_CURRENT_PASSWORD` / `PASSWORD_UNCHANGED`) and `PUT /auth/me/profile` (name, phone, profile image). Email, position, roles and status are admin-only
 - ⚠️ **Known gap:** the JWT filter does not re-check employee status, and a password change does not revoke existing tokens — both take effect only when the token expires
-- 🔒 Data scope checks filter which records the employee may see, applied at the repository query level
-- 🔒 Resource ACL overrides role-based checks for specific records (per the RBAC hierarchy)
+- 🔒 **Data scopes are enforced** (`DataScopeFilter`, `ScopeSpecifications`). `SUPER_ADMIN` and internal calls without an authenticated employee (schedulers) are never restricted. Semantics: no `INCLUDE` values for a scope type means unrestricted for that type, otherwise limited to the `INCLUDE` values; `EXCLUDE` values are always removed. Unparseable `LOCATION` values fail closed (restrict to nothing)
+  - **`LOCATION` scope** limits cars and motorcycles (list, search, by status / location / model, price range, recent, available, needing attention, by id / VIN / registration), storage-location detail and its vehicle lists. Vehicles with no location are hidden if any `INCLUDE` exists. Write guards deny update, delete, status change, move (source **and** target location) and create (target location) outside scope
+  - **`ASSIGNMENT` scope** (any `INCLUDE` entry, conventionally `OWN`) limits inquiries (list, search, by status / client, by id) and tasks (list, search, by employee / status / priority, overdue, board, statistics, by id) to records assigned to the employee; update / delete / status / assign / convert of others' records is denied
+  - Denials return **`403 DATA_SCOPE_DENIED`** ("This record is outside your data scope") via `ForbiddenException`
+  - **Not scoped (still unfiltered):** statistics and aggregate endpoints (inventory value, counts, inquiry statistics), dashboards, storage-location list, clients, sales, reservations, financial data, inspections, employees. `DEPARTMENT` scope exists in the data model but no business query uses it
+- 🔒 **Resource ACLs are enforced for the six `ResourceType`s** (cars, clients, inquiries, reservations, sales, transactions): `canReadResource` = ACL `READ`(+) **or** `<resource>:read`; `canWriteResource` = ACL `WRITE`(+) **or** `:write`; `canDeleteResource` = ACL `ADMIN` **or** `:delete`. Levels are ordered `READ < WRITE < ADMIN` and a higher grant satisfies lower ones. Controllers OR an ACL grant onto the role check for `GET /{id}` (inquiries, reservations, sales, transactions; cars and clients are already open) and `PUT /{id}` (all six) via `@recordAccess`; delete stays role-only. A `READ` grant on a specific car or inquiry also lets the employee see it outside their data scope. Motorcycle and task records are not ACL resource types
+- 🔒 Custom per-employee permissions are loaded as Spring authorities, so `hasAuthority('reports:export')` honours them
 - 🔒 `SUPER_ADMIN` bypasses all role and scope checks
 
 ---
@@ -1201,7 +1210,7 @@ These are the rules enforced by the services and advertised to clients through `
 
 ### Cache Invalidation
 
-Caches must be invalidated on any write that affects the cached data. *In the current code `@Cacheable` is applied only to the dashboard endpoints (`DashboardServiceImpl`); the other keys below describe the intended scheme.*
+Caches must be invalidated on any write that affects the cached data. *In the current code `@Cacheable` is applied only to the dashboard endpoints (`DashboardServiceImpl`, including `/dashboard/me`). `DashboardCacheEvictionAspect` clears all five dashboard caches after any successful write-style service method (create*, update*, delete*, move*, assign*, cancel*, convert*, expire*, mark*, increment*) once the transaction commits; the 5-minute TTL is only the fallback. The other keys below describe the intended scheme and are not wired.*
 
 | Cache Key Pattern | Invalidated When |
 |-------------------|-----------------|
@@ -1209,7 +1218,7 @@ Caches must be invalidated on any write that affects the cached data. *In the cu
 | `cars:detail:{id}` | Car updated, status changed, moved |
 | `motorcycles:list:*` | Motorcycle created, updated, deleted |
 | `location:{id}:count` | Vehicle added/moved/sold at that location |
-| `dashboard:*` | Any sale, reservation, or inventory change |
+| `dashboard:*` | Any write-style service call (evicted by `DashboardCacheEvictionAspect`; implemented) |
 | `employee:{id}:permissions` | Role or permission change |
 
 ---
@@ -1259,4 +1268,4 @@ The following entities should prefer soft-delete (status change) over hard-delet
 
 **Document Owner:** WheelShift Pro Development Team  
 **Version:** 1.1  
-**Last Updated:** December 4, 2026
+**Last Updated:** December 5, 2026

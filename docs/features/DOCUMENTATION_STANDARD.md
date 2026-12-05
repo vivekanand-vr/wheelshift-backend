@@ -342,8 +342,8 @@ Common errors with examples.
 | Code | Description | Example |
 |------|-------------|---------|
 | 400 | Bad Request | Missing query/action value, malformed JSON or bad enum (`MALFORMED_REQUEST`), `INVALID_SORT_FIELD` |
-| 401 | Unauthorized | Missing/expired token (`TOKEN_EXPIRED`, `INVALID_TOKEN`, `SESSION_EXPIRED`) |
-| 403 | Forbidden | Role not allowed (`ACCESS_DENIED`, `INSUFFICIENT_PERMISSIONS`) |
+| 401 | Unauthorized | `AUTHENTICATION_REQUIRED` (no token), `TOKEN_EXPIRED`, `INVALID_TOKEN`; `SESSION_EXPIRED` on `/auth/me*` |
+| 403 | Forbidden | Role not allowed (`ACCESS_DENIED`, `INSUFFICIENT_PERMISSIONS`); record outside the caller's data scope (`DATA_SCOPE_DENIED`) |
 | 404 | Not Found | Resource doesn't exist (`RESOURCE_NOT_FOUND`) |
 | 409 | Conflict | Business rule violation, duplicate resource |
 | 422 | Unprocessable Entity | `@Valid` request body validation failed (`VALIDATION_ERROR`, with `errors[]`) |
@@ -412,7 +412,7 @@ Security considerations.
 
 - **Authentication** - Required for all endpoints
 - **RBAC Applied** - Role-based access control enforced
-- **Data Scopes** - Users see data within their scope
+- **Data Scopes** - Users see data within their scope (enforced for vehicles, storage locations, inquiries and tasks; say explicitly when an endpoint or dashboard is not scoped)
 ```
 
 ---

@@ -852,6 +852,26 @@ Every controller method must carry `@PreAuthorize` (method security is the only 
 @PreAuthorize("hasAnyRole('ADMIN', 'STORE_MANAGER') or hasAuthority('cars:write')")
 ```
 
+### Authentication Errors (401)
+
+`JwtAuthenticationFilter` records why a token was rejected and `CustomAuthenticationEntryPoint` writes it as the 401 `code`: `TOKEN_EXPIRED` (expired), `INVALID_TOKEN` (malformed, forged or wrong signature) or `AUTHENTICATION_REQUIRED` (no token). `SESSION_EXPIRED` is only for `/auth/me*` and `CurrentEmployee.requireId()`.
+
+### Data Scopes and Record ACLs
+
+Roles are not the only gate; employee data scopes and per-record ACLs are enforced in the service layer and controllers:
+
+- **Services** that read or write vehicles (cars, motorcycles, storage locations), inquiries or tasks must apply `DataScopeFilter` (`service/rbac`) to new queries and write guards: `LocationScope` for vehicle/location queries, `assertAssignedToCurrentEmployee(...)` for inquiry/task records. A denial throws `ForbiddenException("This record is outside your data scope", "DATA_SCOPE_DENIED")` (403). `SUPER_ADMIN` and calls without an authenticated employee (schedulers) are never restricted.
+- **Paginated lists** for scoped resources: build the `Pageable` with `PageRequests` and, when the caller is restricted, query with a `Specification` built from `utils/ScopeSpecifications` so paging and totals stay correct (unrestricted callers keep the original repository queries).
+- **Controllers** that must honour a per-record ACL exception OR the `recordAccess` bean onto the role check for `GET /{id}` / `PUT /{id}`; delete stays role-only:
+
+```java
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES') or @recordAccess.canWrite('INQUIRY', #id)")
+```
+
+`@recordAccess.canRead(type, id)` and `canWrite(type, id)` take a `ResourceType` name (CAR, CLIENT, INQUIRY, RESERVATION, SALE, TRANSACTION). Motorcycles and tasks are not ACL resource types.
+
+Dashboards, statistics/aggregate endpoints, clients, sales, reservations, financial data and inspections are **not** data-scoped, and `DEPARTMENT` scope has no consumer; document that explicitly if you add similar endpoints.
+
 ### Public Endpoints
 
 Add public endpoints to the `SecurityConfig` permit list:
@@ -1028,16 +1048,17 @@ Throw from `exception/` package — `GlobalExceptionHandler` maps these to an `E
 | `HttpMessageNotReadableException` (bad JSON / enum / date) | 400 `MALFORMED_REQUEST` |
 | `PropertyReferenceException` (unknown sort field) | 400 `INVALID_SORT_FIELD` |
 | `InsufficientPermissionException` / `AccessDeniedException` | 403 Forbidden |
+| `ForbiddenException(message, code)` | 403 Forbidden (with the exception's `code`, e.g. `DATA_SCOPE_DENIED`, `NOT_NOTIFICATION_RECIPIENT`) |
 | `AccountInactiveException` | 403 `ACCOUNT_INACTIVE` |
 | `InvalidFileSignatureException` | 403 `INVALID_FILE_SIGNATURE` |
-| `SessionExpiredException` | 401 Unauthorized |
+| `SessionExpiredException` | 401 Unauthorized (`SESSION_EXPIRED`) |
 | `IllegalArgumentException` | 400 Bad Request |
 | `IllegalStateException` | 409 Conflict |
 | `FileStorageException` / anything else | 500 Internal Server Error |
 
 ### Caching
 
-Use Spring Cache annotations on `ServiceImpl` methods (never on controllers). Today only the five dashboard methods in `DashboardServiceImpl` are `@Cacheable`; the other regions in `RedisConfig` are configured but not yet wired. If you wire one, add the matching eviction in the same change:
+Use Spring Cache annotations on `ServiceImpl` methods (never on controllers). Today only the five dashboard methods in `DashboardServiceImpl` are `@Cacheable` (including `/dashboard/me`, which goes through the Spring proxy); the other regions in `RedisConfig` are configured but not yet wired. Dashboards are evicted automatically by `config/DashboardCacheEvictionAspect` after any successful `create*`/`update*`/`delete*`/`move*`/`assign*`/`cancel*`/`convert*`/`expire*`/`mark*`/`increment*` method of a `service.impl.*ServiceImpl` (or `service.impl.notifications.*ServiceImpl`) class, so name write methods accordingly. If you wire another region, add the matching eviction in the same change:
 
 ```java
 @Cacheable(value = "carModels", key = "#id")

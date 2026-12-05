@@ -1,5 +1,6 @@
 package com.wheelshiftpro.repository.rbac;
 
+import java.util.Collection;
 import com.wheelshiftpro.entity.rbac.ResourceACL;
 import com.wheelshiftpro.enums.rbac.AccessLevel;
 import com.wheelshiftpro.enums.rbac.ResourceType;
@@ -41,7 +42,9 @@ public interface ResourceACLRepository extends JpaRepository<ResourceACL, Long> 
     );
 
     /**
-     * Check if an employee has access to a resource through ACL
+     * Check if an employee has access to a resource through ACL.
+     *
+     * @param levels the granted levels that satisfy the requirement, see {@link AccessLevel#atLeast(AccessLevel)}
      */
     @Query("SELECT CASE WHEN COUNT(acl) > 0 THEN true ELSE false END " +
            "FROM ResourceACL acl " +
@@ -49,13 +52,13 @@ public interface ResourceACLRepository extends JpaRepository<ResourceACL, Long> 
            "AND acl.resourceId = :resourceId " +
            "AND ((acl.subjectType = 'EMPLOYEE' AND acl.subjectId = :employeeId) " +
            "     OR (acl.subjectType = 'ROLE' AND acl.subjectId IN :roleIds)) " +
-           "AND acl.access >= :minAccess")
+           "AND acl.access IN :levels")
     boolean hasAccess(
         @Param("resourceType") ResourceType resourceType,
         @Param("resourceId") Long resourceId,
         @Param("employeeId") Long employeeId,
         @Param("roleIds") List<Long> roleIds,
-        @Param("minAccess") AccessLevel minAccess
+        @Param("levels") Collection<AccessLevel> levels
     );
 
     /**

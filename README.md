@@ -161,7 +161,9 @@ Five dashboards — Admin, Sales, Inspector, Finance, Store Manager — and `GET
 
 ### Security & RBAC
 - 6 built-in roles: `SUPER_ADMIN`, `ADMIN`, `SALES`, `STORE_MANAGER`, `INSPECTOR`, `FINANCE`
-- `resource:action` permissions and custom per-employee permissions; data scopes and resource ACLs are stored and manageable but not yet applied to queries (enforcement today is role-based `@PreAuthorize`)
+- `resource:action` permissions and custom per-employee permissions (both are Spring authorities)
+- **Data scopes** enforced in queries: LOCATION for cars and motorcycles, ASSIGNMENT for inquiries and tasks (include/exclude, fail-closed); **record ACLs** grant access to a single car, client, inquiry, reservation, sale or transaction
+- Endpoint access itself is decided by role (`@PreAuthorize` on every method); aggregates, dashboards, clients, sales and finance are not yet data-scoped
 - Stateless JWT; login never reveals whether an email exists; self-service password and profile updates
 - Audit log for every write (REGULAR / HIGH / CRITICAL)
 
@@ -297,12 +299,12 @@ Unit tests use JUnit 5 and Mockito; HTTP-level behaviour uses standalone MockMvc
 | Module | Status |
 |--------|--------|
 | Core business APIs | ✅ Complete |
-| RBAC (roles, permissions, custom permissions, data scopes, ACLs) | ✅ Management APIs · ⚠️ scopes/ACLs not yet enforced on queries |
+| RBAC (roles, permissions, custom permissions, data scopes, ACLs) | ✅ Complete — scopes cover vehicles, inquiries, tasks; aggregates not scoped yet |
 | Method security on every endpoint | ✅ Complete |
 | Unified API contract (envelope, paging/sorting, JSON actions, allowedActions) | ✅ Complete |
 | Notification system (Kafka, delivery rules, SSE with ticket auth) | ✅ Complete |
 | Dashboards | ✅ Complete |
-| Redis caching (dashboards) | ✅ Complete — other cache regions configured, not yet wired |
+| Redis caching (dashboards) | ✅ Complete — cleared after every write; other cache regions configured, not yet wired |
 | File storage (local + S3) with signed URLs | ✅ Complete |
 | Self-service account (password, profile) | ✅ Complete |
 | Audit logging | ✅ Complete |
@@ -316,7 +318,7 @@ Unit tests use JUnit 5 and Mockito; HTTP-level behaviour uses standalone MockMvc
 | Integration tests (Testcontainers) | 📋 Planned |
 | End-to-end tests (REST Assured) | 📋 Planned |
 
-Known gaps (data-scope/ACL enforcement, motorcycle reservations/sales, task transition enforcement, token revocation, VIN search filter, ledger payment-method filter, inspection queue stub) are tracked in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md#known-gaps).
+Known gaps (data-scope coverage of aggregates/dashboards/clients/sales, task transition enforcement, token revocation, VIN search filter, ledger payment-method filter, inspection queue stub) are tracked in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md#known-gaps).
 
 ---
 

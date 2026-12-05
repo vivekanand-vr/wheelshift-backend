@@ -30,6 +30,8 @@ import java.io.IOException;
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
+    /** Request attribute holding the 401 error code for a rejected token. */
+    public static final String AUTH_ERROR_ATTRIBUTE = "wheelshift.auth.error";
     static final String SSE_STREAM_PATH = "/api/v1/notifications/stream/me";
     private static final String TICKET_PARAM = "ticket";
 
@@ -44,7 +46,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         try {
             String jwt = getJwtFromRequest(request);
 
-            if (StringUtils.hasText(jwt) && tokenProvider.validateToken(jwt)) {
+            JwtTokenProvider.TokenStatus tokenStatus = StringUtils.hasText(jwt)
+                    ? tokenProvider.checkToken(jwt) : null;
+            if (tokenStatus != null && tokenStatus != JwtTokenProvider.TokenStatus.VALID) {
+                // Remember why, so CustomAuthenticationEntryPoint can answer TOKEN_EXPIRED / INVALID_TOKEN
+                request.setAttribute(AUTH_ERROR_ATTRIBUTE, tokenStatus == JwtTokenProvider.TokenStatus.EXPIRED
+                        ? "TOKEN_EXPIRED" : "INVALID_TOKEN");
+            }
+            if (tokenStatus == JwtTokenProvider.TokenStatus.VALID) {
                 Long employeeId = tokenProvider.getEmployeeIdFromToken(jwt);
 
                 UserDetails userDetails = userDetailsService.loadUserById(employeeId);

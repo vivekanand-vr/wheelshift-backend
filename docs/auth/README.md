@@ -63,7 +63,7 @@ The ticket is accepted **only** on `GET /api/v1/notifications/stream/me` and onl
 
 ## Authentication Endpoints
 
-`/api/v1/auth/**` is `permitAll` in `SecurityConfig`; the `/me*` endpoints check the principal themselves and return `401 SESSION_EXPIRED` when called without a valid token.
+`/api/v1/auth/**` is `permitAll` in `SecurityConfig`; the `/me*` endpoints check the principal themselves and return `401 SESSION_EXPIRED` when called without a valid token (this is the `/auth/me*` code only; every other protected endpoint answers `TOKEN_EXPIRED` / `INVALID_TOKEN` / `AUTHENTICATION_REQUIRED`, see [Error Handling](#error-handling)).
 
 ### Login
 
@@ -262,7 +262,15 @@ The system uses JWT tokens with the following configuration:
 The system provides distinct error responses for different scenarios:
 
 ### Authentication Required (401 Unauthorized)
-Returned by `CustomAuthenticationEntryPoint` when a protected endpoint is called without a token, or with an expired, invalid or malformed token (the filter does not distinguish these cases):
+Returned by `CustomAuthenticationEntryPoint` when a protected endpoint is called without a valid token. `JwtAuthenticationFilter` records why authentication failed and the entry point reports it in `code`:
+
+| Situation | `code` |
+|-----------|--------|
+| No token sent | `AUTHENTICATION_REQUIRED` |
+| Token expired | `TOKEN_EXPIRED` |
+| Token malformed, forged or signed with the wrong key | `INVALID_TOKEN` |
+
+Example (no token):
 ```json
 {
   "type": "about:blank",
@@ -274,6 +282,8 @@ Returned by `CustomAuthenticationEntryPoint` when a protected endpoint is called
   "timestamp": "2026-12-04T10:30:00Z"
 }
 ```
+
+For `TOKEN_EXPIRED` the `detail` is "Your session has expired. Please log in again."; for `INVALID_TOKEN` it is "The authentication token is invalid. Please log in again."; `status`, `title` and the rest of the body are unchanged.
 
 ### Authentication Failed (401 Unauthorized)
 Returned by `POST /auth/login` for an unknown email or a wrong password:
@@ -348,7 +358,9 @@ Returned when a `@PreAuthorize` rule or URL rule rejects an authenticated user:
 
 | Error Code | HTTP Status | Description | Action Required |
 |------------|-------------|-------------|-----------------|
-| `AUTHENTICATION_REQUIRED` | 401 | Protected endpoint called without a valid token (missing, expired, invalid) | Re-authenticate |
+| `AUTHENTICATION_REQUIRED` | 401 | Protected endpoint called with no token | Re-authenticate |
+| `TOKEN_EXPIRED` | 401 | Protected endpoint called with an expired token | Re-authenticate |
+| `INVALID_TOKEN` | 401 | Protected endpoint called with a malformed, forged or wrong-signature token | Re-authenticate |
 | `AUTHENTICATION_FAILED` | 401 | Login failed: unknown email or wrong password (generic message) | Verify credentials |
 | `SESSION_EXPIRED` | 401 | `/auth/me*` called without an authenticated employee | Re-authenticate |
 | `ACCOUNT_INACTIVE` | 403 | Valid credentials but account is INACTIVE / SUSPENDED | Contact admin |
@@ -356,7 +368,7 @@ Returned when a `@PreAuthorize` rule or URL rule rejects an authenticated user:
 | `ACCESS_DENIED` | 403 | Role / ownership check failed | Check permissions |
 | `INVALID_CURRENT_PASSWORD` | 409 | Password change: current password is wrong | Re-enter current password |
 | `PASSWORD_UNCHANGED` | 409 | Password change: new password equals current | Choose a different password |
-| `TOKEN_EXPIRED` | - | Not an HTTP error: value of `data.errorCode` in a `validate-session` response with `valid: false` | Re-authenticate |
+| `TOKEN_EXPIRED` (validate-session) | 200 | Also the value of `data.errorCode` in a `validate-session` response with `valid: false` (not an HTTP error there) | Re-authenticate |
 
 ## Frontend Integration
 
@@ -374,7 +386,8 @@ axios.interceptors.response.use(
     const isLogin = error.config?.url?.endsWith('/auth/login');
 
     if (status === 401 && !isLogin) {
-      // Missing/expired/invalid token or session expired - redirect to login
+      // errorCode is AUTHENTICATION_REQUIRED, TOKEN_EXPIRED, INVALID_TOKEN or SESSION_EXPIRED
+      // (/auth/me*) - in every case clear the session and redirect to login
       sessionStorage.removeItem('jwt_token');
       window.location.href = '/login';
     } else if (status === 401) {
@@ -596,8 +609,10 @@ cors.allowed-origins=${CORS_ALLOWED_ORIGINS:http://localhost:3000,...}
 
 ### Common Issues
 
-1. **401 `AUTHENTICATION_REQUIRED` on every request**
-   - Check token expiration configuration
+1. **401 on every request** (`TOKEN_EXPIRED`, `INVALID_TOKEN` or `AUTHENTICATION_REQUIRED` in `code` tells you which)
+   - `TOKEN_EXPIRED`: check token expiration configuration
+   - `INVALID_TOKEN`: the secret differs between environments or the token is malformed
+   - `AUTHENTICATION_REQUIRED`: no `Authorization: Bearer` header reached the server
    - Verify system clock synchronization
    - Ensure token is being stored and sent correctly (read it from `response.data.data.accessToken`)
 
@@ -650,4 +665,4 @@ openssl rand -base64 32
 
 ---
 
-*Last updated: December 4, 2026*
+*Last updated: December 5, 2026*

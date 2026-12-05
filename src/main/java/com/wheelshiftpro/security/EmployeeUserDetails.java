@@ -23,6 +23,14 @@ public class EmployeeUserDetails implements UserDetails {
     private final Set<GrantedAuthority> authorities;
 
     public EmployeeUserDetails(Employee employee) {
+        this(employee, Set.of());
+    }
+
+    /**
+     * @param customPermissionNames permissions granted to this employee directly (outside their roles);
+     *                              added as authorities so {@code hasAuthority('x:y')} honours them
+     */
+    public EmployeeUserDetails(Employee employee, Set<String> customPermissionNames) {
         this.id = employee.getId();
         this.email = employee.getEmail();
         this.password = employee.getPasswordHash();
@@ -40,6 +48,9 @@ public class EmployeeUserDetails implements UserDetails {
                     authorities.add(new SimpleGrantedAuthority(permission.getName()))
             );
         });
+
+        // Custom permissions granted directly to the employee
+        customPermissionNames.forEach(name -> authorities.add(new SimpleGrantedAuthority(name)));
     }
 
     @Override

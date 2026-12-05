@@ -2,7 +2,7 @@
 
 **Project:** WheelShift Pro  
 **Date:** January 2026 (updated December 2026)  
-**Status:** ✅ Infrastructure complete · ⚠️ Only dashboards are cached · ⏳ Write-path invalidation not wired
+**Status:** ✅ Infrastructure complete · ⚠️ Only dashboards are cached · ✅ Dashboards evicted after writes (aspect) · ⏳ Other regions not wired
 
 ---
 
@@ -13,8 +13,9 @@
 | `RedisConfig` cache manager, 26 regions with TTLs | ✅ Implemented |
 | `@Cacheable` on the 5 role dashboards (`DashboardServiceImpl`) | ✅ Implemented |
 | `@Cacheable`/`@CacheEvict`/`@CachePut`/`@Caching` on any other service | ⏳ Not yet wired (regions configured, unused) |
-| `CacheInvalidationService` called from write paths | ⏳ Not yet wired — only `RoleServiceImpl` calls `evictCache("employeePermissions", id)`; dashboards refresh by 5-min TTL only |
-| `GET /dashboard/me` served from cache | ⚠️ No — it calls the cached methods via self-invocation, bypassing the proxy |
+| Dashboard invalidation on writes (`DashboardCacheEvictionAspect` → `invalidateDashboards()`) | ✅ Implemented — after any successful `create*`/`update*`/`delete*`/`move*`/`assign*`/`cancel*`/`convert*`/`expire*`/`mark*`/`increment*` service method, post-commit; 5-min TTL is only the fallback |
+| Other `CacheInvalidationService` helpers called from write paths | ⏳ Not wired — only `RoleServiceImpl` calls `evictCache("employeePermissions", id)` |
+| `GET /dashboard/me` served from cache | ✅ Yes — it calls the cached methods through the Spring proxy (`@Lazy` self), sharing the role endpoints' cache |
 | SSE tickets in Redis (`sse:ticket:*`, 60 s, GETDEL) | ✅ Implemented |
 | Redis Pub/Sub fan-out for SSE (`notification:*:*`) | ✅ Implemented |
 | ShedLock distributed scheduler locks (Redis provider) | ✅ Implemented |
@@ -75,7 +76,7 @@ public FinanceDashboardResponse getFinanceDashboard(Long employeeId) { ... }
 public StoreManagerDashboardResponse getStoreManagerDashboard(Long employeeId) { ... }
 ```
 
-> **Limitation:** `getCurrentUserDashboard` (`GET /dashboard/me`) calls these methods from inside `DashboardServiceImpl`, so Spring's cache proxy is bypassed and that endpoint always recomputes. No write path evicts dashboard entries; they expire after 5 minutes.
+> `getCurrentUserDashboard` (`GET /dashboard/me`) calls these methods through the Spring proxy (`@Lazy self`), so it uses the same cache as the role endpoints. Dashboard entries are evicted by `config/DashboardCacheEvictionAspect` after any successful write-style method of a `service.impl.*ServiceImpl` / `service.impl.notifications.*ServiceImpl` class (post-commit; cache errors are logged, never fail the write). The 5-minute TTL is only the fallback.
 
 ### 3. Cache Invalidation Service
 
@@ -88,7 +89,7 @@ public StoreManagerDashboardResponse getStoreManagerDashboard(Long employeeId) {
 - ✅ Async invalidation support
 - ✅ Cascade invalidation (e.g., car update → invalidate dashboards)
 - ✅ Comprehensive logging
-- ⏳ **Not yet called from write paths.** The only production caller is `RoleServiceImpl` (`evictCache("employeePermissions", employeeId)` when a role's permissions change); that region is not populated by any `@Cacheable`, so the call is currently a no-op.
+- ⏳ **Only `invalidateDashboards()` is wired** (called by `DashboardCacheEvictionAspect` after writes); the other helpers are not called from write paths. The only other production caller is `RoleServiceImpl` (`evictCache("employeePermissions", employeeId)` when a role's permissions change); that region is not populated by any `@Cacheable`, so the call is currently a no-op.
 
 **Key Methods:**
 ```java
@@ -265,9 +266,10 @@ public class CarServiceImpl implements CarService {
 - [x] Add caching to DashboardService
 - [x] Create CacheInvalidationService
 - [x] Add logging for cache operations
-- [ ] Call CacheInvalidationService / `@CacheEvict` from write paths (dashboards currently TTL-only)
+- [x] Evict dashboards after writes (`DashboardCacheEvictionAspect`)
+- [ ] Call the other CacheInvalidationService helpers / `@CacheEvict` from write paths (non-dashboard regions)
 - [ ] Wire `@Cacheable` for non-dashboard regions
-- [ ] Make `GET /dashboard/me` hit the cache (avoid self-invocation)
+- [x] Make `GET /dashboard/me` hit the cache (avoid self-invocation)
 
 ### Phase 3: Documentation ✅
 - [x] Create Redis Caching Guide

@@ -34,13 +34,21 @@ public class CustomAuthenticationEntryPoint implements AuthenticationEntryPoint 
         
         log.warn("Authentication failed for request to {}: {}", request.getRequestURI(), authException.getMessage());
         
+        String code = request.getAttribute(JwtAuthenticationFilter.AUTH_ERROR_ATTRIBUTE) instanceof String c
+                ? c : "AUTHENTICATION_REQUIRED";
+        String detail = switch (code) {
+            case "TOKEN_EXPIRED" -> "Your session has expired. Please log in again.";
+            case "INVALID_TOKEN" -> "The authentication token is invalid. Please log in again.";
+            default -> "You must be logged in to access this resource. Please provide valid authentication credentials.";
+        };
+
         ErrorResponse errorResponse = ErrorResponse.builder()
                 .type("about:blank")
                 .title("Authentication Required")
                 .status(HttpStatus.UNAUTHORIZED.value())
-                .detail("You must be logged in to access this resource. Please provide valid authentication credentials.")
+                .detail(detail)
                 .instance(request.getRequestURI())
-                .code("AUTHENTICATION_REQUIRED")
+                .code(code)
                 .timestamp(LocalDateTime.now())
                 .build();
         

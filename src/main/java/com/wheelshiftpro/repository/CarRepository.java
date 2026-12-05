@@ -1,5 +1,6 @@
 package com.wheelshiftpro.repository;
 
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import com.wheelshiftpro.entity.Car;
 import com.wheelshiftpro.enums.CarStatus;
 import org.springframework.data.domain.Page;
@@ -17,7 +18,7 @@ import java.util.Optional;
  * Repository interface for Car entity.
  */
 @Repository
-public interface CarRepository extends JpaRepository<Car, Long> {
+public interface CarRepository extends JpaRepository<Car, Long>, JpaSpecificationExecutor<Car> {
 
     /**
      * Find car by VIN number.

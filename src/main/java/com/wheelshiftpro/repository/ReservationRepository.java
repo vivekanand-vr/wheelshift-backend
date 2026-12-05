@@ -1,5 +1,6 @@
 package com.wheelshiftpro.repository;
 
+import java.util.Collection;
 import com.wheelshiftpro.entity.Reservation;
 import com.wheelshiftpro.enums.ReservationStatus;
 import org.springframework.data.domain.Page;
@@ -28,6 +29,17 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
      * Check if reservation exists for a car.
      */
     boolean existsByCarId(Long carId);
+
+    /**
+     * Check whether a motorcycle has a reservation in one of the given statuses
+     * (pass PENDING/CONFIRMED for "active").
+     */
+    boolean existsByMotorcycleIdAndStatusIn(Long motorcycleId, Collection<ReservationStatus> statuses);
+
+    /**
+     * Reservations of a motorcycle in one of the given statuses.
+     */
+    List<Reservation> findByMotorcycleIdAndStatusIn(Long motorcycleId, Collection<ReservationStatus> statuses);
 
     /**
      * Find reservations by client.

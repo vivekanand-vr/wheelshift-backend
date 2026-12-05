@@ -1,6 +1,6 @@
 # WheelShift Pro — Implementation & Test Status
 
-**Last Updated:** December 4, 2026 (API contract hardening merged in PR #15 — authorization, envelope, sorting, SSE, signed file URLs, typed DTOs, JSON action bodies, allowedActions, UTC dates, V26 events)  
+**Last Updated:** December 5, 2026 (motorcycle flows, data-scope/ACL enforcement, cache eviction; earlier: API contract hardening merged in PR #15 — authorization, envelope, sorting, SSE, signed file URLs, typed DTOs, JSON action bodies, allowedActions, UTC dates, V26 events)  
 **Spec Reference:** [`BUSINESS_LOGIC.md`](./BUSINESS_LOGIC.md)
 
 Track progress for every business logic operation defined in the spec.  
@@ -114,7 +114,7 @@ The **WheelShift Developer** agent reads this file to know which areas need atte
 | 9.1 | Create inquiry | `POST /api/v1/inquiries` | ✅ | Client ACTIVE check, single-vehicle discriminator (car XOR motorcycle), default OPEN, relationship wiring, audit `REGULAR`, `@Transactional(rollbackFor)` | ✅ | `InquiryServiceImplTest` — happy path, client not found, client not ACTIVE, car not found, both vehicles provided throws, relationship wired |
 | 9.2 | Assign inquiry | `PUT /api/v1/inquiries/{id}/assign` | ✅ | Employee existence check, previous assignee tracking, audit `HIGH`, `@PreAuthorize(SA,AD,SALES)`, implemented in `InquiryServiceImpl.assignInquiry`; employee validation added to `updateInquiry` | ✅ | `InquiryServiceImplTest.AssignInquiry` — happy path, inquiry not found, employee not found, previous assignee captured in audit, audit level HIGH; `UpdateInquiry` — employee validation tests |
 | 9.3 | Update inquiry status | `PUT /api/v1/inquiries/{id}/status` | ✅ | Status transition validation (OPEN→IN_PROGRESS→RESPONDED→CLOSED, OPEN→CLOSED), RESPONDED requires response text check, audit `HIGH` | ✅ | valid transitions, invalid transitions throw, RESPONDED without response text throws, audit HIGH |
-| 9.4 | Convert inquiry to reservation | `POST /api/v1/inquiries/{id}/convert-to-reservation` `{depositAmount, expiryDate?, notes?}` | ⚠️ | Vehicle AVAILABLE check, status validation (OPEN/IN_PROGRESS), deposit > 0 check, creates reservation via `ReservationService`, updates inquiry status to IN_PROGRESS, audit `HIGH`, handles both cars and motorcycles, `@PreAuthorize(SA,AD,SL)` — **motorcycle path fails downstream**: `ReservationServiceImpl.createReservation` / `SaleServiceImpl.createSale` resolve only `carId` (see Known gaps) | ✅ | `InquiryServiceImplTest.ConvertToReservation` — 10 tests: happy path (car & motorcycle), inquiry not found, invalid status (CLOSED), zero/negative deposit, vehicle not AVAILABLE, no vehicle associated, audit level HIGH |
+| 9.4 | Convert inquiry to reservation | `POST /api/v1/inquiries/{id}/convert-to-reservation` `{depositAmount, expiryDate?, notes?}` | ✅ | Vehicle AVAILABLE check, status validation (OPEN/IN_PROGRESS), deposit > 0 check, creates reservation via `ReservationService`, updates inquiry status to IN_PROGRESS, audit `HIGH`, handles both cars and motorcycles, `@PreAuthorize(SA,AD,SL)` (car or motorcycle) | ✅ | `InquiryServiceImplTest.ConvertToReservation` — 10 tests: happy path (car & motorcycle), inquiry not found, invalid status (CLOSED), zero/negative deposit, vehicle not AVAILABLE, no vehicle associated, audit level HIGH |
 | 9.5 | Delete inquiry | `DELETE /api/v1/inquiries/{id}` | ✅ | CLOSED inquiry with associated sale guard (`saleRepository.existsByCarId`), audit `HIGH` | ✅ | happy path, not found, closed inquiry with sale throws |
 
 ---
@@ -127,7 +127,7 @@ The **WheelShift Developer** agent reads this file to know which areas need atte
 | 10.2 | Cancel reservation | `POST /api/v1/reservations/{id}/cancel` | ✅ | CONFIRMED/PENDING status required, vehicle status revert to AVAILABLE, audit `HIGH` | ✅ | happy path (confirmed & pending), expired/cancelled throw, not found, audit HIGH |
 | 10.3 | Expire reservations (scheduler) | (automated) | ✅ | Status → EXPIRED, vehicle status revert (only if RESERVED), audit `HIGH` with null performedBy | ✅ | batch expiry, car status guard (only saves if RESERVED) |
 | 10.4 | Update deposit status | `PUT /api/v1/reservations/{id}/deposit-status` `{depositPaid}` | ✅ | Updates `depositPaid` boolean, audit `REGULAR` | ✅ | happy path, not found |
-| 10.5 | Convert reservation to sale | `POST /api/v1/reservations/{id}/convert-to-sale` | ⚠️ | CONFIRMED status + depositPaid validation, employeeId existence check; full sale creation via `SaleService.createSale()` with all BL 11.1 side effects (vehicle→SOLD, storage count decrement, client purchase increment, financial transaction), handles both Car and Motorcycle via `VehicleType` discriminator, reservation status updated to CONFIRMED (fulfilled), audit `CRITICAL`, `@PreAuthorize(SA,AD,SL)` — **motorcycle path fails downstream**: `ReservationServiceImpl.createReservation` / `SaleServiceImpl.createSale` resolve only `carId` (see Known gaps) | ✅ | 7 tests: happy path for car, happy path for motorcycle, no vehicle associated, invalid status (non-CONFIRMED), deposit not paid, employee not found, reservation not found |
+| 10.5 | Convert reservation to sale | `POST /api/v1/reservations/{id}/convert-to-sale` | ✅ | CONFIRMED status + depositPaid validation, employeeId existence check; full sale creation via `SaleService.createSale()` with all BL 11.1 side effects (vehicle→SOLD, storage count decrement, client purchase increment, financial transaction), handles both Car and Motorcycle via `VehicleType` discriminator, reservation status updated to CONFIRMED (fulfilled), audit `CRITICAL`, `@PreAuthorize(SA,AD,SL)` (car or motorcycle) | ✅ | 7 tests: happy path for car, happy path for motorcycle, no vehicle associated, invalid status (non-CONFIRMED), deposit not paid, employee not found, reservation not found |
 
 ---
 
@@ -233,6 +233,12 @@ Merged in PR #15 (`fix/api-contract-g01-g21`). Covered by 566 passing tests. Ful
 | Event client / attendees | ✅ | V26 migration + rollback | ✅ `EventClientAttendeesTest` |
 | Task board | ✅ | `GET /tasks/board` | ✅ `TaskBoardTest` |
 | Metadata | ✅ | `/meta/enums`, `/meta/file-types` | ✅ `MetaServiceImplTest` |
+| Motorcycle reservations & sales | ✅ | Reservation and sale services accept `carId` XOR `motorcycleId`; cancel/expiry/delete release the right vehicle; motorcycle ledger entry; dashboards handle motorcycle sales | ✅ `MotorcycleReservationAndSaleTest` |
+| Data scope enforcement | ✅ | `DataScopeFilter`: LOCATION (cars, motorcycles, locations) and ASSIGNMENT (inquiries, tasks); EXCLUDE honoured; fail-closed; 403 `DATA_SCOPE_DENIED` | ✅ `DataScopeFilterImplTest`, `DataScopeEnforcementTest` |
+| Record ACL enforcement | ✅ | `@recordAccess` on `GET`/`PUT /{id}`; level comparison fixed (READ < WRITE < ADMIN) | ✅ `AuthorizationFixesTest` |
+| Authorization helper fixes | ✅ | Plural permission names, ACL-or-permission semantics, real assignment check, custom permissions as authorities | ✅ `AuthorizationFixesTest`, `TokenAndAuthorityTest` |
+| Dashboard cache eviction | ✅ | `DashboardCacheEvictionAspect` clears the 5 dashboard caches after commit of any write; `/dashboard/me` uses the cache | ✅ `DashboardCacheEvictionAspectTest` |
+| 401 codes | ✅ | `TOKEN_EXPIRED` / `INVALID_TOKEN` / `AUTHENTICATION_REQUIRED`; wrong-signature tokens handled | ✅ `TokenAndAuthorityTest` |
 
 ### Known gaps
 
@@ -245,8 +251,11 @@ Merged in PR #15 (`fix/api-contract-g01-g21`). Covered by 566 passing tests. Ful
 | Cars requiring inspection | ❌ | `/car-inspections/requiring-inspection` returns an empty page (stub) |
 | Event reminders to attendees | ⚠️ | Reminders still go to SM/AD/SA |
 | File access log (BL 15.3) | ⚠️ | `FileAccessLog` entity not created |
-| Data scope & resource ACL enforcement | ❌ | Stored and manageable (`/rbac/employees/{id}/scopes`, `/rbac/acl`) and returned in `/auth/me`, but no business service calls `AuthorizationService` / `AuthorizationHelperService`; `canRead/Write/DeleteResource` build singular names (`car:read`) that don't match the seeded plural permissions (`cars:read`) |
-| Motorcycle reservations & sales | ❌ | `createReservation` / `createSale` resolve only `carId`; motorcycle reservation, sale and inquiry→reservation conversion fail (the convert endpoints handle motorcycles, the downstream services do not) |
+| Data scope coverage | ⚠️ | Enforced for cars, motorcycles, storage-location detail/vehicle lists (LOCATION) and inquiries, tasks (ASSIGNMENT). **Not** applied to aggregates (statistics, inventory value, counts), dashboards, clients, sales, reservations, finance, inspections; DEPARTMENT scope has no consumer |
+| Resource ACL coverage | ⚠️ | A grant extends `GET`/`PUT /{id}` for cars, clients, inquiries, reservations, sales, transactions (and overrides data scopes for cars and inquiries). Not in lists; delete is role-only; motorcycles and tasks are not ACL resources |
+| Permission-based gating | ⚠️ | Permissions (role + custom) are Spring authorities and in `/auth/me`, but no endpoint is gated on them (role checks are used) |
+| Cache coverage | ⚠️ | Only the five dashboards are cached (evicted after writes). Other configured regions are not wired |
+| Car reservation / sale edge cases | ⚠️ | A car that ever had a reservation cannot get another (DB unique constraint); `DELETE /sales/{id}` is blocked by the sale's own ledger row |
 | Manual car status changes | ⚠️ | Service allows AVAILABLE⇄RESERVED directly; only SOLD and MAINTENANCE→RESERVED are blocked |
 
 ---

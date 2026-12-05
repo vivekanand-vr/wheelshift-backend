@@ -41,7 +41,7 @@ public class FinancialTransactionController {
 
     @PutMapping("/{id}")
     @Operation(summary = "Update a financial transaction", description = "Updates an existing financial transaction by ID")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','FINANCE')")
+    @PreAuthorize("(hasAnyRole('SUPER_ADMIN','FINANCE')) or @recordAccess.canWrite('TRANSACTION', #id)")
     public ResponseEntity<ApiResponse<FinancialTransactionResponse>> updateFinancialTransaction(
             @Parameter(description = "Financial Transaction ID") @PathVariable Long id,
             @Valid @RequestBody FinancialTransactionRequest request) {
@@ -51,7 +51,7 @@ public class FinancialTransactionController {
 
     @GetMapping("/{id}")
     @Operation(summary = "Get financial transaction by ID", description = "Retrieves a specific financial transaction by its ID")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FINANCE')")
+    @PreAuthorize("(hasAnyRole('SUPER_ADMIN','ADMIN','FINANCE')) or @recordAccess.canRead('TRANSACTION', #id)")
     public ResponseEntity<ApiResponse<FinancialTransactionResponse>> getFinancialTransactionById(
             @Parameter(description = "Financial Transaction ID") @PathVariable Long id) {
         FinancialTransactionResponse response = financialTransactionService.getTransactionById(id);

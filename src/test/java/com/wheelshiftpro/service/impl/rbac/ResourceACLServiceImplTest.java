@@ -268,7 +268,7 @@ class ResourceACLServiceImplTest {
             employee.setRoles(new HashSet<>(Set.of(role)));
 
             when(employeeRepository.findById(1L)).thenReturn(Optional.of(employee));
-            when(aclRepository.hasAccess(eq(ResourceType.CAR), eq(100L), eq(1L), any(), eq(AccessLevel.READ)))
+            when(aclRepository.hasAccess(eq(ResourceType.CAR), eq(100L), eq(1L), any(), eq(AccessLevel.atLeast(AccessLevel.READ))))
                     .thenReturn(true);
 
             assertThat(aclService.hasACLAccess(ResourceType.CAR, 100L, 1L, AccessLevel.READ)).isTrue();

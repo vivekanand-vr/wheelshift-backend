@@ -40,7 +40,7 @@ public class ClientController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES')")
+    @PreAuthorize("(hasAnyRole('SUPER_ADMIN','ADMIN','SALES')) or @recordAccess.canWrite('CLIENT', #id)")
     @Operation(summary = "Update a client", description = "Updates an existing client by ID")
     public ResponseEntity<ApiResponse<ClientResponse>> updateClient(
             @Parameter(description = "Client ID") @PathVariable Long id,

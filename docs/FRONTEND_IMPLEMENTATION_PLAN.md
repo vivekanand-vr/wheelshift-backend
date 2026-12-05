@@ -126,8 +126,8 @@ Errors are **not** enveloped. They use an RFC 7807-style body:
 | HTTP | Typical `code` | UI behaviour |
 |------|----------------|--------------|
 | 400 | `MALFORMED_REQUEST`, `INVALID_SORT_FIELD`, bad param | Toast `detail` (usually a client bug, so log it with `X-Request-Id`) |
-| 401 | `AUTHENTICATION_REQUIRED` (missing/expired/invalid token on any protected endpoint), `SESSION_EXPIRED` (`/auth/me`), `AUTHENTICATION_FAILED` (login) | Clear session, redirect to `/login?next=…` (on the login form: show "Invalid email or password"). `/auth/validate-session` answers 200 with `{valid:false, errorCode:"TOKEN_EXPIRED"}` instead of a 401. |
-| 403 | `ACCESS_DENIED`, `INSUFFICIENT_PERMISSIONS`, `ACCOUNT_INACTIVE`, `INVALID_FILE_SIGNATURE` | Show no-access state; never log out. `ACCOUNT_INACTIVE` on login: "Account inactive, contact your administrator". |
+| 401 | `TOKEN_EXPIRED` (expired token), `INVALID_TOKEN` (malformed or wrongly signed), `AUTHENTICATION_REQUIRED` (no token), `SESSION_EXPIRED` (`/auth/me`), `AUTHENTICATION_FAILED` (login) | Clear session, redirect to `/login?next=…` (on the login form: show "Invalid email or password"). `/auth/validate-session` answers 200 with `{valid:false, errorCode:"TOKEN_EXPIRED"}` instead of a 401. |
+| 403 | `ACCESS_DENIED`, `DATA_SCOPE_DENIED` (record outside the employee's data scope), `NOT_NOTIFICATION_RECIPIENT`, `INSUFFICIENT_PERMISSIONS`, `ACCOUNT_INACTIVE`, `INVALID_FILE_SIGNATURE` | Show no-access state; never log out. `ACCOUNT_INACTIVE` on login: "Account inactive, contact your administrator". |
 | 404 | — | Detail pages show a "Not found" empty state |
 | 409 | business code (`LAST_SUPER_ADMIN`, `MODEL_HAS_VEHICLES`, `TASK_DONE_CANNOT_DELETE`, `INVALID_CURRENT_PASSWORD`, …) | Toast with friendly copy from a `code → message` map; map `errors[]` to fields if present |
 | 422 | `@Valid` failure with `errors[]` | Map `errors[].field` onto form fields (`setError`) |
@@ -165,7 +165,7 @@ Errors are **not** enveloped. They use an RFC 7807-style body:
 
 | Type | Wire format | Frontend handling |
 |------|-------------|-------------------|
-| `LocalDateTime` | `"2026-12-04T10:15:30Z"` — always UTC with `Z` (exception: date strings *inside* dashboard widgets are pre-formatted without `Z`; treat them as UTC) | Parse as an instant, display in the user's zone. Send back as ISO-8601 with `Z` or an offset (both accepted). |
+| `LocalDateTime` | `"2026-12-04T10:15:30Z"` — always UTC with `Z` | Parse as an instant, display in the user's zone. Send back as ISO-8601 with `Z` or an offset (both accepted). |
 | `LocalDate` | `"2026-12-04"` | Calendar date; no zone maths |
 | `LocalTime` | `"22:00:00"` | e.g. notification quiet hours |
 | Money (`BigDecimal`) | JSON number, e.g. `24999.00` | Format with `Intl.NumberFormat`; never sum on the client — use the backend aggregates |
@@ -190,7 +190,7 @@ Two ways to open `GET /api/v1/notifications/stream/me`:
 - **With headers** (`@microsoft/fetch-event-source`): send `Authorization: Bearer <token>`.
 - **Native `EventSource`**: call `POST /notifications/stream-ticket` → `{ticket, expiresAt}` (single use, 60 s), then `new EventSource('/api/v1/notifications/stream/me?ticket=' + ticket)`. Request a new ticket for every reconnect.
 
-Stream events: `connected` once on subscribe; `notification` with a `NotificationJobMessage` JSON payload (`jobId, eventId, eventType, entityType, entityId, recipientType, recipientId, channel, severity, title, message, payload, occurredAt, createdAt` — note `jobId`, not `id`, and no `status`; inbox list items use `NotificationJobResponse`); a `:heartbeat` comment every 25 s (ignored by EventSource listeners). On `notification`, invalidate the unread-count and list queries and toast severity ≥ `WARN`. Reconnect with backoff, and fall back to polling `GET /notifications/me/unread-count` every 60 s after three failures.
+Stream events: `connected` once on subscribe; `notification` with a `NotificationJobMessage` JSON payload (`id` = `jobId`, `eventId, eventType, entityType, entityId, recipientType, recipientId, channel, severity, title, message, payload, occurredAt, createdAt`; no `status`; inbox list items use `NotificationJobResponse`); a `:heartbeat` comment every 25 s (ignored by EventSource listeners). On `notification`, invalidate the unread-count and list queries and toast severity ≥ `WARN`. Reconnect with backoff, and fall back to polling `GET /notifications/me/unread-count` every 60 s after three failures.
 
 Inbox endpoints (all derive the recipient from the token): `GET /notifications/me` (paged), `/me/unread-count`, `/me/stats`, `PUT /me/read-all`, `PUT /notifications/{id}/read`. Preferences: `GET/PUT /notifications/preferences/me`.
 
@@ -354,7 +354,7 @@ UI rules: email is unique. Delete is blocked by open inquiries or active reserva
 | Delete | `DELETE /inquiries/{id}` | SA, AD |
 | Statistics | `GET /inquiries/statistics` → `{totalInquiries, statusCounts}` | SA, AD, SL, SM |
 
-UI rules: exactly one vehicle (car **or** motorcycle). Client must be ACTIVE. `RESPONDED` requires response text. Convert needs the vehicle AVAILABLE and deposit > 0 (car inquiries only for now — see Appendix C); on success, navigate to the new reservation. Batch-score the visible page after it loads; hide the score column when `aiAvailable=false`.
+UI rules: exactly one vehicle (car **or** motorcycle). Client must be ACTIVE. `RESPONDED` requires response text. Convert needs the vehicle AVAILABLE and deposit > 0 (works for cars and motorcycles); on success, navigate to the new reservation. Batch-score the visible page after it loads; hide the score column when `aiAvailable=false`.
 
 Acceptance: a SALES user creates a lead, sees its score, responds, converts it to a reservation, and the vehicle shows `RESERVED`.
 
@@ -472,7 +472,7 @@ Built late on purpose: every widget deep-links into modules that now exist.
 | Finance | `GET /dashboard/finance` | FI, AD, SA |
 | Store manager | `GET /dashboard/store-manager` | SM, AD, SA |
 
-UI rules: each widget is an independent card with its own loading and error state. Dashboards are cached server-side for 5 min, so show "updated x min ago" and a refresh button. Dashboards are not filtered by data scope yet (Appendix C); do not try to filter on the client. AD/SA get a switcher for the other dashboards.
+UI rules: each widget is an independent card with its own loading and error state. Dashboards are cached server-side for up to 5 min and cleared after any write, so show "updated x min ago" and a refresh button. Dashboards are not filtered by data scope yet (Appendix C); do not try to filter on the client. AD/SA get a switcher for the other dashboards.
 
 ---
 
@@ -1230,11 +1230,8 @@ Plan around these until they are fixed on the backend:
 | Token revocation | Deactivated employees and password changes do not invalidate existing tokens (up to 24 h) | None needed in UI; show `ACCOUNT_INACTIVE` on next login |
 | Inspection queue | `/car-inspections/requiring-inspection` always returns an empty page | Show the list of latest inspections instead |
 | Event reminders | Sent to managers (SM/AD/SA), not to event attendees | Attendees rely on the calendar view |
-| Motorcycle reservations & sales | `ReservationService.createReservation` and `SaleService.createSale` only resolve `carId`, so creating a reservation or sale for a motorcycle — directly or via inquiry/reservation conversion — fails with 400 | Hide reserve / convert / sell actions for motorcycles until fixed |
-| Data scopes & ACLs | Stored, manageable and returned in `/auth/me`, but no service applies them to queries yet; enforcement is role-based (`@PreAuthorize`) only. `hasAuthority` ignores custom employee permissions. | Build the admin screens, but don't present scopes as restricting what users see |
-| Mark as read | `PUT /notifications/{id}/read` on someone else's notification returns 409 `NOT_NOTIFICATION_RECIPIENT`, not 403 | Only call it for items from `/notifications/me` |
-| Dashboard dates | Date fields inside dashboard widgets are strings without `Z` | Parse them as UTC |
-| Dashboard `/me` caching | `GET /dashboard/me` bypasses the 5-min cache (role endpoints are cached) | None; expect slightly slower loads |
+| Data scope coverage | LOCATION scope is enforced for cars, motorcycles and storage-location detail/vehicle lists, ASSIGNMENT scope for inquiries and tasks (403 `DATA_SCOPE_DENIED` outside it). Statistics and aggregates, dashboards, clients, sales, reservations, finance and inspections are **not** scoped; DEPARTMENT scope has no consumer | Build the admin screens; do not promise a scoped user that dashboards or totals are filtered |
+| Record ACLs | A grant extends `GET`/`PUT /{id}` for cars, clients, inquiries, reservations, sales and transactions (and overrides the data scope for cars and inquiries); not applied to lists; delete stays role-only | Show an ACL tab only on those six record types |
 | Car status endpoint | `PUT /cars/{id}/status` only blocks SOLD changes and MAINTENANCE→RESERVED; AVAILABLE⇄RESERVED is accepted | Offer only the statuses in `allowedActions` |
 
 *Keep this plan in sync with `docs/IMPLEMENTATION_STATUS.md`. Regenerate Appendix B when controllers change.*

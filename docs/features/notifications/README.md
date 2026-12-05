@@ -702,7 +702,7 @@ Access shorthand: **Auth** = any authenticated employee; **Self/Admin** = the pa
 | `POST` | `/api/v1/notifications/stream-ticket` | Auth | Issue a single-use SSE ticket → `{ ticket, expiresAt }` |
 | `GET` | `/api/v1/notifications/stream/me` | Auth (Bearer header or `?ticket=`) | SSE stream — real-time push (`text/event-stream`) |
 | `GET` | `/api/v1/notifications/{id}` | Recipient or admin | Get notification by ID |
-| `PUT` | `/api/v1/notifications/{id}/read` | Recipient or admin | Mark as read (checked in the service: non-recipient → 409 `NOT_NOTIFICATION_RECIPIENT`) |
+| `PUT` | `/api/v1/notifications/{id}/read` | Recipient or admin | Mark as read (checked in the service: non-recipient → 403 `NOT_NOTIFICATION_RECIPIENT`; admins unaffected) |
 
 ### Notifications — by recipient / admin tooling
 
@@ -761,7 +761,7 @@ Stream contents:
 | Item | Format | When |
 |------|--------|------|
 | `event: connected` | `data: {"recipient":"EMPLOYEE:42"}` | Once, immediately after subscribing |
-| `event: notification` | `data:` JSON of the notification message (`jobId`, `eventId`, `eventType`, `entityType`, `entityId`, `recipientType`, `recipientId`, `channel`, `severity`, `title`, `message`, `payload`, `occurredAt`, `createdAt`) | Per delivered notification |
+| `event: notification` | `data:` JSON of the notification message (`id` — equal to `jobId`, so it can be treated like a `NotificationJobResponse` id — `jobId`, `eventId`, `eventType`, `entityType`, `entityId`, `recipientType`, `recipientId`, `channel`, `severity`, `title`, `message`, `payload`, `occurredAt`, `createdAt`; there is no `status` field) | Per delivered notification |
 | `:heartbeat` | SSE comment line | Every 25 s (`notification.sse.heartbeat-interval-ms`) to keep proxies from closing the connection; dead emitters are removed |
 
 ```javascript

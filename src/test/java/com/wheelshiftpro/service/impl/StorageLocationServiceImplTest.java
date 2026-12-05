@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
 import com.wheelshiftpro.dto.request.StorageLocationRequest;
 import com.wheelshiftpro.dto.response.StorageLocationResponse;
 import com.wheelshiftpro.entity.Employee;
@@ -45,6 +46,9 @@ class StorageLocationServiceImplTest {
     @Mock StorageLocationMapper storageLocationMapper;
     @Mock EmployeeRepository employeeRepository;
     @Mock AuditService auditService;
+
+    @Mock
+    private DataScopeFilter dataScopeFilter;
 
     @InjectMocks
     StorageLocationServiceImpl storageLocationService;

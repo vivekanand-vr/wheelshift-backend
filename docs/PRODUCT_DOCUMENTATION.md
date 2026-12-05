@@ -1,7 +1,7 @@
 ﻿# WheelShift Pro — Product Documentation
 
 **Version:** 1.4.0
-**Last Updated:** December 4, 2026
+**Last Updated:** December 5, 2026
 **Status:** Production Ready
 
 ---
@@ -209,7 +209,7 @@ Capture and track every customer inquiry from first contact to sale.
 
 Hold vehicles for interested customers with deposit management.
 
-- Create reservations with expiry dates
+- Create reservations for a car **or** a motorcycle (exactly one) with expiry dates
 - Record deposit amount and payment status
 - Statuses: Pending, Confirmed, Expired, Cancelled — new reservations start Confirmed; active reservations can be cancelled or expire
 - Background scheduler (every 5 minutes) automatically detects and expires overdue reservations and releases the vehicle
@@ -224,7 +224,7 @@ Record and manage every completed vehicle sale.
 
 - Record sale price, payment method, and handling employee
 - Automatic commission calculation based on a configurable rate
-- Vehicle status automatically moves to SOLD
+- Sell a car or a motorcycle (exactly one per sale); vehicle status automatically moves to SOLD and the sale is posted to the ledger against that vehicle
 - Client purchase count automatically updated on sale
 - Attach sale documents (invoice, receipt, agreement)
 - Date-range filtering and sales analytics
@@ -338,13 +338,15 @@ Layered access control that ensures each person sees and does only what they sho
 - Custom per-employee permissions for exceptional cases (independent of roles)
 
 **Data Scopes** — Control what data each employee can see:
-- **Location Scope** — Restrict visibility to specific storage locations
-- **Department Scope** — Filter to department-relevant records
-- **Assignment Scope** — Show only records personally assigned to the employee
+- **Location Scope** — Restrict cars, motorcycles and storage locations to specific storage locations (access outside the scope is denied with `403 DATA_SCOPE_DENIED`)
+- **Department Scope** — Stored and manageable, but not yet applied to any business query
+- **Assignment Scope** — Show only inquiries and tasks personally assigned to the employee
+- Not scoped: dashboards, statistics, clients, sales, reservations, financial data and inspections show company-wide data
 
 **Resource-Level ACLs** — Per-record access control for sensitive data:
 - Override role permissions for an individual car, client, inquiry, or sale
-- Grant READ, WRITE, or ADMIN access per record per employee or role
+- Grant READ, WRITE, or ADMIN access per record per employee or role; a grant is honoured when reading (`GET /{id}`) or updating (`PUT /{id}`) the record, while delete stays role-only
+- Applies to cars, clients, inquiries, reservations, sales and financial transactions (not motorcycles or tasks)
 
 📖 See [RBAC guide](rbac/README.md) for full details.
 
@@ -397,7 +399,7 @@ All dashboards support date-range filtering and are cached for fast load times. 
 A caching layer powered by Redis keeps the platform fast as data grows.
 
 - Dashboards are cached (`@Cacheable`) with per-region TTLs; further cache regions are configured for inventory and reference data
-- Cache is automatically invalidated when related data changes
+- Dashboards are automatically refreshed after any write (the 5-minute TTL is only a fallback); the other configured regions are not yet populated
 - Significantly faster page loads for read-heavy views
 - Supports Redis Cluster for high-availability deployments
 
@@ -432,8 +434,8 @@ Wrong email and wrong password produce the same error (no account enumeration). 
 Access is evaluated in order, and denied if no rule grants it:
 
 1. **Super Admin override** — always granted full access
-2. **Resource ACL** — explicit per-record access rules
-3. **Data scope** — location / department / assignment filters
+2. **Resource ACL** — explicit per-record grants, ORed onto the role check for reading and updating a record by id; a READ grant also lets a scoped employee see a car or inquiry outside their data scope
+3. **Data scope** — location / assignment filters on vehicles, storage locations, inquiries and tasks (department scope is not yet consumed)
 4. **Role permissions** — role-based permission evaluation
 5. **Default deny** — access denied if no rule matches
 
@@ -506,7 +508,7 @@ The database has **30+ tables** managed through Flyway versioned migrations (V1�
 All endpoints are under `/api/v1/` and require a `Authorization: Bearer <token>` header (except `/auth/login`, signed file links `/files/public/{fileId}`, and the ticket-authenticated SSE stream).
 
 **Contract at a glance:**
-- Every JSON response uses the envelope `{ success, message, data, timestamp }`; deletes and actions return `200` with `data: null`. Errors use a separate RFC-7807-style body (`type, title, status, detail, instance, code, timestamp, errors[]`) — `400` bad input, `401` not signed in, `403` forbidden / inactive account, `404` not found, `409` business rule, `422` validation.
+- Every JSON response uses the envelope `{ success, message, data, timestamp }`; deletes and actions return `200` with `data: null`. Errors use a separate RFC-7807-style body (`type, title, status, detail, instance, code, timestamp, errors[]`) — `400` bad input, `401` not signed in (`AUTHENTICATION_REQUIRED`, `TOKEN_EXPIRED` or `INVALID_TOKEN`), `403` forbidden / inactive account, `404` not found, `409` business rule, `422` validation.
 - Lists accept `page` (0-based), `size` (max 100) and `sort=field,asc|desc`, and return `PageResponse`.
 - Date-times are UTC ISO-8601 with `Z` (`2026-12-04T10:15:30Z`).
 - Actions (status change, move, assign, deposit, conversions) take a JSON body, e.g. `PUT /cars/{id}/status {"status":"MAINTENANCE"}`.
@@ -608,5 +610,5 @@ Interactive API documentation: `http://localhost:8080/swagger-ui.html` (OpenAPI 
 ---
 
 **Document Version:** 1.4.0
-**Last Updated:** December 4, 2026
+**Last Updated:** December 5, 2026
 **Next Review:** March 2027

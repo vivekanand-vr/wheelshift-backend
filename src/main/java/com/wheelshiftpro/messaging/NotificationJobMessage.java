@@ -1,5 +1,7 @@
 package com.wheelshiftpro.messaging;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.wheelshiftpro.enums.RecipientType;
 import com.wheelshiftpro.enums.notifications.NotificationChannel;
 import com.wheelshiftpro.enums.notifications.NotificationEventType;
@@ -21,6 +23,9 @@ import java.util.Map;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
+// "id" is an output-only alias of jobId so SSE clients can treat the pushed payload like a
+// NotificationJobResponse (Kafka consumers ignore it when reading the message back).
+@JsonIgnoreProperties(value = {"id"}, allowGetters = true)
 public class NotificationJobMessage implements Serializable {
 
     private Long jobId;
@@ -45,4 +50,10 @@ public class NotificationJobMessage implements Serializable {
 
     private LocalDateTime occurredAt;
     private LocalDateTime createdAt;
+
+    /** Same value as {@link #jobId}; serialized as {@code id}. */
+    @JsonProperty("id")
+    public Long getId() {
+        return jobId;
+    }
 }

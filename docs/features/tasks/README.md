@@ -272,8 +272,8 @@ Display task metrics (SUPER_ADMIN, ADMIN, STORE_MANAGER only)
 | Code | Description | Example |
 |------|-------------|---------|
 | 400 | Bad Request | Missing `status`/`employeeId` on action endpoints, invalid enum value or malformed JSON (`MALFORMED_REQUEST`), unknown sort field (`INVALID_SORT_FIELD`) |
-| 401 | Unauthorized | Missing/expired token |
-| 403 | Forbidden | Non-manager calling assign, statistics or delete (`ACCESS_DENIED`) |
+| 401 | Unauthorized | `AUTHENTICATION_REQUIRED` (no token), `TOKEN_EXPIRED`, `INVALID_TOKEN` |
+| 403 | Forbidden | Non-manager calling assign, statistics or delete (`ACCESS_DENIED`); scoped employee touching a task assigned to someone else (`DATA_SCOPE_DENIED`) |
 | 404 | Not Found | Task ID doesn't exist, employee not found |
 | 409 | Business rule | Deleting a `DONE` task (`TASK_DONE_CANNOT_DELETE`) |
 | 422 | Validation | `@Valid` body errors (e.g. blank title) |
@@ -460,7 +460,7 @@ All responses use standard wrapper:
 - **Authentication** - Required for all endpoints
 - **Read / create / update / status change** - Any authenticated employee (`isAuthenticated()`)
 - **Assign, statistics, delete** - `SUPER_ADMIN`, `ADMIN`, `STORE_MANAGER` only (`@PreAuthorize`); others get 403
-- **Visibility** - All authenticated employees can read all tasks; data scopes are not applied to task queries
+- **Visibility** - Employees without an `ASSIGNMENT` data scope can read all tasks. An employee with an `ASSIGNMENT` scope (any `INCLUDE` entry, conventionally `OWN`) only sees tasks assigned to them: list, search, by employee / status / priority, overdue, board, statistics and by-id are limited accordingly, and update / delete / status change / assign of other people's tasks is denied with `403 DATA_SCOPE_DENIED`. `SUPER_ADMIN` and internal calls (schedulers) are never restricted. Tasks are not an ACL resource type, so there is no per-record exception
 - **Status transitions** - Assignee/manager rules are advertised via `allowedActions` only (not enforced server-side — known gap)
 
 ## Performance Optimization
