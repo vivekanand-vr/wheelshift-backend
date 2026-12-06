@@ -18,6 +18,8 @@ import com.wheelshiftpro.enums.rbac.ScopeEffect;
 import com.wheelshiftpro.enums.rbac.ScopeType;
 import com.wheelshiftpro.exception.AccountInactiveException;
 import com.wheelshiftpro.exception.SessionExpiredException;
+import com.wheelshiftpro.exception.TooManyLoginAttemptsException;
+import com.wheelshiftpro.service.LoginAttemptService;
 import com.wheelshiftpro.security.JwtTokenProvider;
 import com.wheelshiftpro.service.EmployeeService;
 import com.wheelshiftpro.service.rbac.DataScopeService;
@@ -46,6 +48,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -56,6 +59,7 @@ class AuthServiceImplTest {
     private static final String EMAIL = "priya@wheelshift.com";
     private static final String PASSWORD = "secret";
     private static final String TOKEN = "jwt-token";
+    private static final String IP = "203.0.113.7";
 
     @Mock AuthenticationManager authenticationManager;
     @Mock JwtTokenProvider jwtTokenProvider;
@@ -65,6 +69,7 @@ class AuthServiceImplTest {
     @Mock PasswordEncoder passwordEncoder;
     @Mock EmployeeRepository employeeRepository;
     @Mock AuditService auditService;
+    @Mock LoginAttemptService loginAttemptService;
 
     @InjectMocks AuthServiceImpl authService;
 
@@ -107,7 +112,7 @@ class AuthServiceImplTest {
                     .thenReturn(Set.of("inquiries:read", "reports:export")); // reports:export = custom permission
             when(dataScopeService.getScopesByEmployeeId(12L)).thenReturn(Set.of(scope));
 
-            AuthResponse response = authService.login(request());
+            AuthResponse response = authService.login(request(), IP);
 
             assertThat(response.getAccessToken()).isEqualTo(TOKEN);
             assertThat(response.getTokenType()).isEqualTo("Bearer");
@@ -118,6 +123,9 @@ class AuthServiceImplTest {
             assertThat(response.getPermissions()).containsExactlyInAnyOrder("inquiries:read", "reports:export");
             assertThat(response.getDataScopes()).containsExactly(scope);
             assertThat(response.getTokenExpiresAt()).isEqualTo(expiry.toInstant());
+            verify(loginAttemptService).checkAllowed(EMAIL, IP);
+            verify(loginAttemptService).recordSuccess(EMAIL);
+            verify(loginAttemptService, never()).recordFailure(any(), any());
         }
 
         @Test
@@ -125,10 +133,25 @@ class AuthServiceImplTest {
         void badCredentials() {
             when(authenticationManager.authenticate(any())).thenThrow(new BadCredentialsException("Bad credentials"));
 
-            assertThatThrownBy(() -> authService.login(request()))
+            assertThatThrownBy(() -> authService.login(request(), IP))
                     .isInstanceOf(BadCredentialsException.class)
                     .hasMessage(AuthServiceImpl.INVALID_CREDENTIALS);
             verify(jwtTokenProvider, never()).generateToken(any());
+            verify(loginAttemptService).recordFailure(EMAIL, IP);
+            verify(loginAttemptService, never()).recordSuccess(any());
+        }
+
+        @Test
+        @DisplayName("rate limit reached → TooManyLoginAttemptsException before the password is checked")
+        void throttled() {
+            doThrow(new TooManyLoginAttemptsException("slow down", 120))
+                    .when(loginAttemptService).checkAllowed(EMAIL, IP);
+
+            assertThatThrownBy(() -> authService.login(request(), IP))
+                    .isInstanceOf(TooManyLoginAttemptsException.class)
+                    .hasFieldOrPropertyWithValue("retryAfterSeconds", 120L);
+            verify(authenticationManager, never()).authenticate(any());
+            verify(loginAttemptService, never()).recordFailure(any(), any());
         }
 
         @Test
@@ -138,9 +161,11 @@ class AuthServiceImplTest {
             when(employeeService.findByEmail(EMAIL)).thenReturn(Optional.of(employee(EmployeeStatus.SUSPENDED)));
             when(passwordEncoder.matches(PASSWORD, "hashed")).thenReturn(true);
 
-            assertThatThrownBy(() -> authService.login(request()))
+            assertThatThrownBy(() -> authService.login(request(), IP))
                     .isInstanceOf(AccountInactiveException.class)
                     .hasMessageContaining("suspended");
+            // the password was right: not counted as a guessing attempt
+            verify(loginAttemptService, never()).recordFailure(any(), any());
         }
 
         @Test
@@ -150,9 +175,10 @@ class AuthServiceImplTest {
             when(employeeService.findByEmail(EMAIL)).thenReturn(Optional.of(employee(EmployeeStatus.INACTIVE)));
             when(passwordEncoder.matches(PASSWORD, "hashed")).thenReturn(false);
 
-            assertThatThrownBy(() -> authService.login(request()))
+            assertThatThrownBy(() -> authService.login(request(), IP))
                     .isInstanceOf(BadCredentialsException.class)
                     .hasMessage(AuthServiceImpl.INVALID_CREDENTIALS);
+            verify(loginAttemptService).recordFailure(EMAIL, IP);
         }
     }
 
@@ -226,6 +252,19 @@ class AuthServiceImplTest {
         }
 
         @Test
+        @DisplayName("rejected change → token version unchanged (sessions keep working)")
+        void rejectedKeepsTokens() {
+            Employee emp = employee(EmployeeStatus.ACTIVE);
+            when(employeeRepository.findById(12L)).thenReturn(Optional.of(emp));
+            when(passwordEncoder.matches("nope", "hashed")).thenReturn(false);
+
+            assertThatThrownBy(() -> authService.changePassword(12L, ChangePasswordRequest.builder()
+                    .currentPassword("nope").newPassword("new-secret-1").build()))
+                    .isInstanceOf(BusinessException.class);
+            assertThat(emp.getTokenVersion()).isZero();
+        }
+
+        @Test
         @DisplayName("new password equal to current → PASSWORD_UNCHANGED")
         void unchanged() {
             when(employeeRepository.findById(12L)).thenReturn(Optional.of(employee(EmployeeStatus.ACTIVE)));
@@ -260,19 +299,6 @@ class AuthServiceImplTest {
     @Nested
     @DisplayName("updateProfile")
     class UpdateProfile {
-
-        @Test
-        @DisplayName("rejected change → token version unchanged (sessions keep working)")
-        void rejectedKeepsTokens() {
-            Employee emp = employee(EmployeeStatus.ACTIVE);
-            when(employeeRepository.findById(12L)).thenReturn(Optional.of(emp));
-            when(passwordEncoder.matches("nope", "hashed")).thenReturn(false);
-
-            assertThatThrownBy(() -> authService.changePassword(12L, ChangePasswordRequest.builder()
-                    .currentPassword("nope").newPassword("new-secret-1").build()))
-                    .isInstanceOf(BusinessException.class);
-            assertThat(emp.getTokenVersion()).isZero();
-        }
 
         @Test
         @DisplayName("updates name/phone/image only and returns the refreshed session")

@@ -11,6 +11,7 @@ import com.wheelshiftpro.security.EmployeeUserDetails;
 import com.wheelshiftpro.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,6 +30,8 @@ import org.springframework.web.bind.annotation.*;
  * <ul>
  *   <li>401 {@code AUTHENTICATION_FAILED} — unknown email or wrong password (same message for both)</li>
  *   <li>403 {@code ACCOUNT_INACTIVE} — valid credentials, but the account is INACTIVE / SUSPENDED</li>
+ *   <li>429 {@code TOO_MANY_LOGIN_ATTEMPTS} — too many attempts from the IP or failures for the email
+ *       ({@code Retry-After} header gives the seconds to wait)</li>
  *   <li>401 {@code SESSION_EXPIRED} — {@code /me} called without a valid token</li>
  * </ul>
  */
@@ -46,8 +49,10 @@ public class AuthController {
     @PostMapping("/login")
     @Operation(summary = "Login",
                description = "Authenticate an employee and return a JWT with profile, roles, effective permissions, data scopes and token expiry")
-    public ResponseEntity<ApiResponse<AuthResponse>> login(@Valid @RequestBody LoginRequest request) {
-        AuthResponse response = authService.login(request);
+    public ResponseEntity<ApiResponse<AuthResponse>> login(@Valid @RequestBody LoginRequest request,
+                                                           HttpServletRequest httpRequest) {
+        // getRemoteAddr is the real client when server.forward-headers-strategy trusts the proxy (see prod profile)
+        AuthResponse response = authService.login(request, httpRequest.getRemoteAddr());
         return ResponseEntity.ok(ApiResponse.success("Login successful", response));
     }
 

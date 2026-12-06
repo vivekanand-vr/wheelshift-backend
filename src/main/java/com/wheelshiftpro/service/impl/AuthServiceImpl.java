@@ -18,6 +18,7 @@ import com.wheelshiftpro.exception.SessionExpiredException;
 import com.wheelshiftpro.security.JwtTokenProvider;
 import com.wheelshiftpro.service.AuthService;
 import com.wheelshiftpro.service.EmployeeService;
+import com.wheelshiftpro.service.LoginAttemptService;
 import com.wheelshiftpro.service.rbac.DataScopeService;
 import com.wheelshiftpro.service.rbac.PermissionService;
 import lombok.RequiredArgsConstructor;
@@ -57,11 +58,13 @@ public class AuthServiceImpl implements AuthService {
     private final PasswordEncoder passwordEncoder;
     private final EmployeeRepository employeeRepository;
     private final AuditService auditService;
+    private final LoginAttemptService loginAttemptService;
 
     @Override
     @Transactional(readOnly = true)
-    public AuthResponse login(LoginRequest request) {
+    public AuthResponse login(LoginRequest request, String clientIp) {
         String email = request.getEmail();
+        loginAttemptService.checkAllowed(email, clientIp);
         Authentication authentication;
         try {
             authentication = authenticationManager.authenticate(
@@ -80,11 +83,14 @@ public class AuthServiceImpl implements AuthService {
                         + employee.getStatus().name().toLowerCase()
                         + ". Please contact your administrator.");
             }
+            loginAttemptService.recordFailure(email, clientIp);
             throw new BadCredentialsException(INVALID_CREDENTIALS);
         } catch (AuthenticationException e) {
             log.warn("Login failed: {}", e.getClass().getSimpleName());
+            loginAttemptService.recordFailure(email, clientIp);
             throw new BadCredentialsException(INVALID_CREDENTIALS);
         }
+        loginAttemptService.recordSuccess(email);
 
         String jwt = jwtTokenProvider.generateToken(authentication);
         Employee employee = employeeService.findByEmail(email)

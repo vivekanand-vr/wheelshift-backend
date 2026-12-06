@@ -15,8 +15,12 @@ public interface AuthService {
      *         when the email is unknown or the password is wrong (same error for both)
      * @throws com.wheelshiftpro.exception.AccountInactiveException
      *         when the credentials are valid but the account is not ACTIVE
+     * @throws com.wheelshiftpro.exception.TooManyLoginAttemptsException
+     *         when the client IP or the email has made too many attempts (see {@link LoginAttemptService})
+     *
+     * @param clientIp the caller's IP address, for rate limiting (may be null)
      */
-    AuthResponse login(LoginRequest request);
+    AuthResponse login(LoginRequest request, String clientIp);
 
     /**
      * Builds the session context for the authenticated employee: profile, roles,

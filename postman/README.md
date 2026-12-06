@@ -53,6 +53,11 @@ The plain password `admin123` comes from the comments in `V2__Seed_Data.sql` and
 ("Password for all users: 'admin123'"). The collections never change a seeded user's password. The password-change
 scenario in 01 - Auth uses an employee it creates and then deletes.
 
+**Run the API with the `dev` profile.** The demo accounts above are disabled at startup in every other profile
+(`DemoAccountsFlywayCallback`), and the `dev` profile also raises the login rate limit per IP so that a full run
+(about 40 logins in a few minutes, all from one address) is not answered with `429 TOO_MANY_LOGIN_ATTEMPTS`.
+A password change revokes the employee's older tokens: 01 - Auth checks that the old token then gets 401.
+
 The environment variables are `email_<ROLE>` and `password_<ROLE>`. `employeeId_<ROLE>` starts at the seeded id and is
 overwritten with the real id from every login response.
 

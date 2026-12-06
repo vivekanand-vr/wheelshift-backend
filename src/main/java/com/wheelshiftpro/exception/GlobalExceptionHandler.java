@@ -668,6 +668,29 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Handle login throttling (429 Too Many Requests) with a {@code Retry-After} header.
+     */
+    @ExceptionHandler(TooManyLoginAttemptsException.class)
+    public ResponseEntity<ErrorResponse> handleTooManyLoginAttemptsException(
+            TooManyLoginAttemptsException ex,
+            HttpServletRequest request) {
+
+        ErrorResponse errorResponse = ErrorResponse.builder()
+                .type("about:blank")
+                .title("Too Many Login Attempts")
+                .status(HttpStatus.TOO_MANY_REQUESTS.value())
+                .detail(ex.getMessage())
+                .instance(request.getRequestURI())
+                .code("TOO_MANY_LOGIN_ATTEMPTS")
+                .timestamp(LocalDateTime.now())
+                .build();
+
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(org.springframework.http.HttpHeaders.RETRY_AFTER, Long.toString(ex.getRetryAfterSeconds()))
+                .body(errorResponse);
+    }
+
+    /**
      * Handle IllegalArgumentException — bad input or business rule violation.
      * Returns 400 Bad Request (not 500 — this is a client-side error).
      */

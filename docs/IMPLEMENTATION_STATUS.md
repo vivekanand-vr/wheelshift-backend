@@ -1,6 +1,6 @@
 # WheelShift Pro — Implementation & Test Status
 
-**Last Updated:** December 5, 2026 (permission-based RBAC: permission catalog and role matrix in code, every endpoint gated by a permission, custom grants enforced, escalation guards; earlier: data scopes in every module, repeat reservations (V27), sale delete with its own ledger row, motorcycle flows, data-scope/ACL enforcement, cache eviction; API contract hardening merged in PR #15)  
+**Last Updated:** December 6, 2026 (security fixes: token revocation (V28), demo accounts disabled outside dev, login rate limiting, SVG/active-content uploads refused, remaining data-scope read paths; earlier: permission-based RBAC: permission catalog and role matrix in code, every endpoint gated by a permission, custom grants enforced, escalation guards; earlier: data scopes in every module, repeat reservations (V27), sale delete with its own ledger row, motorcycle flows, data-scope/ACL enforcement, cache eviction; API contract hardening merged in PR #15)  
 **Spec Reference:** [`BUSINESS_LOGIC.md`](./BUSINESS_LOGIC.md)
 
 Track progress for every business logic operation defined in the spec.  
@@ -211,6 +211,7 @@ Merged in PR #15 (`fix/api-contract-g01-g21`); later rows (motorcycle flows, dat
 |------|:------:|-------|:-----:|
 | Method security on every controller | ✅ | Every controller method is gated by a catalog permission (`hasAuthority`), or is a listed self-service/public endpoint; role access identical to the former `hasAnyRole` lists | ✅ `EndpointAccessMatrixTest` (baseline `src/test/resources/rbac/endpoint-roles-baseline.csv`) |
 | Login hardening | ✅ | Generic 401 `AUTHENTICATION_FAILED`; 403 `ACCOUNT_INACTIVE` only with a correct password; `AuthService` | ✅ `AuthServiceImplTest` |
+| Login rate limiting | ✅ | Redis counters shared by all instances: 20 attempts/min per client IP, 5 failures/15 min per email (configurable `auth.login.rate-limit.*`); 429 `TOO_MANY_LOGIN_ATTEMPTS` + `Retry-After`; success resets the email count; `LOGIN_LOCKOUT` audit `HIGH`; fails open when Redis is down; prod uses `server.forward-headers-strategy=native` for the real client IP | ✅ `LoginAttemptServiceImplTest`, `AuthServiceImplTest` |
 | Token revocation | ✅ | `employees.token_version` (V28) in a `ver` claim; the filter refuses non-ACTIVE accounts (401 `ACCOUNT_DISABLED`) and stale versions (401 `TOKEN_REVOKED`); version incremented on own/admin password change, deactivation and `POST /auth/logout-all`; `PUT /auth/me/password` returns a fresh token | ✅ `JwtAuthenticationFilterTest`, `AuthServiceImplTest`, `EmployeeServiceImplTest` |
 | Production start-up safety | ✅ | Demo accounts (V2/V7/V8, `admin123`) disabled at startup outside `dev` (`DemoAccountsFlywayCallback`); first SUPER_ADMIN from `BOOTSTRAP_ADMIN_EMAIL`/`_PASSWORD` (`BootstrapAdminInitializer`); `spring.flyway.clean-disabled=true` except the test profile (also in the Maven plugin); startup fails with the default JWT secret outside dev/test or a secret under 32 bytes (`JwtSecretGuard`) | ✅ `ProductionSafetyTest` |
 | Session context | ✅ | Effective permissions (role + custom), position, status, dataScopes, tokenExpiresAt | ✅ |

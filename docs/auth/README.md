@@ -26,7 +26,8 @@ sequenceDiagram
     participant JwtAuthenticationFilter
 
     Client->>AuthController: POST /api/v1/auth/login
-    AuthController->>AuthService: login(request)
+    AuthController->>AuthService: login(request, clientIp)
+    AuthService->>AuthService: rate limit check (429 TOO_MANY_LOGIN_ATTEMPTS)
     AuthService->>AuthenticationManager: authenticate(email, password)
     AuthenticationManager-->>AuthService: Authentication (or 401 / 403 ACCOUNT_INACTIVE)
     AuthService->>JwtTokenProvider: generateToken(authentication)
@@ -117,6 +118,7 @@ The ticket is accepted **only** on `GET /api/v1/notifications/stream/me` and onl
   - `401 AUTHENTICATION_FAILED` - "Invalid email or password." Returned for both an unknown email and a wrong password, so account existence cannot be probed.
   - `403 ACCOUNT_INACTIVE` - Credentials are correct but the account status is `INACTIVE` or `SUSPENDED` (with a wrong password an inactive account also gets the generic 401).
   - `422` - Validation error (missing/invalid email, missing password).
+  - `429 TOO_MANY_LOGIN_ATTEMPTS` - Too many attempts from the client's IP address, or too many failed attempts for the email. The `Retry-After` header gives the seconds to wait. See [Login rate limiting](#login-rate-limiting).
 
 ### Get Current User
 - **URL**: `GET /api/v1/auth/me`
@@ -285,6 +287,19 @@ The system uses JWT tokens with the following configuration:
 
 Tokens issued before V28 have no `ver` claim and count as version 0, so they keep working until the first revocation. Role, permission and data-scope changes need no revocation: authorities are rebuilt on every request.
 
+### Login rate limiting
+
+`POST /auth/login` is throttled by `LoginAttemptServiceImpl` with Redis counters shared by every instance:
+
+| Limit | Default | Property |
+|-------|---------|----------|
+| Attempts per client IP (successful or not) | 20 per 60 s | `auth.login.rate-limit.ip.max-attempts`, `...ip.window-seconds` |
+| Failed attempts per email | 5 per 15 min | `auth.login.rate-limit.email.max-failures`, `...email.window-seconds` |
+
+Over a limit the response is `429 TOO_MANY_LOGIN_ATTEMPTS` with a `Retry-After` header; the password is not checked. A successful login resets the email's count. Reaching the email limit writes a `LOGIN_LOCKOUT` audit entry (`HIGH`). A correct password on an inactive account is not counted as a failure. Turn the limiter off with `auth.login.rate-limit.enabled=false`. If Redis is unreachable, logins are not blocked (a warning is logged).
+
+The client IP is `request.getRemoteAddr()`. Behind a load balancer, set `server.forward-headers-strategy` so that it is the real client and not the proxy: the `prod` profile uses `native` (env `FORWARD_HEADERS_STRATEGY`), which trusts `X-Forwarded-For` only from private-network addresses. Otherwise every user shares the proxy's IP limit.
+
 ## Error Handling
 
 The system provides distinct error responses for different scenarios:
@@ -353,6 +368,20 @@ Returned by login when the password is correct but the account is `INACTIVE` or 
   "detail": "Your account is suspended. Please contact your administrator.",
   "instance": "/api/v1/auth/login",
   "code": "ACCOUNT_INACTIVE",
+  "timestamp": "2026-12-04T10:30:00Z"
+}
+```
+
+### Too Many Login Attempts (429 Too Many Requests)
+Returned by login when a [rate limit](#login-rate-limiting) is reached, with header `Retry-After: <seconds>`:
+```json
+{
+  "type": "about:blank",
+  "title": "Too Many Login Attempts",
+  "status": 429,
+  "detail": "Too many failed login attempts for this account. Please try again later.",
+  "instance": "/api/v1/auth/login",
+  "code": "TOO_MANY_LOGIN_ATTEMPTS",
   "timestamp": "2026-12-04T10:30:00Z"
 }
 ```
