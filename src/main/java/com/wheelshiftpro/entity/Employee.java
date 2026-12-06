@@ -78,6 +78,13 @@ public class Employee extends BaseEntity {
     @Column(name = "last_login")
     private LocalDateTime lastLogin;
 
+    /**
+     * Copied into every access token as the {@code ver} claim; a token whose {@code ver} differs is rejected
+     * (401 {@code TOKEN_REVOKED}). Incremented through {@link #revokeTokens()}.
+     */
+    @Column(name = "token_version", nullable = false)
+    private int tokenVersion;
+
     @OneToMany(mappedBy = "assignedEmployee", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
     @Builder.Default
     private List<Inquiry> assignedInquiries = new ArrayList<>();
@@ -99,6 +106,14 @@ public class Employee extends BaseEntity {
     @OneToMany(mappedBy = "employee", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @Builder.Default
     private Set<EmployeeDataScope> dataScopes = new HashSet<>();
+
+    /**
+     * Invalidates every access token issued so far (password change, deactivation, "log out everywhere").
+     * Takes effect on the next request made with an old token.
+     */
+    public void revokeTokens() {
+        this.tokenVersion++;
+    }
 
     /**
      * Helper method to add a role to this employee

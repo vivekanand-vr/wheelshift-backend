@@ -285,6 +285,7 @@ Generated from the controllers' `@PreAuthorize` annotations by `scripts/rbac_doc
 | `PUT /auth/me/profile` | signed-in (self-service, token checked in the controller) |  | all |
 | `GET /auth/validate-session` | signed-in (self-service, token checked in the controller) |  | all |
 | `POST /auth/logout` | signed-in (self-service, token checked in the controller) |  | all |
+| `POST /auth/logout-all` | signed-in (self-service, token checked in the controller) |  | all |
 
 #### Cars
 

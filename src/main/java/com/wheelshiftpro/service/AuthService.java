@@ -28,12 +28,19 @@ public interface AuthService {
     AuthResponse getSession(String email, String accessToken);
 
     /**
-     * Changes the authenticated employee's password.
+     * Changes the authenticated employee's password and revokes every token issued before the change
+     * (on every device). Returns a new session with a fresh access token, so the caller stays signed in.
      *
      * @throws com.wheelshiftpro.exception.BusinessException {@code INVALID_CURRENT_PASSWORD} when the
      *         current password is wrong, {@code PASSWORD_UNCHANGED} when the new one equals it
      */
-    void changePassword(Long employeeId, com.wheelshiftpro.dto.request.ChangePasswordRequest request);
+    AuthResponse changePassword(Long employeeId, com.wheelshiftpro.dto.request.ChangePasswordRequest request);
+
+    /**
+     * Signs the employee out everywhere: every access token issued so far stops working (401
+     * {@code TOKEN_REVOKED}), including the one used for this call.
+     */
+    void logoutAllSessions(Long employeeId);
 
     /**
      * Updates the authenticated employee's own profile (name, phone, profile image) and returns the

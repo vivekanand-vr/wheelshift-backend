@@ -8,6 +8,8 @@ AuthController#changePassword,PUBLIC,PUT /api/v1/auth/me/password
 AuthController#updateProfile,PUBLIC,PUT /api/v1/auth/me/profile
 AuthController#validateSession,PUBLIC,GET /api/v1/auth/validate-session
 AuthController#logout,PUBLIC,POST /api/v1/auth/logout
+# Added after 6152417 (issue 001): revokes all of the caller's tokens; same URL rule as the other /auth endpoints
+AuthController#logoutAll,PUBLIC,POST /api/v1/auth/logout-all
 CarController#createCar,SUPER_ADMIN|ADMIN|STORE_MANAGER,POST /api/v1/cars
 CarController#updateCar,SUPER_ADMIN|ADMIN|STORE_MANAGER,PUT /api/v1/cars/{id}
 CarController#getCarById,SUPER_ADMIN|ADMIN|SALES|INSPECTOR|FINANCE|STORE_MANAGER,GET /api/v1/cars/{id}

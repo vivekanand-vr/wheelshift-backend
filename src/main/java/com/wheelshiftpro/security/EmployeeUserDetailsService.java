@@ -37,7 +37,7 @@ public class EmployeeUserDetailsService implements UserDetailsService {
      * Load user by employee ID
      */
     @Transactional(readOnly = true)
-    public UserDetails loadUserById(Long id) throws UsernameNotFoundException {
+    public EmployeeUserDetails loadUserById(Long id) throws UsernameNotFoundException {
         Employee employee = employeeRepository.findById(id)
                 .orElseThrow(() -> new UsernameNotFoundException("Employee not found with ID: " + id));
 

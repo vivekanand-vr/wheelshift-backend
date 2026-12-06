@@ -37,6 +37,7 @@ sequenceDiagram
     Client->>JwtAuthenticationFilter: Request with Authorization header
     JwtAuthenticationFilter->>JwtTokenProvider: validateToken(token)
     JwtTokenProvider-->>JwtAuthenticationFilter: Token valid
+    JwtAuthenticationFilter->>JwtAuthenticationFilter: reload employee: ACTIVE? token version current?
     JwtAuthenticationFilter-->>Client: Protected resource (after @PreAuthorize)
 ```
 
@@ -153,13 +154,14 @@ The ticket is accepted **only** on `GET /api/v1/notifications/stream/me` and onl
     "newPassword": "new-password-8-to-128-chars"
   }
   ```
-- **Success Response**: `200` `ApiResponse<Void>` with message `"Password changed successfully"`.
+- **Success Response**: `200` `ApiResponse<AuthResponse>` with message `"Password changed successfully"`: the refreshed session **with a new `accessToken`**. Replace the stored token with it.
 - **Error Responses**:
   - `409 INVALID_CURRENT_PASSWORD` - Current password is incorrect
   - `409 PASSWORD_UNCHANGED` - New password equals the current password
   - `422` - `newPassword` shorter than 8 or longer than 128 characters
   - `401 SESSION_EXPIRED` - Not authenticated
-- The change is written to the audit log with level `CRITICAL`. Existing JWTs stay valid until they expire (stateless tokens are not revoked).
+- The change is written to the audit log with level `CRITICAL`.
+- **Every token issued before the change is revoked**, on every device, including the one used for this call: those requests now get `401 TOKEN_REVOKED`. See [Token revocation](#token-revocation).
 
 ### Update My Profile
 - **URL**: `PUT /api/v1/auth/me/profile`
@@ -229,6 +231,14 @@ The ticket is accepted **only** on `GET /api/v1/notifications/stream/me` and onl
     "timestamp": "2026-12-04T10:30:00Z"
   }
   ```
+- Signs out this device only (the client discards its token). Other sessions stay signed in; use `POST /auth/logout-all` to end them.
+
+### Log Out of All Sessions
+- **URL**: `POST /api/v1/auth/logout-all`
+- **Headers**: `Authorization: Bearer <jwt_token>`
+- **Success Response**: `200` `ApiResponse<Void>` with message `"Signed out of all sessions"`.
+- Revokes every access token of the employee, on every device, including the one used for this call (`401 TOKEN_REVOKED` afterwards). Log in again to continue. Audited as `LOGOUT_ALL_SESSIONS` (`HIGH`).
+- **Error Responses**: `401 SESSION_EXPIRED` - Not authenticated
 
 ## Token Management
 
@@ -243,6 +253,7 @@ The system uses JWT tokens with the following configuration:
 - **Claims**:
   - `sub`: Employee ID
   - `email`: Employee email address
+  - `ver`: The employee's token version when the token was issued (see [Token revocation](#token-revocation))
   - `iat`: Issued at timestamp
   - `exp`: Expiration timestamp
 
@@ -253,9 +264,26 @@ The system uses JWT tokens with the following configuration:
 3. **Usage**: Include in Authorization header: `Bearer <token>`
 4. **Expiration**: Token expires after 24 hours (configurable); `tokenExpiresAt` in the session tells the client when
 5. **Renewal**: Client must re-authenticate after expiration
-6. **Logout**: Client discards token (no server-side invalidation)
+6. **Logout**: Client discards token. `POST /auth/logout-all` revokes every token server-side
 
-> **Known limitation:** the filter does not re-check employee status, so a deactivated employee keeps access until their token expires, and changing a password does not revoke existing tokens. SSE ticket authentication is the exception: it rejects inactive employees.
+### Token revocation
+
+`JwtAuthenticationFilter` reloads the employee on every request and refuses a correctly signed, unexpired token when:
+
+| Situation | 401 `code` |
+|-----------|------------|
+| The account is `INACTIVE` or `SUSPENDED` | `ACCOUNT_DISABLED` |
+| The token's `ver` claim is older than the employee's `token_version` | `TOKEN_REVOKED` |
+| The employee no longer exists | `INVALID_TOKEN` |
+
+`employees.token_version` (migration V28) is incremented, which revokes every token issued before, when:
+
+- the employee changes their password (`PUT /auth/me/password`, which returns a fresh token);
+- an administrator sets a new password for the employee (`PUT /employees/{id}`);
+- the account goes from `ACTIVE` to `INACTIVE` or `SUSPENDED` (`PUT /employees/{id}/status` or `PUT /employees/{id}`), so old tokens stay dead if the account is reactivated later;
+- the employee calls `POST /auth/logout-all`.
+
+Tokens issued before V28 have no `ver` claim and count as version 0, so they keep working until the first revocation. Role, permission and data-scope changes need no revocation: authorities are rebuilt on every request.
 
 ## Error Handling
 
@@ -268,7 +296,9 @@ Returned by `CustomAuthenticationEntryPoint` when a protected endpoint is called
 |-----------|--------|
 | No token sent | `AUTHENTICATION_REQUIRED` |
 | Token expired | `TOKEN_EXPIRED` |
-| Token malformed, forged or signed with the wrong key | `INVALID_TOKEN` |
+| Token malformed, forged or signed with the wrong key, or its employee was deleted | `INVALID_TOKEN` |
+| Token revoked (password change, deactivation, logout from all sessions) | `TOKEN_REVOKED` |
+| Account is `INACTIVE` or `SUSPENDED` | `ACCOUNT_DISABLED` |
 
 Example (no token):
 ```json
@@ -283,7 +313,7 @@ Example (no token):
 }
 ```
 
-For `TOKEN_EXPIRED` the `detail` is "Your session has expired. Please log in again."; for `INVALID_TOKEN` it is "The authentication token is invalid. Please log in again."; `status`, `title` and the rest of the body are unchanged.
+For `TOKEN_EXPIRED` the `detail` is "Your session has expired. Please log in again."; for `INVALID_TOKEN` it is "The authentication token is invalid. Please log in again."; for `TOKEN_REVOKED` it is "This session has been ended (password change or sign-out from all devices). Please log in again."; for `ACCOUNT_DISABLED` it is "Your account is inactive or suspended. Please contact your administrator."; `status`, `title` and the rest of the body are unchanged. The frontend should treat all of them as "log in again".
 
 ### Authentication Failed (401 Unauthorized)
 Returned by `POST /auth/login` for an unknown email or a wrong password:
@@ -300,7 +330,7 @@ Returned by `POST /auth/login` for an unknown email or a wrong password:
 ```
 
 ### Session Expired (401 Unauthorized)
-Returned by `/auth/me`, `/auth/me/password` and `/auth/me/profile` when no authenticated employee is present:
+Returned by `/auth/me`, `/auth/me/password`, `/auth/me/profile` and `/auth/logout-all` when no authenticated employee is present:
 ```json
 {
   "type": "about:blank",
@@ -527,11 +557,16 @@ curl -X GET http://localhost:8080/api/v1/auth/me \
 curl -X GET http://localhost:8080/api/v1/auth/validate-session \
   -H "Authorization: Bearer $(cat token.txt)"
 
-# Change password
+# Change password (the old token is revoked; the response carries a new one)
 curl -X PUT http://localhost:8080/api/v1/auth/me/password \
   -H "Authorization: Bearer $(cat token.txt)" \
   -H "Content-Type: application/json" \
-  -d '{"currentPassword": "admin123", "newPassword": "new-strong-password"}'
+  -d '{"currentPassword": "admin123", "newPassword": "new-strong-password"}' \
+  | jq -r '.data.accessToken' > token.txt
+
+# Sign out of every session (all tokens revoked)
+curl -X POST http://localhost:8080/api/v1/auth/logout-all \
+  -H "Authorization: Bearer $(cat token.txt)"
 
 # Logout
 curl -X POST http://localhost:8080/api/v1/auth/logout \

@@ -189,17 +189,24 @@ class AuthServiceImplTest {
     class ChangePassword {
 
         @Test
-        @DisplayName("correct current password → new hash saved and CRITICAL audit")
+        @DisplayName("correct current password → new hash, old tokens revoked, fresh token returned, CRITICAL audit")
         void success() {
             Employee emp = employee(EmployeeStatus.ACTIVE);
             when(employeeRepository.findById(12L)).thenReturn(Optional.of(emp));
+            when(employeeRepository.save(emp)).thenReturn(emp);
             when(passwordEncoder.matches("old-secret", "hashed")).thenReturn(true);
             when(passwordEncoder.encode("new-secret-1")).thenReturn("new-hash");
+            when(jwtTokenProvider.generateTokenFromEmployeeId(12L, EMAIL, 1)).thenReturn("new-token");
+            when(permissionService.getEmployeePermissions(12L)).thenReturn(Set.of());
+            when(dataScopeService.getScopesByEmployeeId(12L)).thenReturn(Set.of());
 
-            authService.changePassword(12L, ChangePasswordRequest.builder()
+            AuthResponse response = authService.changePassword(12L, ChangePasswordRequest.builder()
                     .currentPassword("old-secret").newPassword("new-secret-1").build());
 
             assertThat(emp.getPasswordHash()).isEqualTo("new-hash");
+            assertThat(emp.getTokenVersion()).isEqualTo(1);
+            assertThat(response.getAccessToken()).isEqualTo("new-token");
+            assertThat(response.getTokenType()).isEqualTo("Bearer");
             verify(employeeRepository).save(emp);
             verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(12L), eq("PASSWORD_CHANGE"),
                     eq(AuditLevel.CRITICAL), eq(emp), anyString());
@@ -232,8 +239,40 @@ class AuthServiceImplTest {
     }
 
     @Nested
+    @DisplayName("logoutAllSessions")
+    class LogoutAllSessions {
+
+        @Test
+        @DisplayName("increments the token version and audits HIGH")
+        void revokesEveryToken() {
+            Employee emp = employee(EmployeeStatus.ACTIVE);
+            when(employeeRepository.findById(12L)).thenReturn(Optional.of(emp));
+
+            authService.logoutAllSessions(12L);
+
+            assertThat(emp.getTokenVersion()).isEqualTo(1);
+            verify(employeeRepository).save(emp);
+            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(12L), eq("LOGOUT_ALL_SESSIONS"),
+                    eq(AuditLevel.HIGH), eq(emp), anyString());
+        }
+    }
+
+    @Nested
     @DisplayName("updateProfile")
     class UpdateProfile {
+
+        @Test
+        @DisplayName("rejected change → token version unchanged (sessions keep working)")
+        void rejectedKeepsTokens() {
+            Employee emp = employee(EmployeeStatus.ACTIVE);
+            when(employeeRepository.findById(12L)).thenReturn(Optional.of(emp));
+            when(passwordEncoder.matches("nope", "hashed")).thenReturn(false);
+
+            assertThatThrownBy(() -> authService.changePassword(12L, ChangePasswordRequest.builder()
+                    .currentPassword("nope").newPassword("new-secret-1").build()))
+                    .isInstanceOf(BusinessException.class);
+            assertThat(emp.getTokenVersion()).isZero();
+        }
 
         @Test
         @DisplayName("updates name/phone/image only and returns the refreshed session")

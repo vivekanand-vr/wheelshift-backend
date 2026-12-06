@@ -105,12 +105,16 @@ public class EmployeeServiceImpl implements EmployeeService {
             throw new DuplicateResourceException("Employee", "email", request.getEmail());
         }
 
+        EmployeeStatus previousStatus = employee.getStatus();
         employeeMapper.updateEntityFromRequest(request, employee);
 
-        // Hash the password if it's being updated
+        // Hash the password if it's being updated; a new password ends the employee's existing sessions
         if (request.getPassword() != null && !request.getPassword().isEmpty()) {
             employee.setPasswordHash(passwordEncoder.encode(request.getPassword()));
-            log.debug("Password updated and hashed for employee ID: {}", id);
+            employee.revokeTokens();
+            log.debug("Password updated and hashed for employee ID: {}; existing tokens revoked", id);
+        } else if (isDeactivation(previousStatus, employee.getStatus())) {
+            employee.revokeTokens();
         }
 
         Employee updated = employeeRepository.save(employee);
@@ -246,6 +250,11 @@ public class EmployeeServiceImpl implements EmployeeService {
 
         EmployeeStatus previous = employee.getStatus();
         employee.setStatus(status);
+        if (isDeactivation(previous, status)) {
+            // Disabled accounts are already refused on every request; revoking also keeps the old
+            // tokens dead if the account is reactivated later.
+            employee.revokeTokens();
+        }
         Employee updated = employeeRepository.save(employee);
 
         auditService.log(AuditCategory.EMPLOYEE, id, "STATUS_CHANGE",
@@ -253,6 +262,11 @@ public class EmployeeServiceImpl implements EmployeeService {
                 "From " + previous + " to " + status);
         log.info("Updated employee ID: {} status to: {}", id, status);
         return employeeMapper.toResponse(updated);
+    }
+
+    /** True when an account moves from ACTIVE to INACTIVE or SUSPENDED. */
+    private static boolean isDeactivation(EmployeeStatus from, EmployeeStatus to) {
+        return from == EmployeeStatus.ACTIVE && to != null && to != EmployeeStatus.ACTIVE;
     }
 
     /**

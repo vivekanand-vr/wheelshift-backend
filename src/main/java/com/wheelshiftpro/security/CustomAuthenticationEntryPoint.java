@@ -39,6 +39,8 @@ public class CustomAuthenticationEntryPoint implements AuthenticationEntryPoint 
         String detail = switch (code) {
             case "TOKEN_EXPIRED" -> "Your session has expired. Please log in again.";
             case "INVALID_TOKEN" -> "The authentication token is invalid. Please log in again.";
+            case "TOKEN_REVOKED" -> "This session has been ended (password change or sign-out from all devices). Please log in again.";
+            case "ACCOUNT_DISABLED" -> "Your account is inactive or suspended. Please contact your administrator.";
             default -> "You must be logged in to access this resource. Please provide valid authentication credentials.";
         };
 

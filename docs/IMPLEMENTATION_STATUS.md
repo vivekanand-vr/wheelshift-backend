@@ -211,8 +211,9 @@ Merged in PR #15 (`fix/api-contract-g01-g21`); later rows (motorcycle flows, dat
 |------|:------:|-------|:-----:|
 | Method security on every controller | ✅ | Every controller method is gated by a catalog permission (`hasAuthority`), or is a listed self-service/public endpoint; role access identical to the former `hasAnyRole` lists | ✅ `EndpointAccessMatrixTest` (baseline `src/test/resources/rbac/endpoint-roles-baseline.csv`) |
 | Login hardening | ✅ | Generic 401 `AUTHENTICATION_FAILED`; 403 `ACCOUNT_INACTIVE` only with a correct password; `AuthService` | ✅ `AuthServiceImplTest` |
+| Token revocation | ✅ | `employees.token_version` (V28) in a `ver` claim; the filter refuses non-ACTIVE accounts (401 `ACCOUNT_DISABLED`) and stale versions (401 `TOKEN_REVOKED`); version incremented on own/admin password change, deactivation and `POST /auth/logout-all`; `PUT /auth/me/password` returns a fresh token | ✅ `JwtAuthenticationFilterTest`, `AuthServiceImplTest`, `EmployeeServiceImplTest` |
 | Session context | ✅ | Effective permissions (role + custom), position, status, dataScopes, tokenExpiresAt | ✅ |
-| Self-service account | ✅ | `PUT /auth/me/password`, `PUT /auth/me/profile` | ✅ |
+| Self-service account | ✅ | `PUT /auth/me/password` (revokes older tokens, returns a new one), `PUT /auth/me/profile`, `POST /auth/logout-all` | ✅ |
 | Response envelope | ✅ | `ApiResponse<T>` everywhere (auth, notifications, RBAC); deletes return 200 | ✅ |
 | Pagination & sorting | ✅ | Global `sort=field,dir` (`SortParameterFilter`, `PageRequests`), size ≤ 100, `PageResponse` everywhere, 400 `INVALID_SORT_FIELD` | ✅ `PageRequestsTest` |
 | SSE security | ✅ | `/notifications/me*`, `/stream/me`, single-use stream ticket, heartbeat, self-or-admin on by-recipient endpoints | ✅ `SseTicketServiceImplTest` |
@@ -246,7 +247,6 @@ Merged in PR #15 (`fix/api-contract-g01-g21`); later rows (motorcycle flows, dat
 | Task status transitions | ⚠️ | Not enforced server-side (BL 13.2) |
 | Car VIN search | ❌ | `GET /cars/search?vin=` ignores `vin` |
 | Ledger payment-method / by-sale queries | ❌ | `/financial-transactions/payment-method/{m}`, the search `paymentMethod` and `saleId` filters and `getTransactionsBySaleId` (`/financial-transactions/sale/{saleId}`) query attributes `FinancialTransaction` doesn't have (`paymentMethod`, `sale`), so they fail at runtime |
-| Token revocation | ❌ | Deactivation and password change don't invalidate existing JWTs (≤ 24 h) |
 | Cars requiring inspection | ❌ | `/car-inspections/requiring-inspection` returns an empty page (stub) |
 | Event reminders to attendees | ⚠️ | Reminders still go to SM/AD/SA |
 | Create-time vehicle validation | ⚠️ | `POST /cars` and `POST /motorcycles` validate only the `OnCreate` group, so VIN length, year and price rules are not checked on create |

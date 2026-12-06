@@ -13,7 +13,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.Date;
 
 /**
- * JWT Token Provider for generating and validating JWT tokens
+ * JWT Token Provider for generating and validating JWT tokens.
+ *
+ * <p>Tokens carry {@code sub} (employee ID), {@code email} and {@code ver}, the employee's token version
+ * at issue time. {@link JwtAuthenticationFilter} rejects a token whose {@code ver} no longer matches the
+ * employee's current version, which is how tokens are revoked (see {@code Employee#revokeTokens()}).
  */
 @Component
 @Slf4j
@@ -25,29 +29,29 @@ public class JwtTokenProvider {
     @Value("${jwt.expiration:86400000}") // 24 hours default
     private long jwtExpirationMs;
 
+    /** Claim holding the employee's token version. Absent in tokens issued before V28 (read as 0). */
+    static final String VERSION_CLAIM = "ver";
+
     /**
      * Generate JWT token from authentication
      */
     public String generateToken(Authentication authentication) {
         EmployeeUserDetails userPrincipal = (EmployeeUserDetails) authentication.getPrincipal();
-        Date now = new Date();
-        Date expiryDate = new Date(now.getTime() + jwtExpirationMs);
-
-        SecretKey key = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
-
-        return Jwts.builder()
-                .subject(Long.toString(userPrincipal.getId()))
-                .claim("email", userPrincipal.getEmail())
-                .issuedAt(now)
-                .expiration(expiryDate)
-                .signWith(key)
-                .compact();
+        return generateTokenFromEmployeeId(userPrincipal.getId(), userPrincipal.getEmail(),
+                userPrincipal.getTokenVersion());
     }
 
     /**
-     * Generate JWT token from employee ID
+     * Generate JWT token from employee ID, with token version 0.
      */
     public String generateTokenFromEmployeeId(Long employeeId, String email) {
+        return generateTokenFromEmployeeId(employeeId, email, 0);
+    }
+
+    /**
+     * Generate JWT token from employee ID for the given token version (the employee's current one).
+     */
+    public String generateTokenFromEmployeeId(Long employeeId, String email, int tokenVersion) {
         Date now = new Date();
         Date expiryDate = new Date(now.getTime() + jwtExpirationMs);
 
@@ -56,6 +60,7 @@ public class JwtTokenProvider {
         return Jwts.builder()
                 .subject(Long.toString(employeeId))
                 .claim("email", email)
+                .claim(VERSION_CLAIM, tokenVersion)
                 .issuedAt(now)
                 .expiration(expiryDate)
                 .signWith(key)
@@ -75,6 +80,22 @@ public class JwtTokenProvider {
                 .getPayload();
 
         return Long.parseLong(claims.getSubject());
+    }
+
+    /**
+     * Token version the token was issued for ({@code ver} claim); 0 for tokens issued before versions existed.
+     */
+    public int getTokenVersionFromToken(String token) {
+        SecretKey key = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
+
+        Claims claims = Jwts.parser()
+                .verifyWith(key)
+                .build()
+                .parseSignedClaims(token)
+                .getPayload();
+
+        Number version = claims.get(VERSION_CLAIM, Number.class);
+        return version != null ? version.intValue() : 0;
     }
 
     /**

@@ -10,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -54,22 +55,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         ? "TOKEN_EXPIRED" : "INVALID_TOKEN");
             }
             if (tokenStatus == JwtTokenProvider.TokenStatus.VALID) {
-                Long employeeId = tokenProvider.getEmployeeIdFromToken(jwt);
-
-                UserDetails userDetails = userDetailsService.loadUserById(employeeId);
-                
-                UsernamePasswordAuthenticationToken authentication = 
-                        new UsernamePasswordAuthenticationToken(
-                                userDetails, 
-                                null, 
-                                userDetails.getAuthorities()
-                        );
-                        
-                authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-
-                SecurityContextHolder.getContext().setAuthentication(authentication);
-                
-                log.debug("Set authentication for employee ID: {}", employeeId);
+                authenticateWithToken(request, jwt);
             } else if (jwt == null && isSseStreamRequest(request)) {
                 authenticateWithTicket(request);
             }
@@ -78,6 +64,45 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    /**
+     * Authenticates a correctly signed, unexpired token. The employee is reloaded on every request, so a
+     * token is refused (and the reason recorded for {@link CustomAuthenticationEntryPoint}) when:
+     * <ul>
+     *   <li>the employee no longer exists: {@code INVALID_TOKEN};</li>
+     *   <li>the account is not ACTIVE: {@code ACCOUNT_DISABLED};</li>
+     *   <li>the token was issued before the employee's tokens were revoked: {@code TOKEN_REVOKED}.</li>
+     * </ul>
+     */
+    private void authenticateWithToken(HttpServletRequest request, String jwt) {
+        Long employeeId = tokenProvider.getEmployeeIdFromToken(jwt);
+
+        EmployeeUserDetails userDetails;
+        try {
+            userDetails = userDetailsService.loadUserById(employeeId);
+        } catch (UsernameNotFoundException e) {
+            log.warn("Token rejected: employee {} no longer exists", employeeId);
+            request.setAttribute(AUTH_ERROR_ATTRIBUTE, "INVALID_TOKEN");
+            return;
+        }
+        if (!userDetails.isEnabled()) {
+            log.warn("Token rejected for inactive employee {}", employeeId);
+            request.setAttribute(AUTH_ERROR_ATTRIBUTE, "ACCOUNT_DISABLED");
+            return;
+        }
+        if (tokenProvider.getTokenVersionFromToken(jwt) != userDetails.getTokenVersion()) {
+            log.info("Token rejected for employee {}: revoked (token version is stale)", employeeId);
+            request.setAttribute(AUTH_ERROR_ATTRIBUTE, "TOKEN_REVOKED");
+            return;
+        }
+
+        UsernamePasswordAuthenticationToken authentication =
+                new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
+        authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+
+        log.debug("Set authentication for employee ID: {}", employeeId);
     }
 
     private boolean isSseStreamRequest(HttpServletRequest request) {
