@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.utils.FileContentTypes;
+
 import com.wheelshiftpro.dto.request.FileUploadRequest;
 import com.wheelshiftpro.dto.response.FileBatchUploadResponse;
 import com.wheelshiftpro.dto.response.FileMetadataResponse;
@@ -125,7 +127,8 @@ public class FileStorageServiceImpl implements FileStorageService {
                 .originalFilename(originalFilename)
                 .storedFilename(storedFilename)
                 .fileType(fileType)
-                .mimeType(file.getContentType())
+                // Server-chosen type: the client's Content-Type header is not trusted
+                .mimeType(FileContentTypes.contentTypeFor(fileExtension))
                 .fileSize(file.getSize())
                 .fileExtension(fileExtension)
                 .storagePath(relativePath)
@@ -427,6 +430,13 @@ public class FileStorageServiceImpl implements FileStorageService {
         }
         
         String extension = getFileExtension(filename);
+        // Active content (SVG, HTML, XML, JS) would run scripts in the API's origin when opened: refuse it
+        // for every file type, OTHER included
+        if (FileContentTypes.isBlockedExtension(extension) || FileContentTypes.isBlockedMimeType(file.getContentType())) {
+            throw new IllegalArgumentException(String.format(
+                    "Files of type .%s (%s) are not allowed: they can contain scripts",
+                    extension, file.getContentType()));
+        }
         if (!fileType.isExtensionAllowed(extension)) {
             throw new IllegalArgumentException(
                     String.format("File extension .%s is not allowed for %s files. Allowed: %s",

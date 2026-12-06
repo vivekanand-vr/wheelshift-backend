@@ -225,6 +225,7 @@ Merged in PR #15 (`fix/api-contract-g01-g21`); later rows (motorcycle flows, dat
 | JSON action bodies | ✅ | 12 action endpoints; query params deprecated | ✅ `CarControllerActionsTest` |
 | `allowedActions` | ✅ | Cars, motorcycles, inquiries, reservations, tasks | ✅ `AllowedActionsServiceImplTest` |
 | Movement history | ✅ | `/cars/{id}/movements`, `/motorcycles/{id}/movements`; data-scoped by the vehicle's current location | ✅ `VehicleMovementServiceImplTest` |
+| File upload/serve safety | ✅ | SVG, HTML, XML and JS refused for every file type; served `Content-Type` from a server allow-list (unknown → `application/octet-stream`); only images, PDF and plain text inline; restrictive `Content-Security-Policy`; RFC 6266 file names | ✅ `FileServingHeadersTest`, `FileStorageServiceImplTest` |
 | ID arrays | ✅ | `galleryImageIds`, `documentFileIds` are arrays | — |
 | CORS config | ✅ | `CORS_ALLOWED_ORIGINS`, exposes `X-Request-Id` | ✅ `CorsConfigTest` |
 | UTC dates | ✅ | `…Z` everywhere; JVM + Hibernate UTC; 400 `MALFORMED_REQUEST` | ✅ `UtcDateTimeJsonTest` |

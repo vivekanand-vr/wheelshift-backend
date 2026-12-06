@@ -5,6 +5,7 @@ import com.wheelshiftpro.dto.response.FileBatchUploadResponse;
 import com.wheelshiftpro.dto.response.FileMetadataResponse;
 import com.wheelshiftpro.enums.FileType;
 import com.wheelshiftpro.exception.InvalidFileSignatureException;
+import com.wheelshiftpro.utils.FileContentTypes;
 import com.wheelshiftpro.utils.FileUrlBuilder;
 import com.wheelshiftpro.service.FileStorageService;
 import com.wheelshiftpro.dto.response.ApiResponse;
@@ -23,14 +24,17 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -174,29 +178,50 @@ public class FileStorageController {
         return serveFile(fileId, download, true);
     }
 
+    /**
+     * Serves a stored file. The response never trusts what the uploader declared:
+     * <ul>
+     *   <li>{@code Content-Type} comes from a server-side allow-list keyed by the stored extension
+     *       ({@link FileContentTypes}); unknown types are {@code application/octet-stream};</li>
+     *   <li>only passive types (images, PDF, plain text) may be shown inline; everything else, including SVG
+     *       files uploaded before SVG was refused, is always an attachment;</li>
+     *   <li>a restrictive {@code Content-Security-Policy} stops a file from running scripts in the API's origin
+     *       (PDFs get no {@code sandbox}, which would stop browsers' built-in viewers from showing them);</li>
+     *   <li>the file name is encoded per RFC 6266 ({@code filename*=UTF-8''...}), so quotes and non-ASCII
+     *       characters cannot break the header.</li>
+     * </ul>
+     */
     private ResponseEntity<Resource> serveFile(String fileId, boolean download, boolean signed) {
         Resource resource = fileStorageService.getFileAsResource(fileId);
         FileMetadataResponse metadata = fileStorageService.getFileMetadata(fileId);
 
+        String extension = metadata.getFileExtension() != null
+                ? metadata.getFileExtension()
+                : FileContentTypes.extensionOf(metadata.getOriginalFilename());
+        boolean inline = !download && FileContentTypes.isInlineSafe(extension);
+
         HttpHeaders headers = new HttpHeaders();
         headers.add("X-Content-Type-Options", "nosniff");
+        headers.add("Content-Security-Policy", "pdf".equalsIgnoreCase(extension)
+                ? "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; object-src 'self'"
+                : "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
         if (signed) {
             // Signed URLs are stable within an expiry bucket, so browsers may cache them privately.
             headers.setCacheControl(CacheControl.maxAge(Duration.ofHours(1)).cachePrivate());
         }
-        
-        if (download) {
-            headers.add(HttpHeaders.CONTENT_DISPOSITION, 
-                    "attachment; filename=\"" + metadata.getOriginalFilename() + "\"");
-        } else {
-            headers.add(HttpHeaders.CONTENT_DISPOSITION, 
-                    "inline; filename=\"" + metadata.getOriginalFilename() + "\"");
-        }
+        headers.setContentDisposition(contentDisposition(inline, metadata.getOriginalFilename(), fileId));
 
         return ResponseEntity.ok()
                 .headers(headers)
-                .contentType(MediaType.parseMediaType(metadata.getMimeType()))
+                .contentType(MediaType.parseMediaType(FileContentTypes.contentTypeFor(extension)))
                 .body(resource);
+    }
+
+    static ContentDisposition contentDisposition(boolean inline, String originalFilename, String fallbackName) {
+        String name = StringUtils.hasText(originalFilename) ? originalFilename : fallbackName;
+        return (inline ? ContentDisposition.inline() : ContentDisposition.attachment())
+                .filename(name, StandardCharsets.UTF_8)
+                .build();
     }
 
     @GetMapping("/{fileId}/metadata")
