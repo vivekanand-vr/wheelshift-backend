@@ -540,7 +540,21 @@ const performCriticalOperation = async () => {
 
 ### Manual Testing
 
-Seed accounts (migrations V2/V7/V8) all use the password `admin123`, e.g. `superadmin@wheelshift.com` (SUPER_ADMIN) and `admin@wheelshift.com` (ADMIN).
+Seed accounts (migrations V2/V7/V8) all use the password `admin123`, e.g. `superadmin@wheelshift.com` (SUPER_ADMIN) and `admin@wheelshift.com` (ADMIN). **They work only with the `dev` profile** (`wheelshift.demo-accounts.enabled=true`). In every other profile `DemoAccountsFlywayCallback` disables them at startup: each demo account that still has the `admin123` hash is set to `INACTIVE`, its hash is replaced with a value no password matches, and its tokens are revoked. Demo addresses whose password was changed are left alone.
+
+#### First administrator outside dev
+
+On a new non-dev installation nobody can log in until an administrator exists. Set these variables for the first start (`BootstrapAdminInitializer`), then remove them:
+
+| Variable | Meaning |
+|----------|---------|
+| `BOOTSTRAP_ADMIN_EMAIL` | Email of the first SUPER_ADMIN |
+| `BOOTSTRAP_ADMIN_PASSWORD` | At least 12 characters; startup fails otherwise |
+| `BOOTSTRAP_ADMIN_NAME` | Optional display name (default `Administrator`) |
+
+It runs only while no `ACTIVE` SUPER_ADMIN exists. If an employee with that email already exists (for example the disabled `superadmin@wheelshift.com`), it is reactivated with the new password, granted SUPER_ADMIN, and its old tokens are revoked. Audited as `BOOTSTRAP_SUPER_ADMIN` (`CRITICAL`).
+
+Startup also fails outside the `dev` and `test` profiles while `jwt.secret` is still the public default from `application.properties` (`JwtSecretGuard`), and in every profile when it is shorter than 32 bytes. Set `JWT_SECRET` (`openssl rand -hex 32`).
 
 ```bash
 # Login and save token

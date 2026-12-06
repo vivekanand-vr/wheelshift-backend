@@ -258,7 +258,7 @@ The matrix was derived from the role lists the endpoints had when they were gate
 
 ### 4.3 Seed accounts (development)
 
-All use the password `admin123` (V2, V7, V8). Change them before any shared deployment.
+All use the password `admin123` (V2, V7, V8) and work **only with the `dev` profile**. In every other profile they are disabled at startup (`DemoAccountsFlywayCallback`); create the first administrator with `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` (see [Authentication: first administrator](../auth/README.md#first-administrator-outside-dev)).
 
 | Email | Role |
 |-------|------|

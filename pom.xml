@@ -319,6 +319,8 @@
 					<url>${flyway.url}</url>
 					<user>${flyway.user}</user>
 					<password>${flyway.password}</password>
+					<!-- flyway:clean drops every table; for a local reset run with -Dflyway.cleanDisabled=false -->
+					<cleanDisabled>true</cleanDisabled>
 					<locations>
 						<location>classpath:db/migration</location>
 					</locations>
