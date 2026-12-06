@@ -193,8 +193,10 @@ public class CarInspectionServiceImpl implements CarInspectionService {
         log.debug("Fetching inspections between {} and {}", startDate, endDate);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
-        Page<CarInspection> inspectionsPage = carInspectionRepository.findByInspectionDateBetween(
-                startDate, endDate, pageable);
+        Specification<CarInspection> inRange =
+                (r, q, cb) -> cb.between(r.get("inspectionDate"), startDate, endDate);
+        Page<CarInspection> inspectionsPage = page(inRange, pageable,
+                () -> carInspectionRepository.findByInspectionDateBetween(startDate, endDate, pageable));
 
         return buildPageResponse(inspectionsPage);
     }

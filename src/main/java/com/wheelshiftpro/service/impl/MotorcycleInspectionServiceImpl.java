@@ -158,16 +158,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
         }
         assertVehicleInScope(motorcycleId);
 
-        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
-        List<MotorcycleInspection> inspections = motorcycleInspectionRepository.findByMotorcycleIdOrderByInspectionDateDesc(motorcycleId);
-        
-        // Convert list to page
-        int start = (int) pageable.getOffset();
-        int end = Math.min((start + pageable.getPageSize()), inspections.size());
-        List<MotorcycleInspection> pageContent = inspections.subList(start, end);
-        Page<MotorcycleInspection> inspectionsPage = new org.springframework.data.domain.PageImpl<>(pageContent, pageable, inspections.size());
-
-        return buildPageResponse(inspectionsPage);
+        return list(attributeEquals("motorcycle", motorcycleId), page, size);
     }
 
     @Override
@@ -195,16 +186,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
             throw new ResourceNotFoundException("Employee", "id", inspectorId);
         }
 
-        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
-        List<MotorcycleInspection> inspections = motorcycleInspectionRepository.findByInspectorId(inspectorId);
-        
-        // Convert list to page
-        int start = (int) pageable.getOffset();
-        int end = Math.min((start + pageable.getPageSize()), inspections.size());
-        List<MotorcycleInspection> pageContent = inspections.subList(start, end);
-        Page<MotorcycleInspection> inspectionsPage = new org.springframework.data.domain.PageImpl<>(pageContent, pageable, inspections.size());
-
-        return buildPageResponse(inspectionsPage);
+        return list(attributeEquals("inspector", inspectorId), page, size);
     }
 
     @Override
@@ -213,16 +195,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
                                                                                  int page, int size) {
         log.debug("Fetching motorcycle inspections between {} and {}", startDate, endDate);
 
-        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
-        List<MotorcycleInspection> inspections = motorcycleInspectionRepository.findByInspectionDateBetween(startDate, endDate);
-        
-        // Convert list to page
-        int start = (int) pageable.getOffset();
-        int end = Math.min((start + pageable.getPageSize()), inspections.size());
-        List<MotorcycleInspection> pageContent = inspections.subList(start, end);
-        Page<MotorcycleInspection> inspectionsPage = new org.springframework.data.domain.PageImpl<>(pageContent, pageable, inspections.size());
-
-        return buildPageResponse(inspectionsPage);
+        return list((r, q, cb) -> cb.between(r.get("inspectionDate"), startDate, endDate), page, size);
     }
 
     @Override
@@ -230,16 +203,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
     public PageResponse<MotorcycleInspectionResponse> getFailedInspections(int page, int size) {
         log.debug("Fetching failed motorcycle inspections");
 
-        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
-        List<MotorcycleInspection> inspections = motorcycleInspectionRepository.findByPassedFalse();
-        
-        // Convert list to page
-        int start = (int) pageable.getOffset();
-        int end = Math.min((start + pageable.getPageSize()), inspections.size());
-        List<MotorcycleInspection> pageContent = inspections.subList(start, end);
-        Page<MotorcycleInspection> inspectionsPage = new org.springframework.data.domain.PageImpl<>(pageContent, pageable, inspections.size());
-
-        return buildPageResponse(inspectionsPage);
+        return list((r, q, cb) -> cb.isFalse(r.get("passed")), page, size);
     }
 
     @Override
@@ -247,16 +211,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
     public PageResponse<MotorcycleInspectionResponse> getInspectionsRequiringRepair(int page, int size) {
         log.debug("Fetching motorcycle inspections requiring repair");
 
-        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
-        List<MotorcycleInspection> inspections = motorcycleInspectionRepository.findByRequiresRepairTrue();
-        
-        // Convert list to page
-        int start = (int) pageable.getOffset();
-        int end = Math.min((start + pageable.getPageSize()), inspections.size());
-        List<MotorcycleInspection> pageContent = inspections.subList(start, end);
-        Page<MotorcycleInspection> inspectionsPage = new org.springframework.data.domain.PageImpl<>(pageContent, pageable, inspections.size());
-
-        return buildPageResponse(inspectionsPage);
+        return list((r, q, cb) -> cb.isTrue(r.get("requiresRepair")), page, size);
     }
 
     @Override
@@ -264,16 +219,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
     public PageResponse<MotorcycleInspectionResponse> getInspectionsWithAccidentHistory(int page, int size) {
         log.debug("Fetching motorcycle inspections with accident history");
 
-        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
-        List<MotorcycleInspection> inspections = motorcycleInspectionRepository.findByHasAccidentHistoryTrue();
-        
-        // Convert list to page
-        int start = (int) pageable.getOffset();
-        int end = Math.min((start + pageable.getPageSize()), inspections.size());
-        List<MotorcycleInspection> pageContent = inspections.subList(start, end);
-        Page<MotorcycleInspection> inspectionsPage = new org.springframework.data.domain.PageImpl<>(pageContent, pageable, inspections.size());
-
-        return buildPageResponse(inspectionsPage);
+        return list((r, q, cb) -> cb.isTrue(r.get("hasAccidentHistory")), page, size);
     }
 
     @Override
@@ -281,10 +227,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
     public PageResponse<MotorcycleInspectionResponse> getInspectionsByCondition(String condition, int page, int size) {
         log.debug("Fetching motorcycle inspections with condition: {}", condition);
 
-        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
-        Page<MotorcycleInspection> inspectionsPage = motorcycleInspectionRepository.findByOverallCondition(condition, pageable);
-
-        return buildPageResponse(inspectionsPage);
+        return list((r, q, cb) -> cb.equal(r.get("overallCondition"), condition), page, size);
     }
 
     private Employee resolveCurrentEmployee() {
@@ -310,6 +253,22 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
     }
     // ---- data scope ----
 
+    /**
+     * One page of inspections matching {@code criteria}, newest first, restricted to the employee's data scope
+     * inside the query (so paging and totals only count visible rows).
+     */
+    private PageResponse<MotorcycleInspectionResponse> list(Specification<MotorcycleInspection> criteria,
+                                                            int page, int size) {
+        Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
+        return buildPageResponse(page(criteria, pageable,
+                () -> motorcycleInspectionRepository.findAll(criteria, pageable)));
+    }
+
+    /** {@code <attribute>.id = id}, e.g. the inspected motorcycle or the inspector. */
+    private static Specification<MotorcycleInspection> attributeEquals(String attribute, Long id) {
+        return (r, q, cb) -> cb.equal(r.get(attribute).get("id"), id);
+    }
+
     /** Inspections follow the inspected vehicle's storage location. */
     static Specification<MotorcycleInspection> scopeSpec(ScopeContext scope) {
         return ScopeSpecifications.vehicleLocation(scope, null, "motorcycle");
@@ -329,11 +288,5 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
         return dataScopeFilter.restriction()
                 .map(scope -> motorcycleInspectionRepository.findAll(criteria.and(scopeSpec(scope)), pageable))
                 .orElseGet(unrestricted);
-    }
-
-    private List<MotorcycleInspection> inScope(List<MotorcycleInspection> inspections) {
-        return dataScopeFilter.restriction()
-                .map(scope -> inspections.stream().filter(i -> scope.allowsVehicle(null, i.getMotorcycle())).toList())
-                .orElse(inspections);
     }
 }

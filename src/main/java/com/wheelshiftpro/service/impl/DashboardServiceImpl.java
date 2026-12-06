@@ -27,6 +27,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -713,8 +714,12 @@ public class DashboardServiceImpl implements DashboardService {
                 .filter(t -> !t.getTransactionDate().toLocalDate().isBefore(startOfMonth))
                 .count();
         
+        // The 5 latest transactions within the caller's data scope (vehicle location)
+        Specification<FinancialTransaction> visibleTransactions = scope()
+                .map(FinancialTransactionServiceImpl::scopeSpec)
+                .orElse(ScopeSpecifications.all());
         List<RecentTransaction> recentTransactions = financialTransactionRepository
-                .findAll(PageRequest.of(0, 5))
+                .findAll(visibleTransactions, PageRequest.of(0, 5, Sort.by(Sort.Direction.DESC, "transactionDate")))
                 .stream()
                 .map(transaction -> RecentTransaction.builder()
                         .transactionId(transaction.getId())

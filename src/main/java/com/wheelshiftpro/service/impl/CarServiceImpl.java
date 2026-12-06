@@ -407,6 +407,16 @@ public class CarServiceImpl implements CarService {
     public BigDecimal calculateInventoryValue() {
         log.debug("Calculating total inventory value");
 
+        // A location-scoped employee sees the value of the stock at their locations only
+        Optional<LocationScope> scope = dataScopeFilter.locationRestriction();
+        if (scope.isPresent()) {
+            Specification<Car> inStock = ScopeSpecifications.<Car>locationScope(scope.get())
+                    .and((r, q, cb) -> r.get("status").in(CarStatus.AVAILABLE, CarStatus.RESERVED));
+            return carRepository.findAll(inStock).stream()
+                    .map(Car::getPurchasePrice)
+                    .filter(java.util.Objects::nonNull)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+        }
         BigDecimal total = carRepository.calculateTotalInventoryValue();
         return total != null ? total : BigDecimal.ZERO;
     }

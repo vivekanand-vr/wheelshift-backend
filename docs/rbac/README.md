@@ -663,10 +663,13 @@ Generated from the controllers' `@PreAuthorize` annotations by `scripts/rbac_doc
 
 | Module | LOCATION | ASSIGNMENT | DEPARTMENT |
 |---|---|---|---|
-| Cars, motorcycles (+ inventory statistics, motorcycle counts/value/average price) | vehicle's storage location | – | – |
+| Cars, motorcycles (+ inventory statistics, inventory value, motorcycle counts/average price) | vehicle's storage location | – | – |
+| Vehicle movement history (`/cars/{id}/movements`, `/motorcycles/{id}/movements`) | the vehicle's current location (403 otherwise; car ACL READ overrides) | – | – |
 | Storage locations (list, available list, detail, update, delete, capacity, vehicles at location) | the location itself | – | – |
-| Car & motorcycle inspections (all lists, by vehicle, latest, create on a vehicle) | inspected vehicle's location | – | – |
+| Car & motorcycle inspections (all lists incl. date range, inspector, failed, requiring repair, accident history, condition; by vehicle, latest, create on a vehicle) | inspected vehicle's location | – | – |
 | Inquiries (+ statistics) | vehicle's location; inquiries with no vehicle are not location-bound | assigned employee = me | assigned employee's department |
+| AI lead scoring | same as inquiries: a single inquiry outside the scope → 403; a batch scores only visible inquiries and lists the others in `failedIds` | as inquiries | as inquiries |
+| AI similar vehicles (`/recommendations/.../similar`) | source vehicle's location (403 otherwise); suggestions outside the scope are left out | – | – |
 | Tasks (+ statistics, board) | – (no vehicle) | assignee = me | assignee's department |
 | Sales (+ total revenue/commission) | vehicle's location | selling employee = me | selling employee's department |
 | Reservations (+ expiring list) | vehicle's location | the reservation's client is one of "my clients" | client is one of my department's clients |
@@ -674,7 +677,7 @@ Generated from the controllers' `@PreAuthorize` annotations by `scripts/rbac_doc
 | Financial transactions (+ search, by type/date, totals, financial summary incl. sales by payment method) | vehicle's location; rows with no vehicle are not location-bound | – | – |
 | Events | linked vehicle's location; events with no vehicle are not location-bound | events I attend | events with an attendee in my departments |
 | Employees directory (list, search, by role, active, lookup, by id, performance) | – | – | employee's department; you always see yourself |
-| Dashboards (all five + `/dashboard/me`) | every widget uses the rules above | personal widgets already count only your own records | as above |
+| Dashboards (all five + `/dashboard/me`; finance "recent transactions" = the 5 latest visible by date) | every widget uses the rules above | personal widgets already count only your own records | as above |
 
 Other rules:
 
@@ -685,7 +688,7 @@ Other rules:
 - **Lists stay correct.** Scopes are applied inside the query (JPA specifications), so paging, `totalElements`, counts and sums only include visible records.
 - **Dashboards** are cached per employee and cleared after any business write and after every scope, role, permission or ACL change (`DashboardCacheEvictionAspect`).
 
-Tests: `ScopeSpecificationsJpaTest` runs the specifications against an in-memory H2 database; `DataScopeEverywhereTest`, `DataScopeEnforcementTest` and `DataScopeFilterImplTest` cover the guards.
+Tests: `ScopeSpecificationsJpaTest` runs the specifications against an in-memory H2 database; `DataScopeEverywhereTest`, `DataScopeEnforcementTest`, `DataScopeReadPathsTest`, `VehicleMovementServiceImplTest` and `DataScopeFilterImplTest` cover the guards.
 
 
 ---
@@ -892,13 +895,13 @@ On the first start after this change that removes the V5 seed names that are no 
 | # | Limitation | Impact |
 |---|-----------|--------|
 | 1 | Record ACLs extend `GET`/`PUT /{id}` only, for six resource types | Lists do not include ACL-granted records outside the employee's permissions; delete is never ACL-granted; motorcycles and tasks are not ACL resources |
-| 2 | JWTs are not revoked on deactivation or password change | Authorities are rebuilt per request, so role and grant changes apply immediately, but an existing token of a deactivated employee keeps working until it expires (≤ 24 h) |
-| 3 | Roles are a fixed enum | A new role needs a code change (`RoleType`, `RolePermissions`) |
-| 4 | An employee with no role has no permissions | Such an employee can still sign in and use the self-service endpoints, but no business endpoint (previously, `isAuthenticated()` reads were open to them) |
-| 5 | Scope lookups run per request | Up to three small queries per HTTP request for non-SUPER_ADMIN employees, cached in a request attribute |
-| 6 | Department names are free text | DEPARTMENT scope values must match `Employee.department` (case-insensitive, trimmed); a typo restricts to nothing visible |
-| 7 | Files are gated by `files:*` only | `GET /files/{id}` and its metadata are not checked against the record the file belongs to (tracked separately) |
-| 8 | Some read paths are not yet data-scoped | Movements, some inspection lists, car inventory value, lead scoring, recommendations and the finance dashboard's recent transactions (tracked separately) |
+| 2 | Roles are a fixed enum | A new role needs a code change (`RoleType`, `RolePermissions`) |
+| 3 | An employee with no role has no permissions | Such an employee can still sign in and use the self-service endpoints, but no business endpoint (previously, `isAuthenticated()` reads were open to them) |
+| 4 | Scope lookups run per request | Up to three small queries per HTTP request for non-SUPER_ADMIN employees, cached in a request attribute |
+| 5 | Department names are free text | DEPARTMENT scope values must match `Employee.department` (case-insensitive, trimmed); a typo restricts to nothing visible |
+| 6 | Files are gated by `files:*` only | `GET /files/{id}` and its metadata are not checked against the record the file belongs to (tracked separately) |
+
+Token revocation is no longer a limitation: a deactivated employee's tokens are refused on the next request, and password changes revoke existing tokens (see [Authentication: token revocation](../auth/README.md#token-revocation)). Authorities are rebuilt per request, so role and grant changes apply immediately.
 
 ---
 
