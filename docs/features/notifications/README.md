@@ -9,6 +9,8 @@ Event-driven notification system that keeps employees and clients informed about
 | **IN_APP** | ✅ Active | Browser notifications delivered to the frontend in real-time |
 | **EMAIL** | 📋 Planned | Email delivery via SMTP |
 
+> **Kafka scope.** This module is the only user of Apache Kafka in the codebase: `KafkaConfig`, `NotificationKafkaProducer` and `NotificationKafkaConsumer` are the only Kafka classes, and the two `notification.jobs.*` topics are the only topics. Every other cross-module side effect (sale → vehicle status, ledger row, reservation, client stats, dashboard cache) runs synchronously in the calling service.
+
 ---
 
 ## Delivery Rules
@@ -56,54 +58,7 @@ Three delivery rule systems control when and how notifications are sent:
 
 Five entities make up the notification system. The diagram below shows how they are connected:
 
-```
-┌──────────────────────┐              ┌──────────────────────────────┐
-│   NotificationEvent  │              │     NotificationTemplate     │
-├──────────────────────┤              ├──────────────────────────────┤
-│ id                   │              │ id                           │
-│ event_type ──────────┼── lookup ───►│ name  (enum.getTemplateName) │
-│  (NotificationEvent  │  (at render) │ channel  (IN_APP | EMAIL)   │
-│   Type enum)         │              │ subject                      │
-│ entity_type          │              │ content  ({{var}} syntax)   │
-│ entity_id            │              │ variables (JSON array)       │
-│ payload (JSON)       │              │ locale / version             │
-│ severity             │              └──────────────────────────────┘
-│ occurred_at          │
-│ created_at           │
-└──────────┬───────────┘
-           │ 1 : N
-           ▼
-┌──────────────────────┐              ┌──────────────────────────────┐
-│   NotificationJob    │◄─consulted ──┤   NotificationPreference     │
-├──────────────────────┤  during job  ├──────────────────────────────┤
-│ id                   │  creation    │ id                           │
-│ event_id  (FK)       │              │ principal_type               │
-│ recipient_type       │              │ principal_id                 │
-│ recipient_id         │              │ event_type                   │
-│ channel              │              │  (NotificationEventType      │
-│ status               │              │   enum, or ALL)              │
-│ dedup_key  (unique)  │              │ channel  (IN_APP | EMAIL)   │
-│ retries              │              │ enabled                      │
-│ sent_at              │              │ frequency (IMMEDIATE|DIGEST) │
-│ scheduled_for        │              │ quiet_hours_start / end      │
-│ created_at           │              │ severity_threshold           │
-└──────────┬───────────┘              └──────────────────────────────┘
-           │ 1 : N
-           ▼
-┌──────────────────────┐
-│ NotificationDelivery │
-├──────────────────────┤
-│ id                   │
-│ job_id  (FK)         │
-│ provider             │
-│ provider_message_id  │
-│ status               │
-│ sent_at              │
-│ delivered_at         │
-│ error_message        │
-│ created_at           │
-└──────────────────────┘
-```
+![Notification entities](../../images/notification-entities.png)
 
 **NotificationTemplate** is not linked by a foreign key — it is looked up by `name + channel + locale` at render time, allowing templates to be updated without affecting stored jobs.
 
@@ -121,85 +76,9 @@ How a notification travels from a business event to the recipient:
 
 Detailed view:
 
-```
-  Business Service  (e.g. InquiryServiceImpl, SaleServiceImpl)
-          │
-          │  notificationHelper.notifyEmployee(employeeId, NotificationEventType.INQUIRY_ASSIGNED, ...)
-          │       or  .notifyClient(...)  /  .sendCriticalNotification(...)
-          ▼
-   NotificationEventHelper
-          │
-          │  notificationService.createNotificationEvent(request)
-          ▼
-  ┌─────────────────────────────────────────────────────────────────┐
-  │   NotificationServiceImpl  —  createNotificationEvent()         │
-  │                                                                 │
-  │  1. Build and persist  NotificationEvent                        │
-  │     (event_type enum, entity_type, entity_id, payload, severity)│
-  │                                                                 │
-  │  2. generateNotificationJobs(event)                             │
-  │     ├─ Extract recipientType + recipientId from payload         │
-  │     ├─ Create an  IN_APP  job  (always)                         │
-  │     └─ Dedup check: skip if identical job already exists        │
-  │        (dedupKey = "{eventId}-{recipientType}-{recipientId}-    │
-  │                     {channel}")                                 │
-  │                                                                 │
-  │  3. Persist NotificationJob(s)  [status = PENDING]              │
-  │                                                                 │
-  │  4. kafkaProducer.publishJob(job)  [@Async, non-blocking]       │
-  │     ├─ Render title + message from template                     │
-  │     │   (lookup by eventType.getTemplateName() + channel)       │
-  │     └─ Send NotificationJobMessage to Kafka topic               │
-  └─────────────────────┬───────────────────────────────────────────┘
-                        │
-                        ▼
-          ┌─────────────────────────┐
-          │   Apache Kafka          │
-          │                         │
-          │  notification.jobs.     │
-          │  inapp  (3 partitions)  │
-          │                         │
-          │  notification.jobs.     │
-          │  email  (3 partitions)  │
-          └────────────┬────────────┘
-                       │
-                       ▼
-          ┌─────────────────────────┐
-          │  NotificationKafka      │
-          │  Consumer               │
-          │  (manual-ack)           │
-          │                         │
-          │  Publishes JSON payload │
-          │  to Redis Pub/Sub:      │
-          │  notification:          │
-          │  {TYPE}:{recipientId}   │
-          └────────────┬────────────┘
-                       │  Redis Pub/Sub
-          ┌────────────┴────────────┐
-          │  (all app instances)    │
-          ▼                         ▼
-  ┌───────────────┐         ┌────────────────────┐
-  │  Notification │         │  NotificationSSE   │
-  │  Redis        │         │  EmitterManager    │
-  │  Message      │────────►│                    │
-  │  Listener     │         │  Pushes SSE event  │
-  └───────────────┘         │  to connected      │
-                            │  browser tabs      │
-                            └────────┬───────────┘
-                                     │  text/event-stream
-                                     ▼
-                            ┌────────────────────┐
-                            │  Browser           │
-                            │                    │
-                            │  EventSource       │
-                            │  /stream/me        │
-                            │  ?ticket=…         │
-                            │                    │
-                            │  User reads →      │
-                            │  PUT /{id}/read    │
-                            │  sentAt = now      │
-                            └────────────────────┘
-```
+![Notification processing, class by class](../../images/notification-processing.png)
+
+*Today the callers are the schedulers (`OverdueTaskScheduler`, `EventReminderScheduler`, `StorageLocationCapacityScheduler`) and `DataScopeServiceImpl`; the sales, inquiry and reservation services do not emit notifications yet. `publishJob()` is `@Async` and is called from inside the caller's transaction, so the Kafka send can run before that transaction commits.*
 
 ---
 
@@ -207,90 +86,17 @@ Detailed view:
 
 How Apache Kafka and Redis work together to deliver notifications reliably across multiple app instances:
 
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                         PRODUCER SIDE  (App Instance A)                     │
-│                                                                             │
-│  NotificationKafkaProducer.publishJob()   [@Async / notificationExecutor]  │
-│                                                                             │
-│  ┌────────────────────────────────────────────────────────────────────┐    │
-│  │  NotificationJobMessage                                            │    │
-│  │  ─────────────────────────────────────────────────────────────    │    │
-│  │  jobId │ eventType │ recipientType │ recipientId │ channel        │    │
-│  │  title │ message   │ payload (Map) │ severity    │ occurredAt     │    │
-│  └──────────────────────────────┬─────────────────────────────────────┘    │
-│                                 │  key = recipientId (ensures ordering)     │
-└─────────────────────────────────┼───────────────────────────────────────────┘
-                                  │ idempotent producer  acks=all  retries=3
-                                  ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                              APACHE KAFKA                                   │
-│                                                                             │
-│  Topic: notification.jobs.inapp          Topic: notification.jobs.email    │
-│  ┌──────────────────────────────────┐    ┌──────────────────────────────┐  │
-│  │  Partition 0  │ key hash % 3     │    │  Partition 0                 │  │
-│  │  ─────────────────────────────── │    │  ─────────────────────────── │  │
-│  │  [msg][msg][msg]                 │    │  (ready for email workers)   │  │
-│  │                                  │    └──────────────────────────────┘  │
-│  │  Partition 1                     │                                       │
-│  │  ─────────────────────────────── │    • 3 partitions per topic          │
-│  │  [msg][msg]                      │    • KRaft mode (no Zookeeper)       │
-│  │                                  │    • Auto-create topics enabled      │
-│  │  Partition 2                     │    • Messages retained 7 days        │
-│  │  ─────────────────────────────── │    • replication factor = 1 (dev)   │
-│  │  [msg]                           │                                       │
-│  └──────────────────────────────────┘                                       │
-└────────────────────────┬────────────────────────────────────────────────────┘
-                         │  consumer group: notification-inapp-consumer-group
-          ┌──────────────┴──────────────────┐
-          │  (any available app instance)   │
-          ▼                                 ▼
-┌──────────────────────┐         ┌──────────────────────┐
-│  App Instance A      │         │  App Instance B      │
-│                      │         │                      │
-│  NotificationKafka   │         │  NotificationKafka   │
-│  Consumer            │         │  Consumer            │
-│                      │         │                      │
-│  1. Deserialize      │         │  1. Deserialize      │
-│     message          │         │     message          │
-│  2. Publish to       │         │  2. Publish to       │
-│     Redis Pub/Sub    │         │     Redis Pub/Sub    │
-│  3. ack.acknowledge()│         │  3. ack.acknowledge()│
-│     (manual ACK)     │         │     (manual ACK)     │
-└──────────┬───────────┘         └──────────┬───────────┘
-           │                                │
-           └──────────────┬─────────────────┘
-                          │  PUBLISH  notification:EMPLOYEE:42
-                          ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                            REDIS PUB/SUB                                    │
-│                                                                             │
-│  Channel pattern:  notification:{RECIPIENT_TYPE}:{recipientId}             │
-│                                                                             │
-│  notification:EMPLOYEE:42    notification:CLIENT:7    notification:*:*     │
-│       │                            │                        (subscribed)    │
-│       └────────────────────────────┘                                        │
-│                          │                                                  │
-│     Fanout to ALL app instances simultaneously                              │
-└──────────────────────────┬──────────────────────────────────────────────────┘
-          ┌─────────────────┴──────────────────┐
-          ▼                                    ▼
-┌──────────────────────┐            ┌──────────────────────┐
-│  App Instance A      │            │  App Instance B      │
-│                      │            │                      │
-│  Notification        │            │  Notification        │
-│  RedisMessage        │            │  RedisMessage        │
-│  Listener            │            │  Listener            │
-│       │              │            │       │              │
-│       ▼              │            │       ▼              │
-│  SseEmitter          │            │  SseEmitter          │
-│  Manager             │            │  Manager             │
-│                      │            │                      │
-│  Tab 1 ──► SSE push  │            │  Tab 3 ──► SSE push  │
-│  Tab 2 ──► SSE push  │            │  (same user,         │
-│                      │            │   different tab)     │
-└──────────────────────┘            └──────────────────────┘
-```
+![Kafka and Redis across app instances](../../images/notification-kafka-redis.png)
+
+*The producer keys each record by `recipientId`, so one recipient's notifications stay ordered on one partition. Within the consumer group each partition is read by exactly one consumer thread, on whichever instance owns it. That instance publishes to Redis, and Redis fans the message out to every instance; only the instances holding an SSE emitter for that recipient push it to a browser tab.*
+
+| Setting | Value |
+|---------|-------|
+| Topics | `notification.jobs.inapp`, `notification.jobs.email` (3 partitions each; the email topic has no consumer yet) |
+| Producer | idempotent, `acks=all`, `retries=3`, key = `recipientId` |
+| Consumer | group `notification-inapp-consumer-group`, concurrency 2, `AckMode.MANUAL_IMMEDIATE` |
+| Broker (docker-compose) | single KRaft node, replication factor 1, auto-create topics on |
+| Redis channel | `notification:{RECIPIENT_TYPE}:{recipientId}`, listener pattern `notification:*:*` |
 
 ### Why This Design?
 
@@ -299,7 +105,7 @@ How Apache Kafka and Redis work together to deliver notifications reliably acros
 - The consumer group (one group per topic) ensures each message is processed by exactly one instance, preventing duplicate deliveries
 - Partitioning by `recipientId` keeps messages for the same recipient ordered and routed to the same partition
 - Idempotent producer + `acks=all` guarantees the broker only acknowledges a write after it's fully persisted
-- Manual acknowledgement (`MANUAL_IMMEDIATE`) means a message is only acked after it has been successfully handed off to Redis — a crash before ack causes Kafka to redeliver
+- Manual acknowledgement (`MANUAL_IMMEDIATE`) means a message is only acked after it has been handed off to Redis — a crash before ack causes Kafka to redeliver (a caught exception does not; see the sequence below)
 
 **Redis Pub/Sub bridges the Kafka consumer to SSE connections:**
 - A Kafka consumer may run on Instance B, but the user's browser tab is connected to Instance A via SSE
@@ -314,16 +120,10 @@ How Apache Kafka and Redis work together to deliver notifications reliably acros
 - Stateless from the server perspective — each reconnect just registers a fresh emitter
 
 **Message flow guarantees:**
-```
-Producer                Kafka               Consumer            Redis           Browser
-   │                      │                    │                  │               │
-   │── publish(msg) ──────►│                    │                  │               │
-   │   (acks=all)          │── deliver(msg) ────►│                  │               │
-   │                       │                    │── publish ───────►│               │
-   │                       │                    │   (channel)       │── SSE push ───►│
-   │                       │                    │◄─ ack() ──────────│               │
-   │                       │◄─ commit offset ───│                  │               │
-```
+
+![Delivery guarantees sequence](../../images/notification-message-sequence.png)
+
+*The offset is committed only after the Redis publish and the `SENT` update. Note what this does and does not guarantee: a crash or restart before the ack makes Kafka redeliver the record, but an exception that the consumer catches (for example `Job not found` when the consumer runs before the producer's transaction commits) only skips the ack. The consumer then moves on, and the next successful ack on that partition commits past the failed record, so it is effectively dropped. There is no retry topic or dead-letter topic yet.*
 
 ---
 
@@ -489,6 +289,8 @@ notificationService.markAllNotificationsAsRead(
 ---
 
 ## Integration Examples
+
+These show the intended call pattern. `InquiryServiceImpl` and `SaleServiceImpl` do **not** emit notifications today; the current callers are listed under [Processing Flow](#processing-flow).
 
 ### Inquiry Assignment
 
@@ -820,13 +622,9 @@ enum DeliveryStatus { SENT, DELIVERED, BOUNCED, FAILED }
 
 ## Status Flow
 
-```
-PENDING ──► SCHEDULED ──► SENT
-                │
-                └──► FAILED (retried up to max retries)
-                          │
-                          └──► CANCELLED (if max retries exceeded)
-```
+![NotificationJob status flow](../../images/notification-status-flow.png)
+
+*`PENDING` → `SENT` when the consumer hands the job to Redis; quiet hours and `DIGEST` park it in `SCHEDULED` until the hourly digest. `FAILED` and `CANCELLED` exist in the enum but nothing sets them yet, and `retries` is never incremented.*
 
 Unread detection for IN_APP jobs uses `sentAt IS NULL` — jobs are considered unread until the recipient's frontend reads them.
 
@@ -868,8 +666,9 @@ Unread detection for IN_APP jobs uses `sentAt IS NULL` — jobs are considered u
 1. **Always use the helper** — `NotificationEventHelper` handles recipient extraction and payload structure automatically
 2. **Use enum constants** — always reference `NotificationEventType.INQUIRY_ASSIGNED` etc.; never pass raw strings
 3. **Consistent variable names** — use the same variable names across events and templates (see Variable Reference above)
-4. **Kafka is non-blocking** — `NotificationKafkaProducer.publishJob()` runs on the `notificationExecutor` thread pool; the calling transaction is unaffected by Kafka failures
-5. **SSE reconnects need a new ticket** — tickets are single-use, so on `error` close the `EventSource`, call `POST /stream-ticket` again and reopen; the emitter is registered fresh on each connect6. **Template versioning** — increment `version` when making significant content changes; the producer always uses the latest template at publish time
+4. **Kafka is non-blocking** — `NotificationKafkaProducer.publishJob()` runs on the `notificationExecutor` thread pool; the calling transaction is unaffected by Kafka failures. The flip side: a send failure is only logged, and because the send is not tied to the commit it can also run before the job row is visible to the consumer
+5. **SSE reconnects need a new ticket** — tickets are single-use, so on `error` close the `EventSource`, call `POST /stream-ticket` again and reopen; the emitter is registered fresh on each connect
+6. **Template versioning** — increment `version` when making significant content changes; the producer always uses the latest template at publish time
 7. **Respect preferences** — the system checks `NotificationPreference` before creating jobs; do not bypass this by creating jobs directly
 8. **Use the `/me` endpoints from the frontend** — never build `/recipient/EMPLOYEE/{id}` URLs for the current user; those paths are self-or-admin admin tooling
 

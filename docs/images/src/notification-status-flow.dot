@@ -1,0 +1,25 @@
+digraph NotificationStatusFlow {
+  graph [label="NotificationJob status — as implemented", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.7, ranksep=0.9, bgcolor=white, rankdir=LR];
+  node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=13, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.3,0.14"];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  start [shape=point, width=0.15, color="#334155"];
+  PENDING   [fillcolor="#dbeafe"];
+  SCHEDULED [fillcolor="#fef3c7"];
+  SENT      [fillcolor="#dcfce7"];
+  FAILED    [fillcolor="#f8fafc", style="rounded,filled,dashed", fontcolor="#64748b", color="#94a3b8"];
+  CANCELLED [fillcolor="#f8fafc", style="rounded,filled,dashed", fontcolor="#64748b", color="#94a3b8"];
+
+  start -> PENDING   [label=" job created\n frequency = IMMEDIATE"];
+  start -> SCHEDULED [label=" job created\n frequency = DIGEST"];
+  PENDING -> SCHEDULED [label=" consumer: inside quiet hours\n / scheduled_for = quiet-hours end"];
+  PENDING -> SENT [label=" consumer: published to Redis\n / sent_at = now"];
+  SCHEDULED -> SENT [label=" NotificationDigestScheduler (hourly)\n [scheduled_for ≤ now]\n / one summary message for all due jobs"];
+  SCHEDULED -> PENDING [label=" processScheduledNotifications()\n [scheduled_for < now]\n (defined, but no scheduler calls it)", style=dashed, color="#94a3b8", fontcolor="#64748b"];
+  PENDING -> SENT [label=" PUT /{id}/read · PUT /me/read-all\n / sent_at = now", style=dashed, color="#1d4ed8", fontcolor="#1d4ed8"];
+
+  note [shape=note, fillcolor="#fff7ed", color="#c2410c", fontsize=10, label="FAILED and CANCELLED exist in the enum\n(and FAILED is counted in stats) but no code\nsets them yet, and retries is never incremented.\nUnread = sent_at IS NULL."];
+  FAILED -> note [style=invis];
+  { rank=same; FAILED; CANCELLED; }
+  SENT -> FAILED [style=invis];
+}

@@ -1,0 +1,62 @@
+digraph NotificationMessageSequence {
+  graph [label="Delivery guarantees — when the Kafka offset is committed", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=1.6, ranksep=0.32, bgcolor=white, splines=false];
+  node  [fontname="Segoe UI", fontsize=12];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  // actor headers
+  node [shape=box, style="rounded,filled", color="#475569", penwidth=1.3, margin="0.2,0.1"];
+  P [label="Producer\n(@Async)", fillcolor="#ffedd5"];
+  K [label="Kafka", fillcolor="#ffedd5"];
+  C [label="Consumer", fillcolor="#dbeafe"];
+  D [label="MySQL", fillcolor="#e0e7ff"];
+  R [label="Redis Pub/Sub", fillcolor="#fee2e2"];
+  B [label="Browser (SSE)", fillcolor="#dcfce7"];
+
+  // lifeline points
+  node [shape=point, width=0.01, height=0.01, label="", color="#94a3b8"];
+  P1; P2; P3; P4; P5; P6; P7; P8;
+  K1; K2; K3; K4; K5; K6; K7; K8;
+  C1; C2; C3; C4; C5; C6; C7; C8;
+  D1; D2; D3; D4; D5; D6; D7; D8;
+  R1; R2; R3; R4; R5; R6; R7; R8;
+  B1; B2; B3; B4; B5; B6; B7; B8;
+
+  edge [style=dashed, arrowhead=none, color="#cbd5e1"];
+  P -> P1 -> P2 -> P3 -> P4 -> P5 -> P6 -> P7 -> P8;
+  K -> K1 -> K2 -> K3 -> K4 -> K5 -> K6 -> K7 -> K8;
+  C -> C1 -> C2 -> C3 -> C4 -> C5 -> C6 -> C7 -> C8;
+  D -> D1 -> D2 -> D3 -> D4 -> D5 -> D6 -> D7 -> D8;
+  R -> R1 -> R2 -> R3 -> R4 -> R5 -> R6 -> R7 -> R8;
+  B -> B1 -> B2 -> B3 -> B4 -> B5 -> B6 -> B7 -> B8;
+
+  { rank=same; P; K; C; D; R; B; }
+  { rank=same; P1; K1; C1; D1; R1; B1; }
+  { rank=same; P2; K2; C2; D2; R2; B2; }
+  { rank=same; P3; K3; C3; D3; R3; B3; }
+  { rank=same; P4; K4; C4; D4; R4; B4; }
+  { rank=same; P5; K5; C5; D5; R5; B5; }
+  { rank=same; P6; K6; C6; D6; R6; B6; }
+  { rank=same; P7; K7; C7; D7; R7; B7; }
+  { rank=same; P8; K8; C8; D8; R8; B8; }
+
+  // keep column order
+  edge [style=invis];
+  P -> K -> C -> D -> R -> B;
+
+  // messages
+  edge [style=solid, arrowhead=normal, color="#334155", constraint=false];
+  P1 -> K1 [label="send(key=recipientId)  acks=all"];
+  K2 -> C2 [label="poll → record"];
+  C3 -> D3 [label="findById(jobId), load preference"];
+  C4 -> R4 [xlabel="PUBLISH notification:TYPE:id"];
+  R5 -> B5 [label="listener → SSE push"];
+  C6 -> D6 [label="status = SENT, sent_at = now"];
+  C7 -> K7 [label="ack.acknowledge()  → offset commit", color="#16a34a", fontcolor="#16a34a"];
+
+  // notes
+  node [shape=note, style=filled, fillcolor="#fff7ed", color="#c2410c", fontsize=10, width=0, height=0, margin="0.12,0.06"];
+  n1 [label="Exception before ack → no commit.\nThe record is re-read only after a\nrebalance or restart; a later ack on the\nsame partition commits past it."];
+  n2 [label="Redis Pub/Sub has no storage: a user with\nno open tab gets nothing pushed, but the\njob is still listed by GET /notifications/me"];
+  C8 -> n1 [style=dashed, arrowhead=none, color="#c2410c", constraint=true];
+  R8 -> n2 [style=dashed, arrowhead=none, color="#c2410c", constraint=true];
+}

@@ -1,0 +1,74 @@
+digraph NotificationEntities {
+  graph [label="Notification entities — two foreign keys, two lookups", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.9, ranksep=0.7, bgcolor=white, rankdir=TB];
+  node  [shape=plain, fontname="Segoe UI", fontsize=11];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  event [label=<
+    <table border="1" cellborder="0" cellspacing="0" cellpadding="6" color="#475569" bgcolor="#ffffff" style="rounded">
+      <tr><td bgcolor="#dbeafe" align="center"><b>notification_events</b>  ·  NotificationEvent</td></tr>
+      <tr><td align="left">id  <font color="#64748b">PK</font></td></tr>
+      <tr><td align="left" port="type">event_type  <font color="#64748b">NotificationEventType enum</font></td></tr>
+      <tr><td align="left">entity_type · entity_id</td></tr>
+      <tr><td align="left">payload  <font color="#64748b">JSON: recipient + template vars</font></td></tr>
+      <tr><td align="left">severity  <font color="#64748b">INFO | WARN | CRITICAL</font></td></tr>
+      <tr><td align="left">occurred_at · created_at</td></tr>
+    </table>>];
+
+  template [label=<
+    <table border="1" cellborder="0" cellspacing="0" cellpadding="6" color="#475569" bgcolor="#ffffff" style="rounded">
+      <tr><td bgcolor="#fef3c7" align="center"><b>notification_templates</b>  ·  NotificationTemplate    </td></tr>
+      <tr><td align="left">id  <font color="#64748b">PK</font></td></tr>
+      <tr><td align="left" port="name">name  <font color="#64748b">= eventType.getTemplateName()</font></td></tr>
+      <tr><td align="left">channel  <font color="#64748b">IN_APP | EMAIL</font></td></tr>
+      <tr><td align="left">subject</td></tr>
+      <tr><td align="left">content  <font color="#64748b">{{var}} placeholders</font></td></tr>
+      <tr><td align="left">variables  <font color="#64748b">JSON array</font></td></tr>
+      <tr><td align="left">locale · version</td></tr>
+    </table>>];
+
+  job [label=<
+    <table border="1" cellborder="0" cellspacing="0" cellpadding="6" color="#475569" bgcolor="#ffffff" style="rounded">
+      <tr><td bgcolor="#dbeafe" align="center"><b>notification_jobs</b>  ·  NotificationJob    </td></tr>
+      <tr><td align="left">id  <font color="#64748b">PK</font></td></tr>
+      <tr><td align="left" port="fk">event_id  <font color="#1d4ed8">FK → notification_events</font></td></tr>
+      <tr><td align="left">recipient_type · recipient_id</td></tr>
+      <tr><td align="left">channel · status</td></tr>
+      <tr><td align="left">dedup_key  <font color="#64748b">UNIQUE</font></td></tr>
+      <tr><td align="left">retries · scheduled_for</td></tr>
+      <tr><td align="left">sent_at  <font color="#64748b">(NULL = unread)</font>  ·  created_at    </td></tr>
+    </table>>];
+
+  pref [label=<
+    <table border="1" cellborder="0" cellspacing="0" cellpadding="6" color="#475569" bgcolor="#ffffff" style="rounded">
+      <tr><td bgcolor="#fef3c7" align="center"><b>notification_preferences</b>  ·  NotificationPreference    </td></tr>
+      <tr><td align="left">id  <font color="#64748b">PK</font></td></tr>
+      <tr><td align="left">principal_type · principal_id</td></tr>
+      <tr><td align="left">event_type  <font color="#64748b">enum value or ALL</font></td></tr>
+      <tr><td align="left">channel · enabled</td></tr>
+      <tr><td align="left">frequency  <font color="#64748b">IMMEDIATE | DIGEST</font></td></tr>
+      <tr><td align="left">quiet_hours_start · quiet_hours_end</td></tr>
+      <tr><td align="left">severity_threshold</td></tr>
+    </table>>];
+
+  delivery [label=<
+    <table border="1" cellborder="0" cellspacing="0" cellpadding="6" color="#475569" bgcolor="#ffffff" style="rounded">
+      <tr><td bgcolor="#dcfce7" align="center"><b>notification_deliveries</b>  ·  NotificationDelivery</td></tr>
+      <tr><td align="left">id  <font color="#64748b">PK</font></td></tr>
+      <tr><td align="left" port="fk">job_id  <font color="#1d4ed8">FK → notification_jobs</font></td></tr>
+      <tr><td align="left">provider · provider_message_id</td></tr>
+      <tr><td align="left">status  <font color="#64748b">SENT | DELIVERED | BOUNCED | FAILED</font></td></tr>
+      <tr><td align="left">sent_at · delivered_at</td></tr>
+      <tr><td align="left">error_message · created_at</td></tr>
+    </table>>];
+
+  { rank=same; event; template; }
+  { rank=same; job; pref; }
+
+  event -> job      [label="  1 : N  ", penwidth=1.6, color="#1d4ed8", fontcolor="#1d4ed8"];
+  job -> delivery   [label="  1 : N  ", penwidth=1.6, color="#1d4ed8", fontcolor="#1d4ed8"];
+  event -> template [label="  looked up at render time\n  (name + channel + locale, latest version)  ", style=dashed, color="#b45309", fontcolor="#b45309"];
+  pref -> job       [label="  consulted when the job is created\n  and again by the consumer (quiet hours)  ", style=dashed, color="#b45309", fontcolor="#b45309"];
+
+  legend [shape=note, style=filled, fillcolor="#f8fafc", color="#94a3b8", fontsize=10, label="Solid blue = foreign key\nDashed amber = lookup only, no FK"];
+  delivery -> legend [style=invis];
+}

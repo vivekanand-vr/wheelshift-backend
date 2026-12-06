@@ -16,6 +16,11 @@ PNG diagrams used across the docs. Each is rendered from a Graphviz source in [`
 | `task-status-fsm.png` | Task states and who may move them | BUSINESS_LOGIC, tasks, frontend plan |
 | `sales-pipeline.png` | Inquiry → reservation → sale with side effects | README, BUSINESS_LOGIC, PRODUCT_DOCUMENTATION |
 | `notification-delivery.png` | Event → Kafka → rules → Redis → SSE | notifications, frontend plan |
+| `notification-entities.png` | The five notification tables, their two FKs and two lookups | notifications |
+| `notification-processing.png` | Class-by-class path from a service call to the browser | notifications |
+| `notification-kafka-redis.png` | Partitions, consumer group and Redis fan-out across instances | notifications |
+| `notification-message-sequence.png` | When the Kafka offset is committed, and what is not retried | notifications |
+| `notification-status-flow.png` | `NotificationJob` status transitions as implemented | notifications |
 | `signed-file-url.png` | Upload and signed-URL access | file-handling, frontend plan |
 | `caching-flow.png` | Redis caching and other Redis uses | caching |
 | `erd-core.png` | Core tables and foreign keys | README, DATABASE_DESIGN |

@@ -1,0 +1,41 @@
+digraph NotificationProcessing {
+  graph [label="Notification processing — from a service call to the browser (classes and steps)", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.5, ranksep=0.5, bgcolor=white, newrank=true];
+  node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=12, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.22,0.1"];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  caller [label="Business service or scheduler\nDataScopeServiceImpl · OverdueTaskScheduler ·\nEventReminderScheduler · StorageLocationCapacityScheduler", fillcolor="#e0e7ff"];
+  helper [label="NotificationEventHelper\nnotifyEmployee · notifyClient · sendCriticalNotification", fillcolor="#e0e7ff"];
+
+  subgraph cluster_svc {
+    label="NotificationServiceImpl.createNotificationEvent()  —  one DB transaction"; fontname="Segoe UI"; fontsize=12; style="rounded,dashed"; color="#64748b";
+    s1 [label="1  Persist NotificationEvent\nevent_type, entity, payload, severity", fillcolor="#dbeafe"];
+    s2 [label="2  Read recipientType + recipientId\nfrom the payload", fillcolor="#dbeafe"];
+    s3 [label="3  Preference check\nenabled? severity ≥ threshold?", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+    s4 [label="4  Persist NotificationJob (IN_APP)\nstatus PENDING, or SCHEDULED if DIGEST\ndedup_key = eventId-type-id-channel", fillcolor="#dbeafe"];
+    skip [label="No job", shape=note, fillcolor="#f8fafc"];
+    s1 -> s2 -> s3;
+    s3 -> s4 [label=" yes"];
+    s3 -> skip [label=" no"];
+  }
+
+  prod [label="NotificationKafkaProducer.publishJob()\n@Async on notificationExecutor\nrenders the template (latest version, locale en)\nkey = recipientId", fillcolor="#ffedd5"];
+  kafka [label="Kafka\nnotification.jobs.inapp  (3 partitions)\nnotification.jobs.email  (3 partitions, no consumer yet)", shape=cylinder, fillcolor="#ffedd5"];
+  cons [label="NotificationKafkaConsumer.consumeInApp()\ngroup notification-inapp-consumer-group · manual ack", fillcolor="#ffedd5"];
+  quiet [label="In the recipient's\nquiet hours?", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
+  resched [label="status = SCHEDULED\nscheduled_for = quiet-hours end\nack (digest scheduler delivers later)", fillcolor="#fef3c7"];
+  redis [label="Redis Pub/Sub\nchannel notification:{TYPE}:{recipientId}\nthen status = SENT, ack", shape=cylinder, fillcolor="#fee2e2"];
+  listener [label="NotificationRedisMessageListener\n(subscribed to notification:*:* on every instance)", fillcolor="#dcfce7"];
+  sse [label="NotificationSseEmitterManager\nsendToRecipient() → every open tab of that user", fillcolor="#dcfce7"];
+  ui [label="Browser  EventSource\nGET /api/v1/notifications/stream/me?ticket=…\nevent: notification", shape=oval, fillcolor="#e0e7ff"];
+  read [label="PUT /api/v1/notifications/{id}/read\nsets sent_at", shape=note, fillcolor="#f8fafc"];
+
+  caller -> helper [label=" e.g. TASK_OVERDUE"];
+  helper -> s1 [label=" CreateNotificationEventRequest"];
+  s4 -> prod [label=" each job"];
+  prod -> kafka -> cons -> quiet;
+  quiet -> resched [label=" yes"];
+  quiet -> redis [label=" no"];
+  redis -> listener -> sse;
+  sse -> ui [label=" text/event-stream"];
+  ui -> read [style=dashed, label=" user opens it"];
+}

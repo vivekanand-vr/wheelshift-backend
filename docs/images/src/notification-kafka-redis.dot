@@ -1,0 +1,62 @@
+digraph NotificationKafkaRedis {
+  graph [label="Kafka and Redis across app instances — Kafka picks ONE consumer, Redis reaches EVERY instance", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.45, ranksep=0.65, bgcolor=white, newrank=true];
+  node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=12, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.2,0.1"];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  msg [label=<
+    <table border="0" cellborder="0" cellspacing="0" cellpadding="3">
+      <tr><td><b>NotificationJobMessage</b></td></tr>
+      <tr><td><font point-size="10">jobId · eventId · eventType · entityType · entityId</font></td></tr>
+      <tr><td><font point-size="10">recipientType · recipientId · channel · severity</font></td></tr>
+      <tr><td><font point-size="10">title · message (pre-rendered) · payload · occurredAt · createdAt</font></td></tr>
+    </table>>, fillcolor="#e0e7ff"];
+
+  prod [label="NotificationKafkaProducer   (any instance)\nidempotent producer · acks=all · retries=3\nrecord key = recipientId", fillcolor="#ffedd5"];
+
+  subgraph cluster_kafka {
+    label="Apache Kafka  (KRaft, single broker in docker-compose, replication factor 1)"; fontname="Segoe UI"; fontsize=12; style="rounded,filled"; fillcolor="#fff7ed"; color="#c2410c";
+    subgraph cluster_inapp {
+      label="notification.jobs.inapp"; fontsize=11; style="rounded"; color="#c2410c";
+      p0 [label="partition 0", shape=cylinder, fillcolor="#ffedd5"];
+      p1 [label="partition 1", shape=cylinder, fillcolor="#ffedd5"];
+      p2 [label="partition 2", shape=cylinder, fillcolor="#ffedd5"];
+    }
+    email [label="notification.jobs.email\n3 partitions\n(published to, not consumed yet)", shape=cylinder, fillcolor="#fde68a", style="filled,dashed"];
+  }
+
+  subgraph cluster_group {
+    label="consumer group  notification-inapp-consumer-group   (each partition is owned by one consumer)"; fontname="Segoe UI"; fontsize=11; style="rounded,dashed"; color="#64748b";
+    ca [label="Instance A\nNotificationKafkaConsumer\n(concurrency 2)", fillcolor="#dbeafe"];
+    cb [label="Instance B\nNotificationKafkaConsumer\n(concurrency 2)", fillcolor="#dbeafe"];
+  }
+
+  redis [label="Redis Pub/Sub\nPUBLISH notification:EMPLOYEE:42\n(fire-and-forget: delivered only to\ninstances subscribed right now)", shape=cylinder, fillcolor="#fee2e2"];
+
+  subgraph cluster_a {
+    label="Instance A"; fontname="Segoe UI"; fontsize=11; style="rounded"; color="#16a34a";
+    la [label="NotificationRedisMessageListener\nnotification:*:*", fillcolor="#dcfce7"];
+    ea [label="SseEmitterManager\nEMPLOYEE:42 → tab 1, tab 2", fillcolor="#dcfce7"];
+    la -> ea;
+  }
+  subgraph cluster_b {
+    label="Instance B"; fontname="Segoe UI"; fontsize=11; style="rounded"; color="#16a34a";
+    lb [label="NotificationRedisMessageListener\nnotification:*:*", fillcolor="#dcfce7"];
+    eb [label="SseEmitterManager\nEMPLOYEE:42 → tab 3", fillcolor="#dcfce7"];
+    lb -> eb;
+  }
+  t1 [label="Tab 1", shape=oval, fillcolor="#e0e7ff"];
+  t2 [label="Tab 2", shape=oval, fillcolor="#e0e7ff"];
+  t3 [label="Tab 3", shape=oval, fillcolor="#e0e7ff"];
+
+  msg -> prod [style=dashed, arrowhead=none];
+  prod -> p0 [label=" hash(key) % 3"];
+  prod -> p1;
+  prod -> p2;
+  prod -> email [style=dashed, label=" EMAIL jobs"];
+  p0 -> ca; p1 -> ca; p2 -> cb;
+  ca -> redis [label=" publish, mark SENT,\n then ack"];
+  cb -> redis;
+  redis -> la [label=" fan-out", color="#dc2626", fontcolor="#dc2626", penwidth=1.5];
+  redis -> lb [label=" fan-out", color="#dc2626", fontcolor="#dc2626", penwidth=1.5];
+  ea -> t1; ea -> t2; eb -> t3;
+}
