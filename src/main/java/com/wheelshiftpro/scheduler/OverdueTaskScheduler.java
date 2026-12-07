@@ -43,6 +43,8 @@ public class OverdueTaskScheduler {
 
     @Scheduled(cron = "${task.overdue.cron:0 0 8 * * *}")
     @SchedulerLock(name = "OverdueTaskScheduler", lockAtMostFor = "1h", lockAtLeastFor = "5m")
+    // Reads only: each notification is written in its own transaction (notifyEmployeeInNewTransaction),
+    // because INSERTs fail inside a read-only transaction on MySQL
     @Transactional(readOnly = true)
     public void detectOverdueTasks() {
         LocalDateTime now = LocalDateTime.now();
@@ -62,7 +64,7 @@ public class OverdueTaskScheduler {
 
             // Notify the task assignee
             if (task.getAssignee() != null) {
-                notificationEventHelper.notifyEmployee(
+                notificationEventHelper.notifyEmployeeInNewTransaction(
                         task.getAssignee().getId(),
                         NotificationEventType.TASK_OVERDUE,
                         "TASK",
@@ -77,7 +79,7 @@ public class OverdueTaskScheduler {
                 if (task.getAssignee() != null && manager.getId().equals(task.getAssignee().getId())) {
                     continue;
                 }
-                notificationEventHelper.notifyEmployee(
+                notificationEventHelper.notifyEmployeeInNewTransaction(
                         manager.getId(),
                         NotificationEventType.TASK_OVERDUE,
                         "TASK",

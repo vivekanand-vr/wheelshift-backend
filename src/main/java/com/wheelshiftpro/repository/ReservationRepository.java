@@ -61,7 +61,7 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long>,
     /**
      * Find expired reservations that need status update.
      */
-    @Query("SELECT r FROM Reservation r WHERE r.expiryDate < :currentTime AND r.status NOT IN ('EXPIRED', 'CANCELLED')")
+    @Query("SELECT r FROM Reservation r WHERE r.expiryDate < :currentTime AND r.status IN ('PENDING', 'CONFIRMED')")
     List<Reservation> findExpiredReservations(@Param("currentTime") LocalDateTime currentTime);
 
     /**

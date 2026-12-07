@@ -186,8 +186,11 @@ Car statuses are `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE` (there is no `UN
 - ✅ **MUST** — Car must exist
 - ✅ **MUST** — Target location must exist
 - ✅ **MUST** — Target location must have available capacity
-- ❌ **BLOCK** — Cannot move a car with status `SOLD`
+- ✅ **BLOCK** — Cannot move a car with status `SOLD` (`409 INVALID_VEHICLE_STATUS`; motorcycles: `SOLD` or `EXPORTED`)
+- ✅ Moving a vehicle to the location it is already at is a no-op (no capacity needed, no movement record)
 - ⚠️ **SHOULD** — Warn if moving a car that is `RESERVED`
+
+**Storage counts:** `currentCarCount` / `currentMotorcycleCount` always equal the vehicles in stock at the location: every status except `SOLD` (and `EXPORTED` for motorcycles). All create, move, delete, sale, sale-delete and motorcycle `EXPORTED` status changes go through `StorageLocationOccupancy`; there are no database triggers. V30 recounted existing data.
 
 **Side Effects:**
 1. ✅ `car.storageLocation` is updated to the new location
@@ -213,7 +216,7 @@ All business logic mirrors the car section (1.1–1.5) with the following differ
 | Extra fields to validate | — | `engineNumber`, `chassisNumber`, `insuranceExpiryDate`, `pollutionCertificateExpiry` |
 | Status blocker on delete | `RESERVED`, `SOLD` | `RESERVED`, `SOLD` |
 | Movement record entity | `CarMovement` | `MotorcycleMovement` |
-| Reservations / sales | `carId`, `409 CAR_NOT_AVAILABLE` / `CAR_ALREADY_SOLD` | `motorcycleId`, `409 MOTORCYCLE_NOT_AVAILABLE` / `MOTORCYCLE_ALREADY_SOLD`; storage `currentMotorcycleCount` is maintained by V19 DB triggers, not the service |
+| Reservations / sales | `carId`, `409 CAR_NOT_AVAILABLE` / `CAR_ALREADY_SOLD` | `motorcycleId`, `409 MOTORCYCLE_NOT_AVAILABLE` / `MOTORCYCLE_ALREADY_SOLD`; `currentMotorcycleCount` is maintained by the service exactly like `currentCarCount` (`StorageLocationOccupancy`) |
 | Data scope / ACL | `LOCATION` scope and per-record ACLs apply | `LOCATION` scope applies (also to counts, total value and average price); motorcycles are not an ACL resource type |
 | Statuses | `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE` | `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE`, `INSPECTION_PENDING`, `ON_HOLD`, `DAMAGED`, `TRANSFER_PENDING`, `EXPORTED` |
 | Manual status changes (`PUT /motorcycles/{id}/status {status}`) | `AVAILABLE` ⇄ `MAINTENANCE` | Any non-`RESERVED`/`SOLD` status; `RESERVED`/`SOLD` only via workflows |
@@ -695,7 +698,7 @@ IN_PROGRESS → CLOSED
 
 **Side Effects:** Identical to creating a sale (see BL 11.1) plus:
 1. ✅ Sale is created at the vehicle's `sellingPrice` with a default 5% commission rate, and returned as `SaleResponse`
-2. ✅ Reservation stays `CONFIRMED` (treated as fulfilled — there is no `CONVERTED` status)
+2. ✅ Reservation becomes `FULFILLED` (terminal: it can no longer be cancelled, edited or expired; 409 `RESERVATION_FULFILLED`)
 3. Follows all Sale creation side effects
 
 ---
@@ -724,8 +727,8 @@ IN_PROGRESS → CLOSED
 2. ✅ **Commission Calculation** — `totalCommission = salePrice × commissionRate / 100`; auto-calculated and stored on the `Sale`
 3. ✅ **Vehicle Status** — Vehicle status → `SOLD`
 4. ✅ **Client Purchase Count** — `client.totalPurchases` is incremented by 1; `client.lastPurchase` is set to today
-5. ✅ **Active Reservations** — Every active (`PENDING` / `CONFIRMED`) reservation of this vehicle is set to `CONFIRMED` (fulfilled); same for cars and motorcycles
-6. ✅ **Storage Location Count** — Vehicle is considered sold; for a car the service explicitly decrements `storageLocation.currentCarCount` by 1. For a motorcycle the service does not touch the count: `currentMotorcycleCount` is maintained by the V19 database triggers
+5. ✅ **Active Reservations** — Every active (`PENDING` / `CONFIRMED`) reservation of this vehicle is set to `FULFILLED`; same for cars and motorcycles
+6. ✅ **Storage Location Count** — The sold vehicle leaves stock: `currentCarCount` or `currentMotorcycleCount` of its location is decremented by 1
 7. ⚠️ **Financial Transaction** — Automatically create a `FinancialTransaction` of type `SALE` with `amount = salePrice`, linked to the sale and to the vehicle (for a motorcycle: `vehicleType = MOTORCYCLE`, description "…motorcycle VIN: …")
 8. 🔔 **Notify Finance Team** — `SALE_COMPLETED` notification for recording and commission confirmation
 9. 🔔 **Notify Admin/Store Manager** — Vehicle is sold and leaves inventory
@@ -766,8 +769,8 @@ IN_PROGRESS → CLOSED
 - ✅ **MUST** — Blocked (`409 HAS_FINANCIAL_TRANSACTIONS`) only if a non-`SALE` ledger row for the vehicle has a `transactionDate` on or after the sale's `saleDate` (e.g. a `REFUND` or `FEE` recorded after the sale). Earlier history (`PURCHASE`, `REPAIR`, a `DEPOSIT` before the sale) does not block. Works for car and motorcycle sales alike
 
 **Side Effects:**
-1. ✅ Sale is deleted, together with the vehicle's `SALE` ledger row(s) auto-created for it. The reservations the sale fulfilled (left `CONFIRMED` by the sale) are set to `CANCELLED`, so the vehicle can be reserved again
-2. ✅ Vehicle status reverts to `AVAILABLE`
+1. ✅ Sale is deleted, together with the vehicle's `SALE` ledger row(s) auto-created for it. The reservations the sale fulfilled (`FULFILLED`) are set to `CANCELLED`, so the vehicle can be reserved again
+2. ✅ Vehicle status reverts to `AVAILABLE` and the vehicle takes its slot at its storage location again (`409 LOCATION_FULL` if the location filled up since the sale; the sale is then kept)
 3. ✅ `client.totalPurchases` is decremented
 4. 📝 **Audit Log** — Entry: `{actorId} deleted sale {saleId}` with justification required
 
@@ -1168,9 +1171,10 @@ These are the rules enforced by the services and advertised to clients through `
 
 ![Reservation status state machine](images/reservation-status-fsm.png)
 
-- Statuses: `PENDING`, `CONFIRMED`, `EXPIRED`, `CANCELLED`. New reservations are created directly as `CONFIRMED`.
+- Statuses: `PENDING`, `CONFIRMED` (both *active*), `FULFILLED`, `EXPIRED`, `CANCELLED`. New reservations are created directly as `CONFIRMED`.
 - `PENDING` / `CONFIRMED` → `CANCELLED` via `POST /reservations/{id}/cancel`; → `EXPIRED` via the expiry scheduler. Both release the vehicle back to `AVAILABLE`.
-- Convert to sale requires `CONFIRMED` **and** `depositPaid = true`; the reservation stays `CONFIRMED` (fulfilled) and the vehicle becomes `SOLD`.
+- Convert to sale requires `CONFIRMED` **and** `depositPaid = true`; the reservation becomes `FULFILLED` and the vehicle becomes `SOLD`.
+- A `FULFILLED` reservation cannot be cancelled, deleted or re-statused (409 `RESERVATION_FULFILLED`; delete the sale instead) and is never expired. Cancelling or expiring a reservation returns the vehicle to `AVAILABLE` only while it is still `RESERVED`, so a sold vehicle is never released.
 - `EXPIRED` and `CANCELLED` are terminal.
 
 ---

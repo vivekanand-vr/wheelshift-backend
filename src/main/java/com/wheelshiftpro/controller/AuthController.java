@@ -11,6 +11,7 @@ import com.wheelshiftpro.security.EmployeeUserDetails;
 import com.wheelshiftpro.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,6 +30,8 @@ import org.springframework.web.bind.annotation.*;
  * <ul>
  *   <li>401 {@code AUTHENTICATION_FAILED} — unknown email or wrong password (same message for both)</li>
  *   <li>403 {@code ACCOUNT_INACTIVE} — valid credentials, but the account is INACTIVE / SUSPENDED</li>
+ *   <li>429 {@code TOO_MANY_LOGIN_ATTEMPTS} — too many attempts from the IP or failures for the email
+ *       ({@code Retry-After} header gives the seconds to wait)</li>
  *   <li>401 {@code SESSION_EXPIRED} — {@code /me} called without a valid token</li>
  * </ul>
  */
@@ -46,8 +49,10 @@ public class AuthController {
     @PostMapping("/login")
     @Operation(summary = "Login",
                description = "Authenticate an employee and return a JWT with profile, roles, effective permissions, data scopes and token expiry")
-    public ResponseEntity<ApiResponse<AuthResponse>> login(@Valid @RequestBody LoginRequest request) {
-        AuthResponse response = authService.login(request);
+    public ResponseEntity<ApiResponse<AuthResponse>> login(@Valid @RequestBody LoginRequest request,
+                                                           HttpServletRequest httpRequest) {
+        // getRemoteAddr is the real client when server.forward-headers-strategy trusts the proxy (see prod profile)
+        AuthResponse response = authService.login(request, httpRequest.getRemoteAddr());
         return ResponseEntity.ok(ApiResponse.success("Login successful", response));
     }
 
@@ -65,13 +70,15 @@ public class AuthController {
     @PutMapping("/me/password")
     @Operation(summary = "Change my password",
                description = "Requires the current password. 409 INVALID_CURRENT_PASSWORD / PASSWORD_UNCHANGED. "
-                       + "Existing tokens stay valid until they expire (stateless JWT).")
-    public ResponseEntity<ApiResponse<Void>> changePassword(
+                       + "Every token issued before the change is revoked (401 TOKEN_REVOKED on every device, "
+                       + "including the token used for this call). The response carries a new session with a "
+                       + "fresh accessToken: replace the stored token with it.")
+    public ResponseEntity<ApiResponse<AuthResponse>> changePassword(
             Authentication authentication,
             @Valid @RequestBody ChangePasswordRequest request) {
         EmployeeUserDetails principal = requireEmployee(authentication);
-        authService.changePassword(principal.getId(), request);
-        return ResponseEntity.ok(ApiResponse.<Void>success("Password changed successfully", null));
+        AuthResponse response = authService.changePassword(principal.getId(), request);
+        return ResponseEntity.ok(ApiResponse.success("Password changed successfully", response));
     }
 
     @PutMapping("/me/profile")
@@ -108,8 +115,20 @@ public class AuthController {
                 .build()));
     }
 
+    @PostMapping("/logout-all")
+    @Operation(summary = "Log out of all sessions",
+               description = "Revokes every access token of the authenticated employee, on every device, including "
+                       + "the one used for this call (they get 401 TOKEN_REVOKED). Log in again afterwards.")
+    public ResponseEntity<ApiResponse<Void>> logoutAll(Authentication authentication) {
+        EmployeeUserDetails principal = requireEmployee(authentication);
+        authService.logoutAllSessions(principal.getId());
+        SecurityContextHolder.clearContext();
+        return ResponseEntity.ok(ApiResponse.<Void>success("Signed out of all sessions", null));
+    }
+
     @PostMapping("/logout")
-    @Operation(summary = "Logout", description = "Logout current user (client should discard JWT token)")
+    @Operation(summary = "Logout", description = "Logout current user (client should discard JWT token). "
+            + "Only this device: other sessions stay signed in. Use POST /logout-all to revoke every token.")
     public ResponseEntity<ApiResponse<Void>> logout() {
         SecurityContextHolder.clearContext();
         return ResponseEntity.ok(ApiResponse.<Void>success(

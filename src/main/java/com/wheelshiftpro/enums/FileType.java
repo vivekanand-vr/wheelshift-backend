@@ -14,8 +14,9 @@ public enum FileType {
     
     IMAGE(
         "Image files",
-        Arrays.asList("jpg", "jpeg", "png", "gif", "bmp", "webp", "svg"),
-        Arrays.asList("image/jpeg", "image/png", "image/gif", "image/bmp", "image/webp", "image/svg+xml"),
+        // No SVG: it can carry scripts that would run in the API's origin (see FileContentTypes)
+        Arrays.asList("jpg", "jpeg", "png", "gif", "bmp", "webp"),
+        Arrays.asList("image/jpeg", "image/png", "image/gif", "image/bmp", "image/webp"),
         10 * 1024 * 1024, // 10 MB
         "images"
     ),

@@ -258,8 +258,9 @@ GET /api/v1/files/public/{fileId}?exp={epochSeconds}&sig={signature}[&download=t
 Example (copied verbatim from a *Url field in an API response):
 GET /api/v1/files/public/550e8400-e29b-41d4-a716-446655440000?exp=1796378400&sig=Xk3q9…
 
-Response: Binary file data (inline, or attachment with download=true)
-Headers: X-Content-Type-Options: nosniff, Cache-Control: private, max-age=3600
+Response: Binary file data (inline for images/PDF/text, otherwise or with download=true an attachment)
+Headers: X-Content-Type-Options: nosniff, Content-Security-Policy (see Security Considerations),
+         Cache-Control: private, max-age=3600
 Invalid/expired/tampered link: 403 { "code": "INVALID_FILE_SIGNATURE", ... }
 ```
 
@@ -284,7 +285,8 @@ Authorization: Bearer <jwt>
 Example:
 GET /api/v1/files/550e8400-e29b-41d4-a716-446655440000
 
-Response: Binary file data with Content-Disposition: inline
+Response: Binary file data with Content-Disposition: inline (images, PDF and plain text only;
+          every other type is always an attachment)
 ```
 
 Because a browser `<img>` cannot send the `Authorization` header, use the signed URL for display; the
@@ -579,12 +581,14 @@ Each file type has specific configuration:
 
 | Type | Extensions | Max Size | Storage Path |
 |------|-----------|----------|--------------|
-| IMAGE | jpg, jpeg, png, gif, bmp, webp, svg | 10 MB | images/ |
+| IMAGE | jpg, jpeg, png, gif, bmp, webp | 10 MB | images/ |
 | PDF | pdf | 20 MB | pdfs/ |
 | EXCEL | xls, xlsx, xlsm, xlsb | 15 MB | excel/ |
 | CSV | csv | 10 MB | csv/ |
 | DOCUMENT | doc, docx, txt, rtf, odt | 15 MB | documents/ |
-| OTHER | * | 10 MB | other/ |
+| OTHER | * except active content (below) | 10 MB | other/ |
+
+**Never accepted, for any type (OTHER included):** files a browser could run as a document, because they are served from the API's own origin: `svg`, `svgz`, `html`, `htm`, `xhtml`, `xht`, `shtml`, `mht`, `mhtml`, `xml`, `xsl`, `xslt`, `js`, `mjs`, `swf`, `hta`, and any upload whose declared MIME type is HTML, XML (`text/xml`, `application/xml`, `…+xml` such as `image/svg+xml`), JavaScript, Flash or HTA. The upload fails with 400 ("can contain scripts"). Office types (`application/vnd.openxmlformats-…`) are not affected. The rules live in `utils/FileContentTypes`.
 
 To modify these, edit the `FileType` enum. Clients can read the live values from
 `GET /api/v1/meta/file-types` (`allowedExtensions`, `allowedMimeTypes`, `maxSizeBytes` per type; `Cache-Control: private, max-age=3600`).
@@ -659,7 +663,11 @@ curl -X GET http://localhost:8080/api/v1/files/statistics -H "Authorization: Bea
 1. **Authentication**: All file endpoints require a JWT except `GET /files/public/{fileId}`, which is gated by the HMAC signature and expiry instead
 2. **Role checks**: archive/restore require SUPER_ADMIN, ADMIN or STORE_MANAGER; soft/hard delete, statistics and cleanup require SUPER_ADMIN or ADMIN
 3. **Signed URLs are bearer links**: anyone holding a URL can fetch the file until it expires — don't log or share them beyond the UI
-4. **Content sniffing**: file responses send `X-Content-Type-Options: nosniff`
+4. **What the browser is told** (`FileStorageController.serveFile`):
+   - `Content-Type` comes from a server-side allow-list keyed by the stored extension (`FileContentTypes`), never from the type the uploader declared; anything not on the list is `application/octet-stream`. The stored `mimeType` is also chosen by the server at upload.
+   - Only images (jpg, jpeg, png, gif, bmp, webp), PDF and plain text are ever `inline`; everything else, including SVG files uploaded before SVG was refused, is an `attachment`.
+   - `Content-Security-Policy: default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox` (PDFs get the same without `sandbox`, which would stop browsers' built-in PDF viewers), plus `X-Content-Type-Options: nosniff`.
+   - The file name is encoded per RFC 6266 (`filename*=UTF-8''…`), so quotes and non-ASCII characters cannot break the header.
 5. **File scanning**: Consider adding antivirus scanning for uploads
 6. **Rate limiting**: Implement rate limiting for upload endpoints
 7. **CORS configuration**: `cors.allowed-origins` (env `CORS_ALLOWED_ORIGINS`); `Content-Disposition` is an exposed header

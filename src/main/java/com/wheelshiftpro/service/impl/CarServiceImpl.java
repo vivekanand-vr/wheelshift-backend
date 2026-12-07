@@ -1,5 +1,8 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.service.StorageLocationOccupancy;
+import com.wheelshiftpro.enums.VehicleType;
+
 import java.util.Optional;
 import org.springframework.data.jpa.domain.Specification;
 import com.wheelshiftpro.utils.ScopeSpecifications;
@@ -88,7 +91,6 @@ public class CarServiceImpl implements CarService {
             location = storageLocationRepository.findById(request.getStorageLocationId())
                     .orElseThrow(() -> new ResourceNotFoundException("StorageLocation", "id",
                             request.getStorageLocationId()));
-
             if (!location.hasCapacity()) {
                 throw new BusinessException("Storage location has reached maximum capacity", "LOCATION_FULL");
             }
@@ -98,12 +100,11 @@ public class CarServiceImpl implements CarService {
         car.setCarModel(carModel);
         car.setStorageLocation(location);
 
-        Car saved = carRepository.save(car);
-
-        if (saved.getStorageLocation() != null) {
-            location.setCurrentCarCount(location.getCurrentCarCount() + 1);
-            storageLocationRepository.save(location);
+        // Take the slot first (409 LOCATION_FULL), so a full location never gets the car
+        if (StorageLocationOccupancy.occupiesSlot(car.getStatus())) {
+            StorageLocationOccupancy.occupy(storageLocationRepository, location, VehicleType.CAR);
         }
+        Car saved = carRepository.save(car);
 
         log.info("Created car with ID: {} and VIN: {}", saved.getId(), saved.getVinNumber());
         auditService.log(AuditCategory.CAR, saved.getId(), "CREATE", AuditLevel.REGULAR,
@@ -207,10 +208,8 @@ public class CarServiceImpl implements CarService {
                     "Cannot delete car with existing financial transactions", "CAR_HAS_TRANSACTIONS");
         }
 
-        if (car.getStorageLocation() != null) {
-            StorageLocation location = car.getStorageLocation();
-            location.setCurrentCarCount(location.getCurrentCarCount() - 1);
-            storageLocationRepository.save(location);
+        if (StorageLocationOccupancy.occupiesSlot(car.getStatus())) {
+            StorageLocationOccupancy.release(storageLocationRepository, car.getStorageLocation(), VehicleType.CAR);
         }
 
         String vinNumber = car.getVinNumber();
@@ -306,6 +305,9 @@ public class CarServiceImpl implements CarService {
         assertCarInScope(car);
 
         dataScopeFilter.assertLocationAllowed(locationId, null, null);
+        if (car.getStorageLocation() != null && java.util.Objects.equals(car.getStorageLocation().getId(), locationId)) {
+            return carMapper.toResponse(car); // already there: no move, no count change, no movement record
+        }
         applyCarMove(car, locationId);
 
         Car updated = carRepository.save(car);
@@ -318,22 +320,15 @@ public class CarServiceImpl implements CarService {
      * The car entity is NOT saved here — caller must save() after.
      */
     private void applyCarMove(Car car, Long newLocationId) {
+        if (!StorageLocationOccupancy.occupiesSlot(car.getStatus())) {
+            throw new BusinessException("A sold car cannot be moved", "INVALID_VEHICLE_STATUS");
+        }
         StorageLocation newLocation = storageLocationRepository.findById(newLocationId)
                 .orElseThrow(() -> new ResourceNotFoundException("StorageLocation", "id", newLocationId));
 
-        if (!newLocation.hasCapacity()) {
-            throw new BusinessException("Storage location has reached maximum capacity", "LOCATION_FULL");
-        }
-
         StorageLocation oldLocation = car.getStorageLocation();
-
-        if (oldLocation != null) {
-            oldLocation.setCurrentCarCount(oldLocation.getCurrentCarCount() - 1);
-            storageLocationRepository.save(oldLocation);
-        }
-
-        newLocation.setCurrentCarCount(newLocation.getCurrentCarCount() + 1);
-        storageLocationRepository.save(newLocation);
+        StorageLocationOccupancy.occupy(storageLocationRepository, newLocation, VehicleType.CAR);
+        StorageLocationOccupancy.release(storageLocationRepository, oldLocation, VehicleType.CAR);
 
         Employee movedBy = resolveCurrentEmployee();
 
@@ -407,6 +402,16 @@ public class CarServiceImpl implements CarService {
     public BigDecimal calculateInventoryValue() {
         log.debug("Calculating total inventory value");
 
+        // A location-scoped employee sees the value of the stock at their locations only
+        Optional<LocationScope> scope = dataScopeFilter.locationRestriction();
+        if (scope.isPresent()) {
+            Specification<Car> inStock = ScopeSpecifications.<Car>locationScope(scope.get())
+                    .and((r, q, cb) -> r.get("status").in(CarStatus.AVAILABLE, CarStatus.RESERVED));
+            return carRepository.findAll(inStock).stream()
+                    .map(Car::getPurchasePrice)
+                    .filter(java.util.Objects::nonNull)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+        }
         BigDecimal total = carRepository.calculateTotalInventoryValue();
         return total != null ? total : BigDecimal.ZERO;
     }

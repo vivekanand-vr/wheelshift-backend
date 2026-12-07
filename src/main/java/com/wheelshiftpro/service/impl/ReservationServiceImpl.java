@@ -206,9 +206,10 @@ public class ReservationServiceImpl implements ReservationService {
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation", "id", id));
         assertReservationInScope(reservation);
 
+        assertNotFulfilled(reservation);
         // Revert vehicle status if reservation is active
-        if (reservation.getStatus() == ReservationStatus.CONFIRMED || reservation.getStatus() == ReservationStatus.PENDING) {
-            releaseVehicle(reservation, false);
+        if (reservation.getStatus().isActive()) {
+            releaseVehicle(reservation);
         }
 
         auditService.log(AuditCategory.RESERVATION, id, "DELETE", AuditLevel.HIGH,
@@ -266,12 +267,17 @@ public class ReservationServiceImpl implements ReservationService {
         assertReservationInScope(reservation);
 
         ReservationStatus previousStatus = reservation.getStatus();
+        assertNotFulfilled(reservation);
+        if (status == ReservationStatus.FULFILLED) {
+            throw new BusinessException("A reservation is fulfilled only by converting it to a sale",
+                    "INVALID_RESERVATION_STATUS");
+        }
         reservation.setStatus(status);
 
         // Revert vehicle status if cancelled or expired
         if (status == ReservationStatus.CANCELLED || status == ReservationStatus.EXPIRED) {
-            if (previousStatus == ReservationStatus.CONFIRMED || previousStatus == ReservationStatus.PENDING) {
-                releaseVehicle(reservation, false);
+            if (previousStatus.isActive()) {
+                releaseVehicle(reservation);
             }
         }
 
@@ -352,8 +358,8 @@ public class ReservationServiceImpl implements ReservationService {
         // Create the sale (all sale creation side effects handled by SaleService)
         SaleResponse saleResponse = saleService.createSale(saleRequest);
 
-        // Update reservation status to fulfilled
-        reservation.setStatus(ReservationStatus.CONFIRMED);
+        // The sale consumed the reservation (createSale already fulfils the vehicle's active reservations)
+        reservation.setStatus(ReservationStatus.FULFILLED);
         reservationRepository.save(reservation);
 
         auditService.log(AuditCategory.RESERVATION, reservationId, "CONVERT_TO_SALE", AuditLevel.CRITICAL,
@@ -372,14 +378,15 @@ public class ReservationServiceImpl implements ReservationService {
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation", "id", reservationId));
         assertReservationInScope(reservation);
 
-        if (reservation.getStatus() != ReservationStatus.CONFIRMED && reservation.getStatus() != ReservationStatus.PENDING) {
+        assertNotFulfilled(reservation);
+        if (!reservation.getStatus().isActive()) {
             throw new BusinessException("Only confirmed or pending reservations can be cancelled", "INVALID_RESERVATION_STATUS");
         }
 
         reservation.setStatus(ReservationStatus.CANCELLED);
 
         // Revert vehicle status
-        releaseVehicle(reservation, false);
+        releaseVehicle(reservation);
 
         Reservation updated = reservationRepository.save(reservation);
 
@@ -401,7 +408,7 @@ public class ReservationServiceImpl implements ReservationService {
             reservation.setStatus(ReservationStatus.EXPIRED);
 
             // Revert vehicle status (only if it is still held by this reservation)
-            releaseVehicle(reservation, true);
+            releaseVehicle(reservation);
 
             reservationRepository.save(reservation);
 
@@ -431,21 +438,30 @@ public class ReservationServiceImpl implements ReservationService {
     }
 
     /**
-     * Puts the reserved vehicle (car or motorcycle) back to AVAILABLE.
-     *
-     * @param onlyIfReserved when true, the vehicle is only released if it is still RESERVED
-     *                       (used by the expiry job so a vehicle that was meanwhile sold is untouched)
+     * 409 {@code RESERVATION_FULFILLED} when a sale has consumed the reservation: cancelling, deleting or
+     * re-statusing it would undo part of a sale.
      */
-    private void releaseVehicle(Reservation reservation, boolean onlyIfReserved) {
+    private static void assertNotFulfilled(Reservation reservation) {
+        if (reservation.getStatus() == ReservationStatus.FULFILLED) {
+            throw new BusinessException("The reservation was fulfilled by a sale; delete the sale instead",
+                    "RESERVATION_FULFILLED");
+        }
+    }
+
+    /**
+     * Puts the reserved vehicle (car or motorcycle) back to AVAILABLE, but only while it is still RESERVED: a
+     * vehicle that was sold, or moved to maintenance, meanwhile is never touched.
+     */
+    private void releaseVehicle(Reservation reservation) {
         if (reservation.getMotorcycle() != null) {
             Motorcycle motorcycle = reservation.getMotorcycle();
-            if (!onlyIfReserved || motorcycle.getStatus() == MotorcycleStatus.RESERVED) {
+            if (motorcycle.getStatus() == MotorcycleStatus.RESERVED) {
                 motorcycle.setStatus(MotorcycleStatus.AVAILABLE);
                 motorcycleRepository.save(motorcycle);
             }
         } else if (reservation.getCar() != null) {
             Car car = reservation.getCar();
-            if (!onlyIfReserved || car.getStatus() == CarStatus.RESERVED) {
+            if (car.getStatus() == CarStatus.RESERVED) {
                 car.setStatus(CarStatus.AVAILABLE);
                 carRepository.save(car);
             }

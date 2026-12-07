@@ -53,6 +53,8 @@ public class EventReminderScheduler {
 
     @Scheduled(fixedDelayString = "${event.reminder.check-interval-ms:3600000}")
     @SchedulerLock(name = "EventReminderScheduler", lockAtMostFor = "55m", lockAtLeastFor = "5m")
+    // Reads only: each notification is written in its own transaction (notifyEmployeeInNewTransaction),
+    // because INSERTs fail inside a read-only transaction on MySQL
     @Transactional(readOnly = true)
     public void sendEventReminders() {
         LocalDateTime now = LocalDateTime.now();
@@ -88,7 +90,7 @@ public class EventReminderScheduler {
             );
 
             for (Employee recipient : recipients) {
-                notificationEventHelper.notifyEmployee(
+                notificationEventHelper.notifyEmployeeInNewTransaction(
                         recipient.getId(),
                         NotificationEventType.EVENT_REMINDER,
                         "EVENT",

@@ -79,7 +79,7 @@ class EventReminderSchedulerTest {
             scheduler.sendEventReminders();
 
             verify(notificationEventHelper, never())
-                    .notifyEmployee(anyLong(), any(), any(), anyLong(), any());
+                    .notifyEmployeeInNewTransaction(anyLong(), any(), any(), anyLong(), any());
         }
 
         @Test
@@ -100,7 +100,7 @@ class EventReminderSchedulerTest {
 
             scheduler.sendEventReminders();
 
-            verify(notificationEventHelper).notifyEmployee(
+            verify(notificationEventHelper).notifyEmployeeInNewTransaction(
                     eq(10L), eq(NotificationEventType.EVENT_REMINDER), eq("EVENT"), eq(1L), any());
         }
 
@@ -122,7 +122,7 @@ class EventReminderSchedulerTest {
 
             scheduler.sendEventReminders();
 
-            verify(notificationEventHelper).notifyEmployee(
+            verify(notificationEventHelper).notifyEmployeeInNewTransaction(
                     eq(20L), eq(NotificationEventType.EVENT_REMINDER), eq("EVENT"), eq(2L), any());
         }
 
@@ -138,7 +138,7 @@ class EventReminderSchedulerTest {
             scheduler.sendEventReminders();
 
             verify(notificationEventHelper, never())
-                    .notifyEmployee(anyLong(), any(), any(), anyLong(), any());
+                    .notifyEmployeeInNewTransaction(anyLong(), any(), any(), anyLong(), any());
         }
 
         @Test
@@ -159,7 +159,7 @@ class EventReminderSchedulerTest {
             ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
             scheduler.sendEventReminders();
 
-            verify(notificationEventHelper).notifyEmployee(
+            verify(notificationEventHelper).notifyEmployeeInNewTransaction(
                     eq(30L), eq(NotificationEventType.EVENT_REMINDER), eq("EVENT"), eq(4L), captor.capture());
 
             assertThat(captor.getValue())
@@ -188,7 +188,7 @@ class EventReminderSchedulerTest {
             ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
             scheduler.sendEventReminders();
 
-            verify(notificationEventHelper).notifyEmployee(
+            verify(notificationEventHelper).notifyEmployeeInNewTransaction(
                     eq(40L), eq(NotificationEventType.EVENT_REMINDER), eq("EVENT"), eq(5L), captor.capture());
 
             assertThat(captor.getValue()).containsEntry("eventTitle", "Fallback Name");
@@ -210,7 +210,7 @@ class EventReminderSchedulerTest {
             scheduler.sendEventReminders();
 
             verify(notificationEventHelper, times(1))
-                    .notifyEmployee(eq(99L), eq(NotificationEventType.EVENT_REMINDER),
+                    .notifyEmployeeInNewTransaction(eq(99L), eq(NotificationEventType.EVENT_REMINDER),
                             eq("EVENT"), eq(6L), any());
         }
 
@@ -233,7 +233,7 @@ class EventReminderSchedulerTest {
 
             // One notification per event per recipient = 2 total
             verify(notificationEventHelper, times(2))
-                    .notifyEmployee(eq(50L), eq(NotificationEventType.EVENT_REMINDER), eq("EVENT"), anyLong(), any());
+                    .notifyEmployeeInNewTransaction(eq(50L), eq(NotificationEventType.EVENT_REMINDER), eq("EVENT"), anyLong(), any());
         }
     }
 }

@@ -9,10 +9,14 @@ import com.wheelshiftpro.dto.response.SimilarMotorcycleDto;
 import com.wheelshiftpro.dto.response.SimilarMotorcyclesResponse;
 import com.wheelshiftpro.entity.Car;
 import com.wheelshiftpro.entity.Motorcycle;
+import com.wheelshiftpro.entity.StorageLocation;
+import com.wheelshiftpro.enums.rbac.ResourceType;
 import com.wheelshiftpro.exception.ResourceNotFoundException;
 import com.wheelshiftpro.repository.CarRepository;
 import com.wheelshiftpro.repository.MotorcycleRepository;
 import com.wheelshiftpro.service.RecommendationService;
+import com.wheelshiftpro.service.rbac.DataScopeFilter;
+import com.wheelshiftpro.service.rbac.ScopeContext;
 import com.wheelshiftpro.utils.FileUrlBuilder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -32,12 +36,18 @@ public class RecommendationServiceImpl implements RecommendationService {
     private final CarRepository carRepository;
     private final MotorcycleRepository motorcycleRepository;
     private final AIServiceClient aiServiceClient;
+    private final DataScopeFilter dataScopeFilter;
 
+    /**
+     * 403 {@code DATA_SCOPE_DENIED} when the source car is outside the caller's location scope; suggested cars
+     * outside the scope are left out of the result.
+     */
     @Override
     @Transactional(readOnly = true)
     public SimilarCarsResponse getSimilarCars(Long carId, int limit) {
-        carRepository.findById(carId)
+        Car source = carRepository.findById(carId)
                 .orElseThrow(() -> new ResourceNotFoundException("Car", "id", carId));
+        dataScopeFilter.assertLocationAllowed(locationId(source.getStorageLocation()), ResourceType.CAR, carId);
 
         Optional<SimilarVehiclesResponseDto> aiResult =
                 aiServiceClient.getSimilarVehicles(carId, "car", limit);
@@ -56,7 +66,9 @@ public class RecommendationServiceImpl implements RecommendationService {
                 .map(SimilarVehicleDto::vehicleId)
                 .collect(Collectors.toList());
 
+        Optional<ScopeContext> scope = dataScopeFilter.restriction();
         Map<Long, Car> carsById = carRepository.findAllById(suggestedIds).stream()
+                .filter(car -> scope.map(s -> s.allowsVehicle(car, null)).orElse(true))
                 .collect(Collectors.toMap(Car::getId, Function.identity()));
 
         Map<Long, SimilarVehicleDto> scoreMap = aiResponse.suggestions().stream()
@@ -94,11 +106,14 @@ public class RecommendationServiceImpl implements RecommendationService {
                 .build();
     }
 
+    /** Same scope rules as {@link #getSimilarCars}. */
     @Override
     @Transactional(readOnly = true)
     public SimilarMotorcyclesResponse getSimilarMotorcycles(Long motorcycleId, int limit) {
-        motorcycleRepository.findById(motorcycleId)
+        Motorcycle source = motorcycleRepository.findById(motorcycleId)
                 .orElseThrow(() -> new ResourceNotFoundException("Motorcycle", "id", motorcycleId));
+        // Motorcycles are not an ACL resource type, so there is no per-record exception
+        dataScopeFilter.assertLocationAllowed(locationId(source.getStorageLocation()), null, null);
 
         Optional<SimilarVehiclesResponseDto> aiResult =
                 aiServiceClient.getSimilarVehicles(motorcycleId, "motorcycle", limit);
@@ -117,7 +132,9 @@ public class RecommendationServiceImpl implements RecommendationService {
                 .map(SimilarVehicleDto::vehicleId)
                 .collect(Collectors.toList());
 
+        Optional<ScopeContext> scope = dataScopeFilter.restriction();
         Map<Long, Motorcycle> motorcyclesById = motorcycleRepository.findAllById(suggestedIds).stream()
+                .filter(motorcycle -> scope.map(s -> s.allowsVehicle(null, motorcycle)).orElse(true))
                 .collect(Collectors.toMap(Motorcycle::getId, Function.identity()));
 
         Map<Long, SimilarVehicleDto> scoreMap = aiResponse.suggestions().stream()
@@ -155,5 +172,9 @@ public class RecommendationServiceImpl implements RecommendationService {
                 .similaritiesAvailable(true)
                 .method(aiResponse.method())
                 .build();
+    }
+
+    private static Long locationId(StorageLocation location) {
+        return location != null ? location.getId() : null;
     }
 }

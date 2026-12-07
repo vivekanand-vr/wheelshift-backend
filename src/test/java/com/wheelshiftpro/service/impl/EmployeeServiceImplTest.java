@@ -222,6 +222,23 @@ class EmployeeServiceImplTest {
 
             verify(passwordEncoder).encode("newPass");
             assertThat(entity.getPasswordHash()).isEqualTo("newHashed");
+            // an admin-set password ends the employee's existing sessions
+            assertThat(entity.getTokenVersion()).isEqualTo(1);
+        }
+
+        @Test
+        void noPassword_keepsTokens() {
+            EmployeeRequest request = requestWithPassword("a@a.com", null);
+            Employee entity = employeeWithId(1L, "a@a.com");
+
+            when(employeeRepository.findById(1L)).thenReturn(Optional.of(entity));
+            when(employeeRepository.existsByEmailAndIdNot("a@a.com", 1L)).thenReturn(false);
+            when(employeeRepository.save(entity)).thenReturn(entity);
+            when(employeeMapper.toResponse(entity)).thenReturn(new EmployeeResponse());
+
+            employeeService.updateEmployee(1L, request);
+
+            assertThat(entity.getTokenVersion()).isZero();
         }
 
         @Test
@@ -351,6 +368,22 @@ class EmployeeServiceImplTest {
             assertThat(entity.getStatus()).isEqualTo(EmployeeStatus.INACTIVE);
             verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(1L), eq("STATUS_CHANGE"),
                     eq(AuditLevel.CRITICAL), isNull(), contains("ACTIVE"));
+            // deactivation revokes the employee's tokens (they stay dead after a later reactivation)
+            assertThat(entity.getTokenVersion()).isEqualTo(1);
+        }
+
+        @Test
+        void reactivation_doesNotRevokeAgain() {
+            Employee entity = employeeWithId(1L, "a@a.com");
+            entity.setStatus(EmployeeStatus.SUSPENDED);
+
+            when(employeeRepository.findById(1L)).thenReturn(Optional.of(entity));
+            when(employeeRepository.save(entity)).thenReturn(entity);
+            when(employeeMapper.toResponse(entity)).thenReturn(new EmployeeResponse());
+
+            employeeService.updateEmployeeStatus(1L, EmployeeStatus.ACTIVE);
+
+            assertThat(entity.getTokenVersion()).isZero();
         }
 
         @Test

@@ -39,7 +39,6 @@
 		<testcontainers.version>1.19.7</testcontainers.version>
 		<resilience4j.version>2.2.0</resilience4j.version>
 		<shedlock.version>5.13.0</shedlock.version>
-		<bucket4j.version>8.10.1</bucket4j.version>
 		<archunit.version>1.3.0</archunit.version>
 		<logstash-encoder.version>7.4</logstash-encoder.version>
 	</properties>
@@ -179,13 +178,6 @@
 			<version>${resilience4j.version}</version>
 		</dependency>
 
-		<!-- Bucket4j — token-bucket rate limiting (IP-based, Redis-backed) -->
-		<dependency>
-			<groupId>com.bucket4j</groupId>
-			<artifactId>bucket4j-core</artifactId>
-			<version>${bucket4j.version}</version>
-		</dependency>
-
 		<!-- ================================================================
 		     DISTRIBUTED SCHEDULING
 		     ================================================================ -->
@@ -319,6 +311,8 @@
 					<url>${flyway.url}</url>
 					<user>${flyway.user}</user>
 					<password>${flyway.password}</password>
+					<!-- flyway:clean drops every table; for a local reset run with -Dflyway.cleanDisabled=false -->
+					<cleanDisabled>true</cleanDisabled>
 					<locations>
 						<location>classpath:db/migration</location>
 					</locations>

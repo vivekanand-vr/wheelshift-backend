@@ -74,6 +74,10 @@ public class StoreManagerDashboardResponse {
     @AllArgsConstructor
     public static class RecentMovement {
         private Long movementId;
+        /** CAR or MOTORCYCLE */
+        private String vehicleType;
+        private Long vehicleId;
+        /** Set for car movements only (kept for existing clients; prefer vehicleId) */
         private Long carId;
         private String vinNumber;
         private String fromLocation;

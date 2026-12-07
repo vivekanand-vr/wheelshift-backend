@@ -28,7 +28,12 @@ public class NotificationJobResponse {
     private String dedupKey;
     private Integer retries;
     private String lastError;
+    /** When the notification was delivered (pushed); not whether it was read. */
     private LocalDateTime sentAt;
+    /** When the recipient read it; null = unread. */
+    private LocalDateTime readAt;
+    /** {@code readAt != null}. */
+    private Boolean read;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     

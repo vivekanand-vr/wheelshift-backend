@@ -1,5 +1,8 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.service.StorageLocationOccupancy;
+import com.wheelshiftpro.enums.VehicleType;
+
 import java.util.Optional;
 import org.springframework.data.jpa.domain.Specification;
 import com.wheelshiftpro.utils.ScopeSpecifications;
@@ -86,7 +89,6 @@ public class MotorcycleServiceImpl implements MotorcycleService {
             location = storageLocationRepository.findById(request.getStorageLocationId())
                     .orElseThrow(() -> new ResourceNotFoundException("StorageLocation", "id",
                             request.getStorageLocationId()));
-
             if (!location.hasCapacity()) {
                 throw new BusinessException("Storage location has reached maximum capacity", "LOCATION_FULL");
             }
@@ -96,12 +98,11 @@ public class MotorcycleServiceImpl implements MotorcycleService {
         motorcycle.setMotorcycleModel(motorcycleModel);
         motorcycle.setStorageLocation(location);
 
-        Motorcycle saved = motorcycleRepository.save(motorcycle);
-
-        if (saved.getStorageLocation() != null) {
-            location.setCurrentMotorcycleCount(location.getCurrentMotorcycleCount() + 1);
-            storageLocationRepository.save(location);
+        // Take the slot first (409 LOCATION_FULL), so a full location never gets the motorcycle
+        if (StorageLocationOccupancy.occupiesSlot(motorcycle.getStatus())) {
+            StorageLocationOccupancy.occupy(storageLocationRepository, location, VehicleType.MOTORCYCLE);
         }
+        Motorcycle saved = motorcycleRepository.save(motorcycle);
 
         log.info("Created motorcycle with ID: {} and VIN: {}", saved.getId(), saved.getVinNumber());
         auditService.log(AuditCategory.MOTORCYCLE, saved.getId(), "CREATE", AuditLevel.REGULAR,
@@ -328,6 +329,15 @@ public class MotorcycleServiceImpl implements MotorcycleService {
         // Validate status transitions
         validateStatusTransition(previousStatus, status);
 
+        // EXPORTED leaves stock (frees the slot); back from EXPORTED takes a slot again
+        boolean wasInStock = StorageLocationOccupancy.occupiesSlot(previousStatus);
+        boolean inStock = StorageLocationOccupancy.occupiesSlot(status);
+        if (wasInStock && !inStock) {
+            StorageLocationOccupancy.release(storageLocationRepository, motorcycle.getStorageLocation(), VehicleType.MOTORCYCLE);
+        } else if (!wasInStock && inStock) {
+            StorageLocationOccupancy.occupy(storageLocationRepository, motorcycle.getStorageLocation(), VehicleType.MOTORCYCLE);
+        }
+
         motorcycle.setStatus(status);
         Motorcycle updated = motorcycleRepository.save(motorcycle);
 
@@ -347,6 +357,10 @@ public class MotorcycleServiceImpl implements MotorcycleService {
 
         assertMotorcycleInScope(motorcycle);
 
+        if (motorcycle.getStorageLocation() != null
+                && java.util.Objects.equals(motorcycle.getStorageLocation().getId(), locationId)) {
+            return motorcycleMapper.toResponse(motorcycle); // already there: nothing to do
+        }
         applyMotorcycleMove(motorcycle, locationId);
 
         Motorcycle updated = motorcycleRepository.save(motorcycle);
@@ -359,22 +373,16 @@ public class MotorcycleServiceImpl implements MotorcycleService {
      * The motorcycle entity is NOT saved here — caller must save() after.
      */
     private void applyMotorcycleMove(Motorcycle motorcycle, Long newLocationId) {
+        if (!StorageLocationOccupancy.occupiesSlot(motorcycle.getStatus())) {
+            throw new BusinessException("A " + motorcycle.getStatus() + " motorcycle cannot be moved",
+                    "INVALID_VEHICLE_STATUS");
+        }
         StorageLocation newLocation = storageLocationRepository.findById(newLocationId)
                 .orElseThrow(() -> new ResourceNotFoundException("StorageLocation", "id", newLocationId));
 
-        if (!newLocation.hasCapacity()) {
-            throw new BusinessException("Storage location has reached maximum capacity", "LOCATION_FULL");
-        }
-
         StorageLocation oldLocation = motorcycle.getStorageLocation();
-
-        if (oldLocation != null) {
-            oldLocation.setCurrentMotorcycleCount(oldLocation.getCurrentMotorcycleCount() - 1);
-            storageLocationRepository.save(oldLocation);
-        }
-
-        newLocation.setCurrentMotorcycleCount(newLocation.getCurrentMotorcycleCount() + 1);
-        storageLocationRepository.save(newLocation);
+        StorageLocationOccupancy.occupy(storageLocationRepository, newLocation, VehicleType.MOTORCYCLE);
+        StorageLocationOccupancy.release(storageLocationRepository, oldLocation, VehicleType.MOTORCYCLE);
 
         Employee movedBy = resolveCurrentEmployee();
 
@@ -415,10 +423,9 @@ public class MotorcycleServiceImpl implements MotorcycleService {
                     "MOTORCYCLE_HAS_TRANSACTIONS");
         }
 
-        if (motorcycle.getStorageLocation() != null) {
-            StorageLocation location = motorcycle.getStorageLocation();
-            location.setCurrentMotorcycleCount(location.getCurrentMotorcycleCount() - 1);
-            storageLocationRepository.save(location);
+        if (StorageLocationOccupancy.occupiesSlot(motorcycle.getStatus())) {
+            StorageLocationOccupancy.release(storageLocationRepository, motorcycle.getStorageLocation(),
+                    VehicleType.MOTORCYCLE);
         }
 
         String vinNumber = motorcycle.getVinNumber();

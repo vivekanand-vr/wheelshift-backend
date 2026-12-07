@@ -78,7 +78,7 @@ Detailed view:
 
 ![Notification processing, class by class](../../images/notification-processing.png)
 
-*Today the callers are the schedulers (`OverdueTaskScheduler`, `EventReminderScheduler`, `StorageLocationCapacityScheduler`) and `DataScopeServiceImpl`; the sales, inquiry and reservation services do not emit notifications yet. `publishJob()` is `@Async` and is called from inside the caller's transaction, so the Kafka send can run before that transaction commits.*
+*Today the callers are the schedulers (`OverdueTaskScheduler`, `EventReminderScheduler`, `StorageLocationCapacityScheduler`) and `DataScopeServiceImpl`; the sales, inquiry and reservation services do not emit notifications yet. The schedulers read in a read-only transaction and send each notification with `NotificationEventHelper.notifyEmployeeInNewTransaction(...)`: its own read-write transaction (`REQUIRES_NEW`), so the INSERTs work on MySQL and one failure is logged without stopping the batch. Business services use `notifyEmployee(...)`, which joins their transaction. `publishJob()` is `@Async` and is called from inside the caller's transaction, so the Kafka send can run before that transaction commits.*
 
 ---
 
@@ -626,7 +626,7 @@ enum DeliveryStatus { SENT, DELIVERED, BOUNCED, FAILED }
 
 *`PENDING` → `SENT` when the consumer hands the job to Redis; quiet hours and `DIGEST` park it in `SCHEDULED` until the hourly digest. `FAILED` and `CANCELLED` exist in the enum but nothing sets them yet, and `retries` is never incremented.*
 
-Unread detection for IN_APP jobs uses `sentAt IS NULL` — jobs are considered unread until the recipient's frontend reads them.
+**Read state is separate from delivery state.** `status` / `sentAt` say whether a job was delivered (set by the consumer and the digest job). `readAt` says whether the recipient read it: unread = `readAt IS NULL`, set only by `PUT /{id}/read` and `PUT /me/read-all` (which marks every unread job of the channel, whatever its delivery status). `NotificationJobResponse` carries `sentAt`, `readAt` and `read`. Migration V31 added `read_at` and treated every job delivered before it as read.
 
 ---
 

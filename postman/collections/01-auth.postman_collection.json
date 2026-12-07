@@ -1624,7 +1624,12 @@
                 "exec": [
                   "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
                   "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Response carries a fresh access token', function () { pm.expect(json.data.accessToken).to.be.a('string').and.not.empty; });",
+                  "if (pm.response.code === 200) {",
+                  "  // token_PWD keeps the old token for the revocation check that follows",
+                  "  pm.environment.set('token_PWD_NEW', String(json.data.accessToken));",
+                  "}"
                 ]
               }
             }
@@ -1672,16 +1677,16 @@
           }
         },
         {
-          "name": "Old token still works after password change (stateless JWT) — 200",
+          "name": "Old token revoked after password change — 401 SESSION_EXPIRED",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Status code is 401', function () { pm.response.to.have.status(401); });",
                   "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                  "pm.test('Error code is SESSION_EXPIRED (token revoked)', function () { pm.expect(json.code).to.eql('SESSION_EXPIRED'); });"
                 ]
               }
             }

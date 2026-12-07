@@ -211,7 +211,7 @@ Hold vehicles for interested customers with deposit management.
 
 - Create reservations for a car **or** a motorcycle (exactly one) with expiry dates
 - Record deposit amount and payment status
-- Statuses: Pending, Confirmed, Expired, Cancelled — new reservations start Confirmed; active reservations can be cancelled or expire
+- Statuses: Pending, Confirmed, Fulfilled, Expired, Cancelled — new reservations start Confirmed; active reservations can be cancelled or expire; a reservation converted to a sale becomes Fulfilled and is closed
 - Background scheduler (every 5 minutes) automatically detects and expires overdue reservations and releases the vehicle
 - One active reservation per vehicle enforced at all times; a vehicle can be reserved again after an earlier reservation was cancelled or expired
 - Vehicle status automatically updates on reservation changes

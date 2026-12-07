@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.enums.notifications.NotificationChannel;
+
 import org.springframework.context.annotation.Lazy;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.wheelshiftpro.entity.Motorcycle;
@@ -27,6 +29,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -59,6 +62,16 @@ public class DashboardServiceImpl implements DashboardService {
     private final TaskRepository taskRepository;
     private final NotificationService notificationService;
     private final DataScopeFilter dataScopeFilter;
+    private final CarMovementRepository carMovementRepository;
+    private final MotorcycleMovementRepository motorcycleMovementRepository;
+
+    /** Monthly sales target per salesperson; not configured (null) by default, so no target is reported. */
+    @org.springframework.beans.factory.annotation.Value("${dashboard.sales.monthly-target:#{null}}")
+    private Long salesMonthlyTarget;
+
+    /** Purchase/repair budget for the finance dashboard; not configured (null) by default. */
+    @org.springframework.beans.factory.annotation.Value("${dashboard.finance.total-budget:#{null}}")
+    private BigDecimal financeTotalBudget;
 
     /**
      * This bean through its Spring proxy. {@code /dashboard/me} must call the role dashboards via the proxy,
@@ -376,8 +389,8 @@ public class DashboardServiceImpl implements DashboardService {
         long expiringReservations = reservationsExpiringBefore(
                 ReservationStatus.CONFIRMED, threeDaysFromNow).size();
         
-        // Simplified inspection due calculation
-        long inspectionsDue = carCount(CarStatus.MAINTENANCE);
+        // Not available: there is no definition of "inspection due" yet (see GET /car-inspections/requiring-inspection)
+        Long inspectionsDue = null;
         
         // Check locations near capacity
         List<StorageLocation> locations = locations();
@@ -416,8 +429,15 @@ public class DashboardServiceImpl implements DashboardService {
         long convertedInquiries = inquiryRepository.countByAssignedEmployeeIdAndStatus(
                 employeeId, InquiryStatus.RESPONDED);
         
+        // Active reservations of "my clients": clients with an inquiry assigned to this employee
+        Set<Long> myClientIds = inquiryRepository.findByAssignedEmployeeId(employeeId).stream()
+                .map(Inquiry::getClient)
+                .filter(Objects::nonNull)
+                .map(Client::getId)
+                .collect(Collectors.toSet());
         long activeReservations = reservations().stream()
-                .filter(r -> r.getStatus() == ReservationStatus.CONFIRMED)
+                .filter(r -> r.getStatus() != null && r.getStatus().isActive())
+                .filter(r -> r.getClient() != null && myClientIds.contains(r.getClient().getId()))
                 .count();
         
         LocalDate startOfMonth = LocalDate.now().withDayOfMonth(1);
@@ -444,24 +464,18 @@ public class DashboardServiceImpl implements DashboardService {
     
     private SalesPipeline buildSalesPipeline(Long employeeId) {
         List<Inquiry> inquiries = visibleInquiries(inquiryRepository.findByAssignedEmployeeId(employeeId));
-        
+
         Map<String, Long> inquiriesByStatus = inquiries.stream()
                 .collect(Collectors.groupingBy(
                         i -> i.getStatus().name(),
                         Collectors.counting()
                 ));
-        
-        // Simplified follow-up calculation
-        long followUpToday = inquiries.stream()
-                .filter(i -> i.getStatus() == InquiryStatus.IN_PROGRESS)
-                .count();
-        
-        long followUpThisWeek = followUpToday * 2; // Simplified
-        
+
+        // Not available: inquiries have no follow-up date yet
         return SalesPipeline.builder()
                 .inquiriesByStatus(inquiriesByStatus)
-                .followUpToday(followUpToday)
-                .followUpThisWeek(followUpThisWeek)
+                .followUpToday(null)
+                .followUpThisWeek(null)
                 .build();
     }
     
@@ -478,8 +492,10 @@ public class DashboardServiceImpl implements DashboardService {
         
         return PerformanceMetrics.builder()
                 .monthlySales((long) monthlySales.size())
-                .monthlyTarget(6L) // Could be configurable
-                .targetProgress(monthlySales.size() * 100.0 / 6.0)
+                // Configured with dashboard.sales.monthly-target; null when no target is set
+                .monthlyTarget(salesMonthlyTarget)
+                .targetProgress(salesMonthlyTarget == null || salesMonthlyTarget <= 0 ? null
+                        : Math.round(monthlySales.size() * 10000.0 / salesMonthlyTarget) / 100.0)
                 .salesTrend(buildMonthlySalesTrend(employeeId))
                 .avgSaleValue(avgSaleValue)
                 .build();
@@ -564,54 +580,32 @@ public class DashboardServiceImpl implements DashboardService {
     
     // ===== INSPECTOR DASHBOARD BUILDERS =====
     
+    /** Not available: inspections are not scheduled in the system yet (no due or scheduled dates). */
     private InspectionQueue buildInspectionQueue() {
-        long pendingInspections = carCount(CarStatus.AVAILABLE);
-        
-        // Simplified - in real scenario, track scheduled inspections
-        long scheduledToday = 4L;
-        long scheduledThisWeek = 15L;
-        long overdue = 2L;
-        
         return InspectionQueue.builder()
-                .pendingInspections(pendingInspections)
-                .scheduledToday(scheduledToday)
-                .scheduledThisWeek(scheduledThisWeek)
-                .overdue(overdue)
+                .pendingInspections(null)
+                .scheduledToday(null)
+                .scheduledThisWeek(null)
+                .overdue(null)
                 .build();
     }
     
+    /**
+     * Not available: car inspections do not record who performed them, so there are no per-inspector figures.
+     * (Organisation-wide inspection figures are in {@code vehicleStatus} and {@code recentInspections}.)
+     */
     private InspectorDashboardResponse.PersonalStats buildInspectorPersonalStats(Long employeeId) {
-        List<CarInspection> allInspections = inspections();
-        
-        LocalDate startOfMonth = LocalDate.now().withDayOfMonth(1);
-        long completedThisMonth = allInspections.stream()
-                .filter(i -> !i.getInspectionDate().isBefore(startOfMonth))
-                .count();
-        
-        long passCount = allInspections.stream()
-                .filter(i -> i.getInspectionPass() != null && i.getInspectionPass())
-                .count();
-        
-        double passRate = allInspections.isEmpty() ? 0.0 :
-                (passCount * 100.0) / allInspections.size();
-        
-        BigDecimal avgRepairCost = allInspections.stream()
-                .map(CarInspection::getEstimatedRepairCost)
-                .filter(Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add)
-                .divide(BigDecimal.valueOf(Math.max(allInspections.size(), 1)), 2, RoundingMode.HALF_UP);
-        
         return InspectorDashboardResponse.PersonalStats.builder()
-                .completedThisMonth(completedThisMonth)
-                .totalCompleted((long) allInspections.size())
-                .passRate(Math.round(passRate * 100.0) / 100.0)
-                .avgInspectionTime(45.0) // Simplified
-                .avgRepairCost(avgRepairCost)
+                .completedThisMonth(null)
+                .totalCompleted(null)
+                .passRate(null)
+                .avgInspectionTime(null)
+                .avgRepairCost(null)
                 .build();
     }
     
     private InspectorDashboardResponse.VehicleStatus buildVehicleStatus() {
-        long needingInspection = carCount(CarStatus.AVAILABLE);
+        Long needingInspection = null; // not available: no definition of "needs inspection" yet
         long failedInspections = inspections().stream()
                 .filter(i -> i.getInspectionPass() != null && !i.getInspectionPass())
                 .count();
@@ -650,7 +644,7 @@ public class DashboardServiceImpl implements DashboardService {
                         .locationId(location.getId())
                         .locationName(location.getName())
                         .vehicleCount((long) location.getCurrentVehicleCount())
-                        .pendingInspections(2L) // Simplified
+                        .pendingInspections(null) // not available: inspections are not scheduled
                         .build())
                 .collect(Collectors.toList());
     }
@@ -704,17 +698,21 @@ public class DashboardServiceImpl implements DashboardService {
     }
     
     private TransactionSummary buildTransactionSummary() {
-        // Simplified - in real scenario, have a status field
-        long pendingCount = 0L;
-        BigDecimal pendingAmount = BigDecimal.ZERO;
+        // Not available: ledger rows have no status, so nothing is "pending"
+        Long pendingCount = null;
+        BigDecimal pendingAmount = null;
         
         LocalDate startOfMonth = LocalDate.now().withDayOfMonth(1);
         long completedThisMonth = transactions().stream()
                 .filter(t -> !t.getTransactionDate().toLocalDate().isBefore(startOfMonth))
                 .count();
         
+        // The 5 latest transactions within the caller's data scope (vehicle location)
+        Specification<FinancialTransaction> visibleTransactions = scope()
+                .map(FinancialTransactionServiceImpl::scopeSpec)
+                .orElse(ScopeSpecifications.all());
         List<RecentTransaction> recentTransactions = financialTransactionRepository
-                .findAll(PageRequest.of(0, 5))
+                .findAll(visibleTransactions, PageRequest.of(0, 5, Sort.by(Sort.Direction.DESC, "transactionDate")))
                 .stream()
                 .map(transaction -> RecentTransaction.builder()
                         .transactionId(transaction.getId())
@@ -738,6 +736,9 @@ public class DashboardServiceImpl implements DashboardService {
         
         BigDecimal totalProfit = BigDecimal.ZERO;
         int count = 0;
+        double marginSum = 0;
+        int marginCount = 0;
+        Map<String, BigDecimal> profitByBodyType = new HashMap<>();
         
         List<VehicleProfitability> vehicleProfitability = new ArrayList<>();
         
@@ -758,6 +759,13 @@ public class DashboardServiceImpl implements DashboardService {
             
             totalProfit = totalProfit.add(profit);
             count++;
+            if (vehiclePurchasePrice != null && sellingPrice.compareTo(BigDecimal.ZERO) > 0) {
+                marginSum += margin;
+                marginCount++;
+            }
+            if (car != null && car.getCarModel() != null && car.getCarModel().getBodyType() != null) {
+                profitByBodyType.merge(car.getCarModel().getBodyType(), profit, BigDecimal::add);
+            }
             
             if (vehicleProfitability.size() < 10) {
                 vehicleProfitability.add(VehicleProfitability.builder()
@@ -781,41 +789,51 @@ public class DashboardServiceImpl implements DashboardService {
         
         return Profitability.builder()
                 .avgProfitPerVehicle(avgProfitPerVehicle)
-                .avgMargin(31.5) // Simplified
-                .bestPerformingCategory("SUV") // Simplified
+                // Average margin over sales whose purchase price is known; null without such sales
+                .avgMargin(marginCount == 0 ? null : Math.round(marginSum / marginCount * 100.0) / 100.0)
+                // Car body type with the highest total profit; null without car sales
+                .bestPerformingCategory(profitByBodyType.entrySet().stream()
+                        .max(Map.Entry.comparingByValue())
+                        .map(Map.Entry::getKey)
+                        .orElse(null))
                 .vehicleProfitability(vehicleProfitability)
                 .build();
     }
     
+    /** Not available: payments have no due dates and deposits are not tracked as receivables. */
     private AgingAnalysis buildAgingAnalysis() {
-        // Simplified - in real scenario, track payment due dates
         return AgingAnalysis.builder()
-                .overduePayments(3L)
-                .overdueAmount(BigDecimal.valueOf(85000))
-                .pendingDeposits(5L)
+                .overduePayments(null)
+                .overdueAmount(null)
+                .pendingDeposits(null)
                 .build();
     }
     
+    /** Spending is real; budget, remaining and utilisation need dashboard.finance.total-budget (else null). */
     private BudgetTracking buildBudgetTracking() {
-        BigDecimal totalBudget = BigDecimal.valueOf(2000000);
-        
+        BigDecimal totalBudget = financeTotalBudget;
+
         BigDecimal spent = transactions().stream()
                 .filter(t -> t.getTransactionType() == TransactionType.PURCHASE ||
                             t.getTransactionType() == TransactionType.REPAIR)
                 .map(FinancialTransaction::getAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        
-        BigDecimal remaining = totalBudget.subtract(spent);
-        
-        double utilizationRate = totalBudget.compareTo(BigDecimal.ZERO) == 0 ? 0.0 :
-                spent.divide(totalBudget, 4, RoundingMode.HALF_UP)
-                        .multiply(BigDecimal.valueOf(100))
-                        .doubleValue();
-        
+
+        if (totalBudget == null || totalBudget.compareTo(BigDecimal.ZERO) <= 0) {
+            return BudgetTracking.builder()
+                    .totalBudget(null)
+                    .spent(spent)
+                    .remaining(null)
+                    .utilizationRate(null)
+                    .build();
+        }
+        double utilizationRate = spent.divide(totalBudget, 4, RoundingMode.HALF_UP)
+                .multiply(BigDecimal.valueOf(100))
+                .doubleValue();
         return BudgetTracking.builder()
                 .totalBudget(totalBudget)
                 .spent(spent)
-                .remaining(remaining)
+                .remaining(totalBudget.subtract(spent))
                 .utilizationRate(Math.round(utilizationRate * 100.0) / 100.0)
                 .build();
     }
@@ -826,7 +844,8 @@ public class DashboardServiceImpl implements DashboardService {
         List<StorageLocation> locations = locations();
         
         long totalLocations = locations.size();
-        long managedLocations = totalLocations; // Simplified - could filter by manager
+        // Locations are not assigned to managers; "managed" = the locations in the employee's data scope
+        long managedLocations = totalLocations;
         
         long totalCapacity = locations.stream()
                 .mapToLong(StorageLocation::getTotalCapacity)
@@ -867,13 +886,60 @@ public class DashboardServiceImpl implements DashboardService {
                 .build();
     }
     
+    /** Vehicle movements (cars and motorcycles) of vehicles the employee may see, from the movement tables. */
     private MovementActivity buildMovementActivity() {
-        // Simplified - would use actual car_movements table
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime startOfToday = LocalDate.now().atStartOfDay();
+        LocalDateTime startOfWeek = LocalDate.now().with(java.time.DayOfWeek.MONDAY).atStartOfDay();
+        LocalDateTime since = now.minusDays(30);
+
+        List<CarMovement> carMovements = visible(
+                carMovementRepository.findByMovedAtBetween(since, now, Pageable.unpaged()).getContent(),
+                (s, m) -> s.allowsVehicle(m.getCar(), null));
+        List<MotorcycleMovement> motorcycleMovements = visible(
+                motorcycleMovementRepository.findByMovedAtBetween(since, now),
+                (s, m) -> s.allowsVehicle(null, m.getMotorcycle()));
+
+        List<RecentMovement> all = new ArrayList<>();
+        carMovements.forEach(m -> all.add(recentMovement(m.getId(), "CAR", m.getCar() != null ? m.getCar().getId() : null,
+                m.getCar() != null ? m.getCar().getVinNumber() : null, m.getFromLocation(), m.getToLocation(),
+                m.getMovedAt(), m.getMovedBy())));
+        motorcycleMovements.forEach(m -> all.add(recentMovement(m.getId(), "MOTORCYCLE",
+                m.getMotorcycle() != null ? m.getMotorcycle().getId() : null,
+                m.getMotorcycle() != null ? m.getMotorcycle().getVinNumber() : null, m.getFromLocation(),
+                m.getToLocation(), m.getMovedAt(), m.getMovedBy())));
+
+        java.util.function.Predicate<LocalDateTime> fromToday = t -> t != null && !t.isBefore(startOfToday);
+        java.util.function.Predicate<LocalDateTime> fromThisWeek = t -> t != null && !t.isBefore(startOfWeek);
+        long today = carMovements.stream().filter(m -> fromToday.test(m.getMovedAt())).count()
+                + motorcycleMovements.stream().filter(m -> fromToday.test(m.getMovedAt())).count();
+        long thisWeek = carMovements.stream().filter(m -> fromThisWeek.test(m.getMovedAt())).count()
+                + motorcycleMovements.stream().filter(m -> fromThisWeek.test(m.getMovedAt())).count();
+
         return MovementActivity.builder()
-                .todayMovements(4L)
-                .thisWeekMovements(18L)
-                .pendingTransfers(3L)
-                .recentMovements(new ArrayList<>())
+                .todayMovements(today)
+                .thisWeekMovements(thisWeek)
+                .pendingTransfers(null) // not available: moves are immediate, there are no pending transfers
+                .recentMovements(all.stream()
+                        .sorted(Comparator.comparing(RecentMovement::getMovedAt).reversed())
+                        .limit(5)
+                        .collect(Collectors.toList()))
+                .build();
+    }
+
+    private RecentMovement recentMovement(Long id, String vehicleType, Long vehicleId, String vin,
+                                          StorageLocation from, StorageLocation to, LocalDateTime movedAt,
+                                          Employee movedBy) {
+        return RecentMovement.builder()
+                .movementId(id)
+                .vehicleType(vehicleType)
+                .vehicleId(vehicleId)
+                .carId("CAR".equals(vehicleType) ? vehicleId : null)
+                .vinNumber(vin)
+                .fromLocation(from != null ? from.getName() : null)
+                .toLocation(to != null ? to.getName() : null)
+                .movedAt(movedAt != null ? movedAt.format(DATE_FORMATTER) : null)
+                .movedBy(movedBy != null ? movedBy.getName() : null)
                 .build();
     }
     
@@ -925,24 +991,26 @@ public class DashboardServiceImpl implements DashboardService {
     
     private MaintenanceStatus buildMaintenanceStatus() {
         long vehiclesInMaintenance = carCount(CarStatus.MAINTENANCE);
-        
-        // Simplified location breakdown
-        Map<String, Long> byLocation = new HashMap<>();
-        byLocation.put("Main Location", vehiclesInMaintenance);
-        
+
+        // Cars in maintenance per storage location (cars without a location under "Unassigned")
+        Map<String, Long> byLocation = carsByStatus(CarStatus.MAINTENANCE).stream()
+                .collect(Collectors.groupingBy(
+                        c -> c.getStorageLocation() != null ? c.getStorageLocation().getName() : "Unassigned",
+                        Collectors.counting()));
+
         return MaintenanceStatus.builder()
                 .vehiclesInMaintenance(vehiclesInMaintenance)
                 .byLocation(byLocation)
-                .avgMaintenanceTime(5.5)
+                .avgMaintenanceTime(null) // not available: maintenance start/end is not recorded
                 .build();
     }
     
+    /** Not available: turnover needs sale-to-arrival history per category, which is not computed yet. */
     private LocationPerformance buildLocationPerformance() {
-        // Simplified performance metrics
         return LocationPerformance.builder()
-                .avgTurnoverDays(42.0)
-                .fastestMovingCategory("Sedan")
-                .slowestMovingCategory("Luxury")
+                .avgTurnoverDays(null)
+                .fastestMovingCategory(null)
+                .slowestMovingCategory(null)
                 .build();
     }
     
@@ -951,10 +1019,12 @@ public class DashboardServiceImpl implements DashboardService {
     private NotificationsWidget buildNotificationsWidget(Long employeeId) {
         try {
             Pageable pageable = PageRequest.of(0, 5);
-            long unreadCount = notificationService.getUnreadCount(RecipientType.EMPLOYEE, employeeId, null);
+            // IN_APP is the channel the bell shows; a null channel matched nothing (channel = NULL)
+            long unreadCount = notificationService.getUnreadCount(RecipientType.EMPLOYEE, employeeId,
+                    NotificationChannel.IN_APP);
             
             List<NotificationItem> recent = notificationService
-                    .getNotificationsForRecipient(RecipientType.EMPLOYEE, employeeId, null, pageable)
+                    .getNotificationsForRecipient(RecipientType.EMPLOYEE, employeeId, NotificationChannel.IN_APP, pageable)
                     .getContent()
                     .stream()
                     .map(jobResponse -> NotificationItem.builder()
@@ -967,7 +1037,7 @@ public class DashboardServiceImpl implements DashboardService {
                             .severity("INFO")
                             .createdAt(jobResponse.getCreatedAt() != null ? 
                                     jobResponse.getCreatedAt().format(DATE_FORMATTER) : "")
-                            .isRead(jobResponse.getSentAt() != null)
+                            .isRead(jobResponse.getReadAt() != null)
                             .build())
                     .collect(Collectors.toList());
             

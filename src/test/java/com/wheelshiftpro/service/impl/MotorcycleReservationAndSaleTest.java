@@ -256,6 +256,11 @@ class MotorcycleReservationAndSaleTest {
         @DisplayName("create: marks the motorcycle SOLD, records vehicle type and a motorcycle ledger entry")
         void createSellsMotorcycle() {
             Motorcycle moto = motorcycle(MotorcycleStatus.AVAILABLE);
+            com.wheelshiftpro.entity.StorageLocation yard = new com.wheelshiftpro.entity.StorageLocation();
+            yard.setId(4L);
+            yard.setTotalCapacity(10);
+            yard.setCurrentMotorcycleCount(3);
+            moto.setStorageLocation(yard);
             stubCommon(moto);
             Sale entity = new Sale();
             entity.setSalePrice(new BigDecimal("8000"));
@@ -274,9 +279,10 @@ class MotorcycleReservationAndSaleTest {
             assertThat(entity.getMotorcycle()).isSameAs(moto);
             assertThat(entity.getCar()).isNull();
             assertThat(entity.getVehicleType()).isEqualTo(VehicleType.MOTORCYCLE);
-            assertThat(active.getStatus()).isEqualTo(ReservationStatus.CONFIRMED);
-            // location counts are maintained by DB triggers (V19) — the service must not touch them
-            verify(storageLocationRepository, never()).save(any());
+            assertThat(active.getStatus()).isEqualTo(ReservationStatus.FULFILLED);
+            // the sold motorcycle frees its slot (the V19 triggers this used to rely on were dropped in V20)
+            assertThat(yard.getCurrentMotorcycleCount()).isEqualTo(2);
+            verify(storageLocationRepository).save(yard);
             verify(clientService).incrementPurchaseCount(1L);
 
             ArgumentCaptor<FinancialTransaction> tx = ArgumentCaptor.forClass(FinancialTransaction.class);

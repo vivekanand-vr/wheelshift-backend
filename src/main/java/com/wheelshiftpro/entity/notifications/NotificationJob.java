@@ -57,8 +57,13 @@ public class NotificationJob {
     @Column(name = "last_error", length = 512)
     private String lastError;
     
+    /** When the job was delivered (pushed to the recipient); delivery state only, not read state. */
     @Column(name = "sent_at")
     private LocalDateTime sentAt;
+
+    /** When the recipient read the notification; {@code null} = unread. */
+    @Column(name = "read_at")
+    private LocalDateTime readAt;
     
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default

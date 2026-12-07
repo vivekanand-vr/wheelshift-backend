@@ -35,7 +35,7 @@ digraph NotificationEntities {
       <tr><td align="left">channel · status</td></tr>
       <tr><td align="left">dedup_key  <font color="#64748b">UNIQUE</font></td></tr>
       <tr><td align="left">retries · scheduled_for</td></tr>
-      <tr><td align="left">sent_at  <font color="#64748b">(NULL = unread)</font>  ·  created_at    </td></tr>
+      <tr><td align="left">sent_at <font color="#64748b">(delivered)</font> · read_at <font color="#64748b">(NULL = unread)</font>    </td></tr>
     </table>>];
 
   pref [label=<

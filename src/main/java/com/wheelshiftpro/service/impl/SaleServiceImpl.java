@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.service.StorageLocationOccupancy;
+
 import com.wheelshiftpro.entity.Motorcycle;
 import com.wheelshiftpro.enums.VehicleType;
 import com.wheelshiftpro.enums.MotorcycleStatus;
@@ -60,6 +62,8 @@ public class SaleServiceImpl implements SaleService {
     private final SaleRepository saleRepository;
     private static final List<ReservationStatus> ACTIVE_RESERVATION_STATUSES =
             List.of(ReservationStatus.PENDING, ReservationStatus.CONFIRMED);
+    private static final List<ReservationStatus> RESERVATIONS_UNDONE_BY_SALE_DELETE =
+            List.of(ReservationStatus.FULFILLED, ReservationStatus.PENDING, ReservationStatus.CONFIRMED);
 
     private final CarRepository carRepository;
     private final MotorcycleRepository motorcycleRepository;
@@ -138,15 +142,16 @@ public class SaleServiceImpl implements SaleService {
         String vehicleLabel;
         String vin;
         if (forMotorcycle) {
-            // Vehicle -> SOLD. Storage-location counts are maintained by the DB triggers added in V19
-            // (they fire on the status change), so the count is not touched here.
+            // Vehicle -> SOLD: it leaves stock and frees its slot at the storage location
             motorcycle.setStatus(MotorcycleStatus.SOLD);
             motorcycleRepository.save(motorcycle);
+            StorageLocationOccupancy.release(storageLocationRepository, motorcycle.getStorageLocation(),
+                    VehicleType.MOTORCYCLE);
 
             // Fulfil any active reservation of this motorcycle
             reservationRepository.findByMotorcycleIdAndStatusIn(motorcycle.getId(), ACTIVE_RESERVATION_STATUSES)
                     .forEach(reservation -> {
-                        reservation.setStatus(ReservationStatus.CONFIRMED);
+                        reservation.setStatus(ReservationStatus.FULFILLED);
                         reservationRepository.save(reservation);
                     });
             vehicleLabel = "Motorcycle ID: " + motorcycle.getId();
@@ -156,17 +161,13 @@ public class SaleServiceImpl implements SaleService {
             car.setStatus(CarStatus.SOLD);
             carRepository.save(car);
 
-            // Decrement storage location count
-            if (car.getStorageLocation() != null) {
-                StorageLocation location = car.getStorageLocation();
-                location.setCurrentCarCount(location.getCurrentCarCount() - 1);
-                storageLocationRepository.save(location);
-            }
+            // The car leaves stock and frees its slot at the storage location
+            StorageLocationOccupancy.release(storageLocationRepository, car.getStorageLocation(), VehicleType.CAR);
 
-            // If there's an active reservation, mark it as converted/fulfilled
+            // If there's an active reservation, mark it as fulfilled by this sale
             reservationRepository.findByCarIdAndStatusIn(car.getId(), ACTIVE_RESERVATION_STATUSES)
                     .forEach(reservation -> {
-                        reservation.setStatus(ReservationStatus.CONFIRMED);
+                        reservation.setStatus(ReservationStatus.FULFILLED);
                         reservationRepository.save(reservation);
                     });
             vehicleLabel = "Car ID: " + car.getId();
@@ -302,19 +303,24 @@ public class SaleServiceImpl implements SaleService {
             financialTransactionRepository.deleteAll(ownSaleRows);
         }
 
-        // Revert vehicle status. The reservations the sale fulfilled are still CONFIRMED (= active);
-        // cancel them, or they would block reserving the vehicle again (RESERVATION_EXISTS).
+        // Revert vehicle status. The reservations the sale fulfilled (FULFILLED; a vehicle has at most one
+        // sale, so these are this sale's) are cancelled, and so is anything still active, so the vehicle
+        // can be reserved again.
         List<Reservation> consumed;
         if (motorcycleSale) {
             Motorcycle motorcycle = sale.getMotorcycle();
+            // Back in stock: takes its slot again (409 LOCATION_FULL if the location filled up meanwhile)
+            StorageLocationOccupancy.occupy(storageLocationRepository, motorcycle.getStorageLocation(),
+                    VehicleType.MOTORCYCLE);
             motorcycle.setStatus(MotorcycleStatus.AVAILABLE);
             motorcycleRepository.save(motorcycle);
-            consumed = reservationRepository.findByMotorcycleIdAndStatusIn(motorcycle.getId(), ACTIVE_RESERVATION_STATUSES);
+            consumed = reservationRepository.findByMotorcycleIdAndStatusIn(motorcycle.getId(), RESERVATIONS_UNDONE_BY_SALE_DELETE);
         } else {
             Car car = sale.getCar();
+            StorageLocationOccupancy.occupy(storageLocationRepository, car.getStorageLocation(), VehicleType.CAR);
             car.setStatus(CarStatus.AVAILABLE);
             carRepository.save(car);
-            consumed = reservationRepository.findByCarIdAndStatusIn(car.getId(), ACTIVE_RESERVATION_STATUSES);
+            consumed = reservationRepository.findByCarIdAndStatusIn(car.getId(), RESERVATIONS_UNDONE_BY_SALE_DELETE);
         }
         consumed.forEach(reservation -> {
             reservation.setStatus(ReservationStatus.CANCELLED);

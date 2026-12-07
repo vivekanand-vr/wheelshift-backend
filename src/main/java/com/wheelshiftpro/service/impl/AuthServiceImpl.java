@@ -18,6 +18,7 @@ import com.wheelshiftpro.exception.SessionExpiredException;
 import com.wheelshiftpro.security.JwtTokenProvider;
 import com.wheelshiftpro.service.AuthService;
 import com.wheelshiftpro.service.EmployeeService;
+import com.wheelshiftpro.service.LoginAttemptService;
 import com.wheelshiftpro.service.rbac.DataScopeService;
 import com.wheelshiftpro.service.rbac.PermissionService;
 import lombok.RequiredArgsConstructor;
@@ -57,11 +58,13 @@ public class AuthServiceImpl implements AuthService {
     private final PasswordEncoder passwordEncoder;
     private final EmployeeRepository employeeRepository;
     private final AuditService auditService;
+    private final LoginAttemptService loginAttemptService;
 
     @Override
     @Transactional(readOnly = true)
-    public AuthResponse login(LoginRequest request) {
+    public AuthResponse login(LoginRequest request, String clientIp) {
         String email = request.getEmail();
+        loginAttemptService.checkAllowed(email, clientIp);
         Authentication authentication;
         try {
             authentication = authenticationManager.authenticate(
@@ -80,11 +83,14 @@ public class AuthServiceImpl implements AuthService {
                         + employee.getStatus().name().toLowerCase()
                         + ". Please contact your administrator.");
             }
+            loginAttemptService.recordFailure(email, clientIp);
             throw new BadCredentialsException(INVALID_CREDENTIALS);
         } catch (AuthenticationException e) {
             log.warn("Login failed: {}", e.getClass().getSimpleName());
+            loginAttemptService.recordFailure(email, clientIp);
             throw new BadCredentialsException(INVALID_CREDENTIALS);
         }
+        loginAttemptService.recordSuccess(email);
 
         String jwt = jwtTokenProvider.generateToken(authentication);
         Employee employee = employeeService.findByEmail(email)
@@ -108,7 +114,7 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void changePassword(Long employeeId, ChangePasswordRequest request) {
+    public AuthResponse changePassword(Long employeeId, ChangePasswordRequest request) {
         Employee employee = employeeRepository.findById(employeeId)
                 .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", employeeId));
 
@@ -122,11 +128,34 @@ public class AuthServiceImpl implements AuthService {
         }
 
         employee.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
-        employeeRepository.save(employee);
+        // A password change ends every existing session (e.g. the old password leaked)
+        employee.revokeTokens();
+        Employee saved = employeeRepository.save(employee);
 
         auditService.log(AuditCategory.EMPLOYEE, employeeId, "PASSWORD_CHANGE", AuditLevel.CRITICAL,
-                employee, "Employee changed their own password");
+                employee, "Employee changed their own password; existing sessions revoked");
         log.info("Employee {} changed their password", employeeId);
+
+        String jwt = jwtTokenProvider.generateTokenFromEmployeeId(saved.getId(), saved.getEmail(),
+                saved.getTokenVersion());
+        AuthResponse response = buildSession(saved, jwt);
+        response.setAccessToken(jwt);
+        response.setTokenType("Bearer");
+        response.setMessage("Password changed. Sessions on other devices have been signed out.");
+        return response;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void logoutAllSessions(Long employeeId) {
+        Employee employee = employeeRepository.findById(employeeId)
+                .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", employeeId));
+        employee.revokeTokens();
+        employeeRepository.save(employee);
+
+        auditService.log(AuditCategory.EMPLOYEE, employeeId, "LOGOUT_ALL_SESSIONS", AuditLevel.HIGH,
+                employee, "Employee signed out of all sessions");
+        log.info("Employee {} revoked all of their sessions", employeeId);
     }
 
     @Override

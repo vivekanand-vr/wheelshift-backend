@@ -534,6 +534,58 @@ class FileStorageServiceImplTest {
     class ValidateFile {
 
         @Test
+        @DisplayName("SVG is refused (it can carry scripts), as an image and as OTHER")
+        void svgRejected() {
+            MockMultipartFile svg = new MockMultipartFile("file", "evil.svg", "image/svg+xml",
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>".getBytes());
+
+            assertThat(FileType.IMAGE.isExtensionAllowed("svg")).isFalse();
+            assertThat(FileType.fromExtension("svg")).isEqualTo(FileType.OTHER);
+            assertThatThrownBy(() -> fileStorageService.validateFile(svg, FileType.OTHER))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("scripts");
+            assertThatThrownBy(() -> fileStorageService.uploadFile(svg, null))
+                    .isInstanceOf(IllegalArgumentException.class);
+            verify(fileMetadataRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("active content is refused by extension or by declared type (HTML renamed to .png too)")
+        void activeContentRejected() {
+            MockMultipartFile html = new MockMultipartFile("file", "page.html", "text/html", new byte[10]);
+            MockMultipartFile disguised = new MockMultipartFile("file", "photo.png", "image/svg+xml", new byte[10]);
+
+            assertThatThrownBy(() -> fileStorageService.validateFile(html, FileType.OTHER))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> fileStorageService.validateFile(disguised, FileType.IMAGE))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        @Test
+        @DisplayName("Office documents (application/vnd.openxmlformats-...) are still accepted")
+        void officeDocumentsAccepted() {
+            MockMultipartFile docx = new MockMultipartFile("file", "contract.docx",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document", new byte[10]);
+
+            org.assertj.core.api.Assertions.assertThatCode(() -> fileStorageService.validateFile(docx, FileType.DOCUMENT))
+                    .doesNotThrowAnyException();
+        }
+
+        @Test
+        @DisplayName("the stored MIME type is chosen by the server, not taken from the client")
+        void storedMimeTypeIsServerChosen() {
+            MockMultipartFile zip = new MockMultipartFile("file", "bundle.zip", "application/zip", new byte[10]);
+            FileMetadata saved = new FileMetadata();
+            saved.setId(1L);
+            when(fileMetadataRepository.save(any(FileMetadata.class))).thenReturn(saved);
+
+            fileStorageService.uploadFile(zip, null);
+
+            org.mockito.ArgumentCaptor<FileMetadata> captor = org.mockito.ArgumentCaptor.forClass(FileMetadata.class);
+            verify(fileMetadataRepository).save(captor.capture());
+            assertThat(captor.getValue().getMimeType()).isEqualTo("application/octet-stream");
+        }
+
+        @Test
         @DisplayName("should throw for empty file")
         void emptyFile_throws() {
             MultipartFile file = mock(MultipartFile.class);

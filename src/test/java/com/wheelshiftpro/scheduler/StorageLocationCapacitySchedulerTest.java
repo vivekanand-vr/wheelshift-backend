@@ -78,7 +78,7 @@ class StorageLocationCapacitySchedulerTest {
             scheduler.checkCapacityThresholds();
 
             verify(notificationEventHelper, never())
-                    .notifyEmployee(anyLong(), any(), any(), anyLong(), any());
+                    .notifyEmployeeInNewTransaction(anyLong(), any(), any(), anyLong(), any());
         }
 
         @Test
@@ -91,7 +91,7 @@ class StorageLocationCapacitySchedulerTest {
             scheduler.checkCapacityThresholds();
 
             verify(notificationEventHelper, never())
-                    .notifyEmployee(anyLong(), any(), any(), anyLong(), any());
+                    .notifyEmployeeInNewTransaction(anyLong(), any(), any(), anyLong(), any());
         }
 
         @Test
@@ -110,7 +110,7 @@ class StorageLocationCapacitySchedulerTest {
             scheduler.checkCapacityThresholds();
 
             verify(notificationEventHelper, times(2))
-                    .notifyEmployee(anyLong(), eq(NotificationEventType.LOCATION_NEAR_CAPACITY),
+                    .notifyEmployeeInNewTransaction(anyLong(), eq(NotificationEventType.LOCATION_NEAR_CAPACITY),
                             eq("STORAGE_LOCATION"), eq(1L), any());
         }
 
@@ -129,7 +129,7 @@ class StorageLocationCapacitySchedulerTest {
             ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
             scheduler.checkCapacityThresholds();
 
-            verify(notificationEventHelper).notifyEmployee(
+            verify(notificationEventHelper).notifyEmployeeInNewTransaction(
                     eq(10L), eq(NotificationEventType.LOCATION_NEAR_CAPACITY),
                     eq("STORAGE_LOCATION"), eq(1L), payloadCaptor.capture());
 
@@ -150,7 +150,7 @@ class StorageLocationCapacitySchedulerTest {
             scheduler.checkCapacityThresholds();
 
             verify(notificationEventHelper, never())
-                    .notifyEmployee(anyLong(), any(), any(), anyLong(), any());
+                    .notifyEmployeeInNewTransaction(anyLong(), any(), any(), anyLong(), any());
         }
 
         @Test
@@ -168,7 +168,7 @@ class StorageLocationCapacitySchedulerTest {
             scheduler.checkCapacityThresholds();
 
             verify(notificationEventHelper, times(1))
-                    .notifyEmployee(eq(99L), eq(NotificationEventType.LOCATION_NEAR_CAPACITY),
+                    .notifyEmployeeInNewTransaction(eq(99L), eq(NotificationEventType.LOCATION_NEAR_CAPACITY),
                             eq("STORAGE_LOCATION"), eq(1L), any());
         }
     }

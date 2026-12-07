@@ -66,7 +66,7 @@ class EndpointAccessMatrixTest {
     private static final Set<String> PUBLIC = Set.of(
             "AuthController#login", "AuthController#getCurrentUser", "AuthController#changePassword",
             "AuthController#updateProfile", "AuthController#validateSession", "AuthController#logout",
-            "FileStorageController#downloadFileWithSignature");
+            "AuthController#logoutAll", "FileStorageController#downloadFileWithSignature");
 
     /** {@code isAuthenticated()} on purpose: the employee's own data (ownership checked in code) or reference data. */
     private static final Set<String> SELF_SERVICE = Set.of(

@@ -25,6 +25,8 @@ public class EmployeeUserDetails implements UserDetails {
     private final String email;
     private final String password;
     private final boolean enabled;
+    /** The employee's current token version; a JWT whose {@code ver} claim differs is revoked. */
+    private final int tokenVersion;
     private final Set<GrantedAuthority> authorities;
 
     public EmployeeUserDetails(Employee employee) {
@@ -41,6 +43,7 @@ public class EmployeeUserDetails implements UserDetails {
         this.email = employee.getEmail();
         this.password = employee.getPasswordHash();
         this.enabled = employee.getStatus().name().equals("ACTIVE");
+        this.tokenVersion = employee.getTokenVersion();
 
         this.authorities = new HashSet<>();
         Set<RoleType> roles = EnumSet.noneOf(RoleType.class);
