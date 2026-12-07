@@ -345,6 +345,39 @@ class CarServiceImplTest {
     class MoveCarToLocation {
 
         @Test
+        @DisplayName("a sold car cannot be moved (409 INVALID_VEHICLE_STATUS), counts untouched")
+        void soldCarRejected() {
+            StorageLocation oldLoc = locationWithCapacity(1L, 5, 1);
+            Car car = availableCar(1L, "AAAAAAAAAAAAAAAAA");
+            car.setStatus(com.wheelshiftpro.enums.CarStatus.SOLD);
+            car.setStorageLocation(oldLoc);
+            when(carRepository.findById(1L)).thenReturn(Optional.of(car));
+
+            assertThatThrownBy(() -> carService.moveCarToLocation(1L, 2L))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "INVALID_VEHICLE_STATUS");
+            verify(storageLocationRepository, never()).save(any());
+            verify(carMovementRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("moving to the current location is a no-op (no capacity needed, no movement record)")
+        void sameLocationNoop() {
+            StorageLocation fullLoc = locationWithCapacity(1L, 1, 1);
+            fullLoc.setId(1L); // the helper does not set the id
+            Car car = availableCar(1L, "AAAAAAAAAAAAAAAAA");
+            car.setStorageLocation(fullLoc);
+            when(carRepository.findById(1L)).thenReturn(Optional.of(car));
+            when(carMapper.toResponse(car)).thenReturn(new CarResponse());
+
+            carService.moveCarToLocation(1L, 1L);
+
+            assertThat(fullLoc.getCurrentCarCount()).isEqualTo(1);
+            verify(storageLocationRepository, never()).save(any());
+            verify(carMovementRepository, never()).save(any());
+        }
+
+        @Test
         @DisplayName("should move car, update counts, create movement record with movedBy")
         void happyPath() {
             setUpAuthenticatedEmployee(5L);

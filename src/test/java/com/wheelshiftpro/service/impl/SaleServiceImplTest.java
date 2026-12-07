@@ -91,6 +91,7 @@ class SaleServiceImplTest {
         location = new StorageLocation();
         location.setId(1L);
         location.setCurrentCarCount(5);
+        location.setTotalCapacity(10);
 
         car = new Car();
         car.setId(1L);
@@ -424,6 +425,39 @@ class SaleServiceImplTest {
             verify(saleRepository).delete(sale);
             verify(auditService).log(eq(AuditCategory.SALE), eq(1L), eq("DELETE"), eq(AuditLevel.CRITICAL),
                     any(Employee.class), anyString());
+        }
+
+        @Test
+        @DisplayName("the vehicle goes back into stock: it takes its slot at the location again")
+        void restoresLocationCount() {
+            setUpAuthenticatedEmployee(1L);
+            client.setTotalPurchases(1);
+            car.setStatus(CarStatus.SOLD);
+            location.setCurrentCarCount(4);
+            when(saleRepository.findById(1L)).thenReturn(Optional.of(sale));
+            when(financialTransactionRepository.existsPostSaleActivityForCar(eq(1L), any())).thenReturn(false);
+
+            saleService.deleteSale(1L);
+
+            assertThat(location.getCurrentCarCount()).isEqualTo(5);
+            assertThat(car.getStatus()).isEqualTo(CarStatus.AVAILABLE);
+            verify(storageLocationRepository).save(location);
+        }
+
+        @Test
+        @DisplayName("location filled up since the sale → 409 LOCATION_FULL and the sale is kept")
+        void locationFullRejected() {
+            car.setStatus(CarStatus.SOLD);
+            location.setTotalCapacity(5);
+            location.setCurrentCarCount(5);
+            when(saleRepository.findById(1L)).thenReturn(Optional.of(sale));
+            when(financialTransactionRepository.existsPostSaleActivityForCar(eq(1L), any())).thenReturn(false);
+
+            assertThatThrownBy(() -> saleService.deleteSale(1L))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "LOCATION_FULL");
+            assertThat(car.getStatus()).isEqualTo(CarStatus.SOLD);
+            verify(saleRepository, never()).delete(any(com.wheelshiftpro.entity.Sale.class));
         }
 
         @Test

@@ -186,8 +186,11 @@ Car statuses are `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE` (there is no `UN
 - ✅ **MUST** — Car must exist
 - ✅ **MUST** — Target location must exist
 - ✅ **MUST** — Target location must have available capacity
-- ❌ **BLOCK** — Cannot move a car with status `SOLD`
+- ✅ **BLOCK** — Cannot move a car with status `SOLD` (`409 INVALID_VEHICLE_STATUS`; motorcycles: `SOLD` or `EXPORTED`)
+- ✅ Moving a vehicle to the location it is already at is a no-op (no capacity needed, no movement record)
 - ⚠️ **SHOULD** — Warn if moving a car that is `RESERVED`
+
+**Storage counts:** `currentCarCount` / `currentMotorcycleCount` always equal the vehicles in stock at the location: every status except `SOLD` (and `EXPORTED` for motorcycles). All create, move, delete, sale, sale-delete and motorcycle `EXPORTED` status changes go through `StorageLocationOccupancy`; there are no database triggers. V30 recounted existing data.
 
 **Side Effects:**
 1. ✅ `car.storageLocation` is updated to the new location
@@ -213,7 +216,7 @@ All business logic mirrors the car section (1.1–1.5) with the following differ
 | Extra fields to validate | — | `engineNumber`, `chassisNumber`, `insuranceExpiryDate`, `pollutionCertificateExpiry` |
 | Status blocker on delete | `RESERVED`, `SOLD` | `RESERVED`, `SOLD` |
 | Movement record entity | `CarMovement` | `MotorcycleMovement` |
-| Reservations / sales | `carId`, `409 CAR_NOT_AVAILABLE` / `CAR_ALREADY_SOLD` | `motorcycleId`, `409 MOTORCYCLE_NOT_AVAILABLE` / `MOTORCYCLE_ALREADY_SOLD`; storage `currentMotorcycleCount` is maintained by V19 DB triggers, not the service |
+| Reservations / sales | `carId`, `409 CAR_NOT_AVAILABLE` / `CAR_ALREADY_SOLD` | `motorcycleId`, `409 MOTORCYCLE_NOT_AVAILABLE` / `MOTORCYCLE_ALREADY_SOLD`; `currentMotorcycleCount` is maintained by the service exactly like `currentCarCount` (`StorageLocationOccupancy`) |
 | Data scope / ACL | `LOCATION` scope and per-record ACLs apply | `LOCATION` scope applies (also to counts, total value and average price); motorcycles are not an ACL resource type |
 | Statuses | `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE` | `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE`, `INSPECTION_PENDING`, `ON_HOLD`, `DAMAGED`, `TRANSFER_PENDING`, `EXPORTED` |
 | Manual status changes (`PUT /motorcycles/{id}/status {status}`) | `AVAILABLE` ⇄ `MAINTENANCE` | Any non-`RESERVED`/`SOLD` status; `RESERVED`/`SOLD` only via workflows |
@@ -725,7 +728,7 @@ IN_PROGRESS → CLOSED
 3. ✅ **Vehicle Status** — Vehicle status → `SOLD`
 4. ✅ **Client Purchase Count** — `client.totalPurchases` is incremented by 1; `client.lastPurchase` is set to today
 5. ✅ **Active Reservations** — Every active (`PENDING` / `CONFIRMED`) reservation of this vehicle is set to `FULFILLED`; same for cars and motorcycles
-6. ✅ **Storage Location Count** — Vehicle is considered sold; for a car the service explicitly decrements `storageLocation.currentCarCount` by 1. For a motorcycle the service does not touch the count: `currentMotorcycleCount` is maintained by the V19 database triggers
+6. ✅ **Storage Location Count** — The sold vehicle leaves stock: `currentCarCount` or `currentMotorcycleCount` of its location is decremented by 1
 7. ⚠️ **Financial Transaction** — Automatically create a `FinancialTransaction` of type `SALE` with `amount = salePrice`, linked to the sale and to the vehicle (for a motorcycle: `vehicleType = MOTORCYCLE`, description "…motorcycle VIN: …")
 8. 🔔 **Notify Finance Team** — `SALE_COMPLETED` notification for recording and commission confirmation
 9. 🔔 **Notify Admin/Store Manager** — Vehicle is sold and leaves inventory
@@ -767,7 +770,7 @@ IN_PROGRESS → CLOSED
 
 **Side Effects:**
 1. ✅ Sale is deleted, together with the vehicle's `SALE` ledger row(s) auto-created for it. The reservations the sale fulfilled (`FULFILLED`) are set to `CANCELLED`, so the vehicle can be reserved again
-2. ✅ Vehicle status reverts to `AVAILABLE`
+2. ✅ Vehicle status reverts to `AVAILABLE` and the vehicle takes its slot at its storage location again (`409 LOCATION_FULL` if the location filled up since the sale; the sale is then kept)
 3. ✅ `client.totalPurchases` is decremented
 4. 📝 **Audit Log** — Entry: `{actorId} deleted sale {saleId}` with justification required
 

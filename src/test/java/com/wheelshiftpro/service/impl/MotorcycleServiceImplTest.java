@@ -324,6 +324,39 @@ class MotorcycleServiceImplTest {
     class MoveMotorcycleToLocation {
 
         @Test
+        @DisplayName("SOLD or EXPORTED motorcycles cannot be moved (409 INVALID_VEHICLE_STATUS)")
+        void outOfStockRejected() {
+            for (MotorcycleStatus status : new MotorcycleStatus[]{MotorcycleStatus.SOLD, MotorcycleStatus.EXPORTED}) {
+                Motorcycle moto = motoWithStatus(1L, "AAAAAAAAAAAAAAAAA", status);
+                moto.setStorageLocation(locationWithCapacity(5, 0, 1));
+                when(motorcycleRepository.findById(1L)).thenReturn(Optional.of(moto));
+
+                assertThatThrownBy(() -> motorcycleService.moveMotorcycleToLocation(1L, 3L))
+                        .as(status.name())
+                        .isInstanceOf(BusinessException.class)
+                        .hasFieldOrPropertyWithValue("errorCode", "INVALID_VEHICLE_STATUS");
+            }
+            verify(storageLocationRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("status → EXPORTED frees the slot; EXPORTED → AVAILABLE takes it again")
+        void exportedFreesSlot() {
+            StorageLocation loc = locationWithCapacity(5, 0, 1);
+            Motorcycle moto = motoWithStatus(1L, "AAAAAAAAAAAAAAAAA", MotorcycleStatus.AVAILABLE);
+            moto.setStorageLocation(loc);
+            when(motorcycleRepository.findById(1L)).thenReturn(Optional.of(moto));
+            when(motorcycleRepository.save(any())).thenReturn(moto);
+            when(motorcycleMapper.toResponse(any())).thenReturn(new MotorcycleResponse());
+
+            motorcycleService.updateMotorcycleStatus(1L, MotorcycleStatus.EXPORTED);
+            assertThat(loc.getCurrentMotorcycleCount()).isZero();
+
+            motorcycleService.updateMotorcycleStatus(1L, MotorcycleStatus.AVAILABLE);
+            assertThat(loc.getCurrentMotorcycleCount()).isEqualTo(1);
+        }
+
+        @Test
         @DisplayName("should move motorcycle, update counts, create movement record with movedBy")
         void happyPath() {
             setUpAuthenticatedEmployee(7L);
