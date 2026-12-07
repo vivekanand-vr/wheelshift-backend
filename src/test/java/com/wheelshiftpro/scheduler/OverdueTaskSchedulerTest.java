@@ -81,7 +81,7 @@ class OverdueTaskSchedulerTest {
             scheduler.detectOverdueTasks();
 
             verify(notificationEventHelper, never())
-                    .notifyEmployee(anyLong(), any(), any(), anyLong(), any());
+                    .notifyEmployeeInNewTransaction(anyLong(), any(), any(), anyLong(), any());
         }
 
         @Test
@@ -94,7 +94,7 @@ class OverdueTaskSchedulerTest {
 
             scheduler.detectOverdueTasks();
 
-            verify(notificationEventHelper).notifyEmployee(
+            verify(notificationEventHelper).notifyEmployeeInNewTransaction(
                     eq(5L), eq(NotificationEventType.TASK_OVERDUE), eq("TASK"), eq(1L), any());
         }
 
@@ -112,7 +112,7 @@ class OverdueTaskSchedulerTest {
             scheduler.detectOverdueTasks();
 
             verify(notificationEventHelper, times(1))
-                    .notifyEmployee(eq(10L), eq(NotificationEventType.TASK_OVERDUE), eq("TASK"), eq(2L), any());
+                    .notifyEmployeeInNewTransaction(eq(10L), eq(NotificationEventType.TASK_OVERDUE), eq("TASK"), eq(2L), any());
         }
 
         @Test
@@ -129,7 +129,7 @@ class OverdueTaskSchedulerTest {
 
             // Assignee path notifies once; manager-is-assignee path is skipped
             verify(notificationEventHelper, times(1))
-                    .notifyEmployee(eq(20L), eq(NotificationEventType.TASK_OVERDUE), eq("TASK"), eq(3L), any());
+                    .notifyEmployeeInNewTransaction(eq(20L), eq(NotificationEventType.TASK_OVERDUE), eq("TASK"), eq(3L), any());
         }
 
         @Test
@@ -143,7 +143,7 @@ class OverdueTaskSchedulerTest {
             ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
             scheduler.detectOverdueTasks();
 
-            verify(notificationEventHelper).notifyEmployee(
+            verify(notificationEventHelper).notifyEmployeeInNewTransaction(
                     eq(7L), eq(NotificationEventType.TASK_OVERDUE), eq("TASK"), eq(4L), captor.capture());
 
             assertThat(captor.getValue())
@@ -165,9 +165,9 @@ class OverdueTaskSchedulerTest {
             scheduler.detectOverdueTasks();
 
             verify(notificationEventHelper, times(1))
-                    .notifyEmployee(eq(1L), eq(NotificationEventType.TASK_OVERDUE), eq("TASK"), eq(10L), any());
+                    .notifyEmployeeInNewTransaction(eq(1L), eq(NotificationEventType.TASK_OVERDUE), eq("TASK"), eq(10L), any());
             verify(notificationEventHelper, times(1))
-                    .notifyEmployee(eq(1L), eq(NotificationEventType.TASK_OVERDUE), eq("TASK"), eq(11L), any());
+                    .notifyEmployeeInNewTransaction(eq(1L), eq(NotificationEventType.TASK_OVERDUE), eq("TASK"), eq(11L), any());
         }
 
         @Test
@@ -184,7 +184,7 @@ class OverdueTaskSchedulerTest {
             scheduler.detectOverdueTasks();
 
             verify(notificationEventHelper, times(1))
-                    .notifyEmployee(eq(50L), eq(NotificationEventType.TASK_OVERDUE), eq("TASK"), eq(5L), any());
+                    .notifyEmployeeInNewTransaction(eq(50L), eq(NotificationEventType.TASK_OVERDUE), eq("TASK"), eq(5L), any());
         }
     }
 }

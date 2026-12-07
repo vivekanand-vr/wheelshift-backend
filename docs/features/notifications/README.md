@@ -78,7 +78,7 @@ Detailed view:
 
 ![Notification processing, class by class](../../images/notification-processing.png)
 
-*Today the callers are the schedulers (`OverdueTaskScheduler`, `EventReminderScheduler`, `StorageLocationCapacityScheduler`) and `DataScopeServiceImpl`; the sales, inquiry and reservation services do not emit notifications yet. `publishJob()` is `@Async` and is called from inside the caller's transaction, so the Kafka send can run before that transaction commits.*
+*Today the callers are the schedulers (`OverdueTaskScheduler`, `EventReminderScheduler`, `StorageLocationCapacityScheduler`) and `DataScopeServiceImpl`; the sales, inquiry and reservation services do not emit notifications yet. The schedulers read in a read-only transaction and send each notification with `NotificationEventHelper.notifyEmployeeInNewTransaction(...)`: its own read-write transaction (`REQUIRES_NEW`), so the INSERTs work on MySQL and one failure is logged without stopping the batch. Business services use `notifyEmployee(...)`, which joins their transaction. `publishJob()` is `@Async` and is called from inside the caller's transaction, so the Kafka send can run before that transaction commits.*
 
 ---
 

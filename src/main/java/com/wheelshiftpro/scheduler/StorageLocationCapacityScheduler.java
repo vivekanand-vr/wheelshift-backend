@@ -42,6 +42,8 @@ public class StorageLocationCapacityScheduler {
 
     @Scheduled(fixedDelayString = "${storage.capacity.check-interval-ms:3600000}")
     @SchedulerLock(name = "StorageLocationCapacityScheduler", lockAtMostFor = "55m", lockAtLeastFor = "5m")
+    // Reads only: each notification is written in its own transaction (notifyEmployeeInNewTransaction),
+    // because INSERTs fail inside a read-only transaction on MySQL
     @Transactional(readOnly = true)
     public void checkCapacityThresholds() {
         List<StorageLocation> locations = storageLocationRepository.findAll();
@@ -84,7 +86,7 @@ public class StorageLocationCapacityScheduler {
             );
 
             for (Employee recipient : recipients) {
-                notificationEventHelper.notifyEmployee(
+                notificationEventHelper.notifyEmployeeInNewTransaction(
                         recipient.getId(),
                         NotificationEventType.LOCATION_NEAR_CAPACITY,
                         "STORAGE_LOCATION",
