@@ -8,8 +8,9 @@ digraph ReservationStatus {
 
   PENDING   [label="PENDING\nentry / vehicle → RESERVED", fillcolor="#fef3c7"];
   CONFIRMED [label="CONFIRMED", fillcolor="#dbeafe"];
-  SOLD      [label="Converted to sale\nentry / create Sale (vehicle → SOLD,\nledger SALE tx, client purchases++)", fillcolor="#dcfce7"];
-  CANCELLED [label="CANCELLED\nentry / vehicle → AVAILABLE", fillcolor="#fee2e2", color="#b91c1c"];
+  SOLD      [label="FULFILLED\nentry / create Sale (vehicle → SOLD,\nledger SALE tx, client purchases++)", fillcolor="#dcfce7"];
+  note      [shape=note, label="FULFILLED is terminal: cancel, edit and expiry are refused\n(409 RESERVATION_FULFILLED). Deleting the sale sets it to CANCELLED.\nA vehicle is only released while it is still RESERVED.", fillcolor="#fff7ed", color="#c2410c", fontsize=10];
+  CANCELLED [label="CANCELLED\nentry / vehicle → AVAILABLE (if RESERVED)", fillcolor="#fee2e2", color="#b91c1c"];
   EXPIRED   [label="EXPIRED\nentry / vehicle → AVAILABLE (if RESERVED)", fillcolor="#ffedd5", color="#c2410c"];
 
   start -> PENDING [label=" POST /reservations | convert inquiry\n[vehicle AVAILABLE, one active per vehicle,\nexpiry in future, deposit ≥ 0]"];
@@ -21,5 +22,7 @@ digraph ReservationStatus {
   CONFIRMED -> CANCELLED [label=" cancel"];
   PENDING -> EXPIRED [label=" scheduler [expiryDate < now]", style=dashed];
   CONFIRMED -> EXPIRED [label=" scheduler [expiryDate < now]", style=dashed];
+  SOLD -> CANCELLED [label=" sale deleted", style=dashed];
+  SOLD -> note [style=dotted, arrowhead=none];
   SOLD -> end; CANCELLED -> end; EXPIRED -> end;
 }

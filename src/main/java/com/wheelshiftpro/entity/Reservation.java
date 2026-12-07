@@ -80,7 +80,7 @@ public class Reservation extends BaseEntity {
      * @return true if current time is past expiry date
      */
     public boolean isExpired() {
-        return LocalDateTime.now().isAfter(expiryDate) && status != ReservationStatus.EXPIRED;
+        return LocalDateTime.now().isAfter(expiryDate) && status != null && status.isActive();
     }
 
     /**

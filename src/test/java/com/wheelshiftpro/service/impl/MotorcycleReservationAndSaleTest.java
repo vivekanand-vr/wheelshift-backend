@@ -274,7 +274,7 @@ class MotorcycleReservationAndSaleTest {
             assertThat(entity.getMotorcycle()).isSameAs(moto);
             assertThat(entity.getCar()).isNull();
             assertThat(entity.getVehicleType()).isEqualTo(VehicleType.MOTORCYCLE);
-            assertThat(active.getStatus()).isEqualTo(ReservationStatus.CONFIRMED);
+            assertThat(active.getStatus()).isEqualTo(ReservationStatus.FULFILLED);
             // location counts are maintained by DB triggers (V19) — the service must not touch them
             verify(storageLocationRepository, never()).save(any());
             verify(clientService).incrementPurchaseCount(1L);

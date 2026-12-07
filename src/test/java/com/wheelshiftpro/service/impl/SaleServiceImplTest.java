@@ -293,7 +293,7 @@ class SaleServiceImplTest {
             saleService.createSale(request);
 
             verify(reservationRepository).save(reservation);
-            assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.CONFIRMED);
+            assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.FULFILLED);
         }
 
         @Test
@@ -437,8 +437,10 @@ class SaleServiceImplTest {
             when(financialTransactionRepository.findByCarIdAndTransactionType(1L, TransactionType.SALE))
                     .thenReturn(List.of(own));
             Reservation consumed = new Reservation();
-            consumed.setStatus(ReservationStatus.CONFIRMED);
-            when(reservationRepository.findByCarIdAndStatusIn(eq(1L), anyCollection())).thenReturn(List.of(consumed));
+            consumed.setStatus(ReservationStatus.FULFILLED);
+            when(reservationRepository.findByCarIdAndStatusIn(eq(1L),
+                    org.mockito.ArgumentMatchers.argThat(statuses -> statuses.contains(ReservationStatus.FULFILLED))))
+                    .thenReturn(List.of(consumed));
 
             saleService.deleteSale(1L);
 

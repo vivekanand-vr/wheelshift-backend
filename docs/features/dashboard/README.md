@@ -55,7 +55,7 @@ Labels for every enum are available from `GET /api/v1/meta/enums`.
 `OPEN`, `IN_PROGRESS`, `RESPONDED`, `CLOSED`
 
 ### ReservationStatus
-`PENDING`, `CONFIRMED`, `EXPIRED`, `CANCELLED`
+`PENDING`, `CONFIRMED`, `FULFILLED`, `EXPIRED`, `CANCELLED`
 
 ### TaskPriority
 `LOW`, `MEDIUM`, `HIGH`

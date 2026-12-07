@@ -667,7 +667,7 @@ Fetch values and labels at runtime with `GET /meta/enums`. Reference:
 | `ClientStatus` | ACTIVE, INACTIVE |
 | `EmployeeStatus` | ACTIVE, INACTIVE, SUSPENDED |
 | `InquiryStatus` | OPEN, IN_PROGRESS, RESPONDED, CLOSED |
-| `ReservationStatus` | PENDING, CONFIRMED, EXPIRED, CANCELLED |
+| `ReservationStatus` | PENDING, CONFIRMED, FULFILLED, EXPIRED, CANCELLED (FULFILLED = converted to a sale; no actions) |
 | `TaskStatus` | TODO, IN_PROGRESS, REVIEW, DONE |
 | `TaskPriority` | LOW, MEDIUM, HIGH |
 | `TransactionType` | PURCHASE, REPAIR, DEPOSIT, SALE, REFUND, FEE |

@@ -695,7 +695,7 @@ IN_PROGRESS → CLOSED
 
 **Side Effects:** Identical to creating a sale (see BL 11.1) plus:
 1. ✅ Sale is created at the vehicle's `sellingPrice` with a default 5% commission rate, and returned as `SaleResponse`
-2. ✅ Reservation stays `CONFIRMED` (treated as fulfilled — there is no `CONVERTED` status)
+2. ✅ Reservation becomes `FULFILLED` (terminal: it can no longer be cancelled, edited or expired; 409 `RESERVATION_FULFILLED`)
 3. Follows all Sale creation side effects
 
 ---
@@ -724,7 +724,7 @@ IN_PROGRESS → CLOSED
 2. ✅ **Commission Calculation** — `totalCommission = salePrice × commissionRate / 100`; auto-calculated and stored on the `Sale`
 3. ✅ **Vehicle Status** — Vehicle status → `SOLD`
 4. ✅ **Client Purchase Count** — `client.totalPurchases` is incremented by 1; `client.lastPurchase` is set to today
-5. ✅ **Active Reservations** — Every active (`PENDING` / `CONFIRMED`) reservation of this vehicle is set to `CONFIRMED` (fulfilled); same for cars and motorcycles
+5. ✅ **Active Reservations** — Every active (`PENDING` / `CONFIRMED`) reservation of this vehicle is set to `FULFILLED`; same for cars and motorcycles
 6. ✅ **Storage Location Count** — Vehicle is considered sold; for a car the service explicitly decrements `storageLocation.currentCarCount` by 1. For a motorcycle the service does not touch the count: `currentMotorcycleCount` is maintained by the V19 database triggers
 7. ⚠️ **Financial Transaction** — Automatically create a `FinancialTransaction` of type `SALE` with `amount = salePrice`, linked to the sale and to the vehicle (for a motorcycle: `vehicleType = MOTORCYCLE`, description "…motorcycle VIN: …")
 8. 🔔 **Notify Finance Team** — `SALE_COMPLETED` notification for recording and commission confirmation
@@ -766,7 +766,7 @@ IN_PROGRESS → CLOSED
 - ✅ **MUST** — Blocked (`409 HAS_FINANCIAL_TRANSACTIONS`) only if a non-`SALE` ledger row for the vehicle has a `transactionDate` on or after the sale's `saleDate` (e.g. a `REFUND` or `FEE` recorded after the sale). Earlier history (`PURCHASE`, `REPAIR`, a `DEPOSIT` before the sale) does not block. Works for car and motorcycle sales alike
 
 **Side Effects:**
-1. ✅ Sale is deleted, together with the vehicle's `SALE` ledger row(s) auto-created for it. The reservations the sale fulfilled (left `CONFIRMED` by the sale) are set to `CANCELLED`, so the vehicle can be reserved again
+1. ✅ Sale is deleted, together with the vehicle's `SALE` ledger row(s) auto-created for it. The reservations the sale fulfilled (`FULFILLED`) are set to `CANCELLED`, so the vehicle can be reserved again
 2. ✅ Vehicle status reverts to `AVAILABLE`
 3. ✅ `client.totalPurchases` is decremented
 4. 📝 **Audit Log** — Entry: `{actorId} deleted sale {saleId}` with justification required
@@ -1168,9 +1168,10 @@ These are the rules enforced by the services and advertised to clients through `
 
 ![Reservation status state machine](images/reservation-status-fsm.png)
 
-- Statuses: `PENDING`, `CONFIRMED`, `EXPIRED`, `CANCELLED`. New reservations are created directly as `CONFIRMED`.
+- Statuses: `PENDING`, `CONFIRMED` (both *active*), `FULFILLED`, `EXPIRED`, `CANCELLED`. New reservations are created directly as `CONFIRMED`.
 - `PENDING` / `CONFIRMED` → `CANCELLED` via `POST /reservations/{id}/cancel`; → `EXPIRED` via the expiry scheduler. Both release the vehicle back to `AVAILABLE`.
-- Convert to sale requires `CONFIRMED` **and** `depositPaid = true`; the reservation stays `CONFIRMED` (fulfilled) and the vehicle becomes `SOLD`.
+- Convert to sale requires `CONFIRMED` **and** `depositPaid = true`; the reservation becomes `FULFILLED` and the vehicle becomes `SOLD`.
+- A `FULFILLED` reservation cannot be cancelled, deleted or re-statused (409 `RESERVATION_FULFILLED`; delete the sale instead) and is never expired. Cancelling or expiring a reservation returns the vehicle to `AVAILABLE` only while it is still `RESERVED`, so a sold vehicle is never released.
 - `EXPIRED` and `CANCELLED` are terminal.
 
 ---

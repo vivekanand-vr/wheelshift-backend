@@ -267,6 +267,7 @@ class ReservationServiceImplTest {
         @Test
         @DisplayName("should delete active reservation and revert car status")
         void activeReservation_revertsCarStatus() {
+            car.setStatus(CarStatus.RESERVED);
             setUpAuthenticatedEmployee(1L);
             reservation.setStatus(ReservationStatus.CONFIRMED);
             when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
@@ -311,6 +312,7 @@ class ReservationServiceImplTest {
         @Test
         @DisplayName("should cancel confirmed reservation successfully")
         void confirmedReservation_cancelled() {
+            car.setStatus(CarStatus.RESERVED);
             setUpAuthenticatedEmployee(1L);
             reservation.setStatus(ReservationStatus.CONFIRMED);
             when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
@@ -330,6 +332,7 @@ class ReservationServiceImplTest {
         @Test
         @DisplayName("should cancel pending reservation successfully")
         void pendingReservation_cancelled() {
+            car.setStatus(CarStatus.RESERVED);
             setUpAuthenticatedEmployee(1L);
             reservation.setStatus(ReservationStatus.PENDING);
             when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
@@ -365,6 +368,37 @@ class ReservationServiceImplTest {
         }
 
         @Test
+        @DisplayName("a reservation fulfilled by a sale cannot be cancelled, and the sold car stays SOLD")
+        void fulfilledReservation_rejected() {
+            car.setStatus(CarStatus.SOLD);
+            reservation.setStatus(ReservationStatus.FULFILLED);
+            when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
+
+            assertThatThrownBy(() -> reservationService.cancelReservation(1L))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "RESERVATION_FULFILLED");
+            assertThat(car.getStatus()).isEqualTo(CarStatus.SOLD);
+            verify(carRepository, never()).save(any());
+            verify(reservationRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("cancelling never releases a vehicle that is no longer RESERVED (e.g. SOLD)")
+        void soldVehicleNeverReleased() {
+            setUpAuthenticatedEmployee(1L);
+            car.setStatus(CarStatus.SOLD);
+            reservation.setStatus(ReservationStatus.CONFIRMED);
+            when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
+            when(reservationRepository.save(reservation)).thenReturn(reservation);
+            when(reservationMapper.toResponse(reservation)).thenReturn(new ReservationResponse());
+
+            reservationService.cancelReservation(1L);
+
+            assertThat(car.getStatus()).isEqualTo(CarStatus.SOLD);
+            verify(carRepository, never()).save(any());
+        }
+
+        @Test
         @DisplayName("should throw exception when reservation not found")
         void reservationNotFound_throws() {
             when(reservationRepository.findById(1L)).thenReturn(Optional.empty());
@@ -380,8 +414,26 @@ class ReservationServiceImplTest {
     class UpdateReservationStatus {
 
         @Test
+        @DisplayName("a fulfilled reservation cannot be re-statused, and FULFILLED cannot be set by hand")
+        void fulfilledRules() {
+            reservation.setStatus(ReservationStatus.FULFILLED);
+            when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
+
+            assertThatThrownBy(() -> reservationService.updateReservationStatus(1L, ReservationStatus.CANCELLED))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "RESERVATION_FULFILLED");
+
+            reservation.setStatus(ReservationStatus.CONFIRMED);
+            assertThatThrownBy(() -> reservationService.updateReservationStatus(1L, ReservationStatus.FULFILLED))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "INVALID_RESERVATION_STATUS");
+            verify(reservationRepository, never()).save(any());
+        }
+
+        @Test
         @DisplayName("should update status and revert car status when cancelled")
         void statusChangeToCancel_revertsCarStatus() {
+            car.setStatus(CarStatus.RESERVED);
             setUpAuthenticatedEmployee(1L);
             reservation.setStatus(ReservationStatus.CONFIRMED);
             when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
@@ -403,6 +455,7 @@ class ReservationServiceImplTest {
         @Test
         @DisplayName("should update status and revert car status when expired")
         void statusChangeToExpired_revertsCarStatus() {
+            car.setStatus(CarStatus.RESERVED);
             setUpAuthenticatedEmployee(1L);
             reservation.setStatus(ReservationStatus.CONFIRMED);
             when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
@@ -477,6 +530,18 @@ class ReservationServiceImplTest {
     @Nested
     @DisplayName("expireReservations")
     class ExpireReservations {
+
+        @Test
+        @DisplayName("only active reservations are expiry candidates (fulfilled ones are never expired)")
+        void expiryQueryOnlyActive() throws Exception {
+            String jpql = com.wheelshiftpro.repository.ReservationRepository.class
+                    .getMethod("findExpiredReservations", LocalDateTime.class)
+                    .getAnnotation(org.springframework.data.jpa.repository.Query.class).value();
+
+            assertThat(jpql).contains("r.status IN ('PENDING', 'CONFIRMED')");
+            assertThat(ReservationStatus.FULFILLED.isActive()).isFalse();
+            assertThat(ReservationStatus.CONFIRMED.isActive()).isTrue();
+        }
 
         @Test
         @DisplayName("should expire past-due reservations and revert car status")
@@ -559,6 +624,7 @@ class ReservationServiceImplTest {
                 request.getSalePrice().equals(new BigDecimal("25000.00"))
             ));
             verify(reservationRepository).save(reservation);
+            assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.FULFILLED);
             verify(auditService).log(eq(AuditCategory.RESERVATION), eq(1L), eq("CONVERT_TO_SALE"), 
                     eq(AuditLevel.CRITICAL), any(), anyString());
         }

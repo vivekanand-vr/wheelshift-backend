@@ -60,6 +60,8 @@ public class SaleServiceImpl implements SaleService {
     private final SaleRepository saleRepository;
     private static final List<ReservationStatus> ACTIVE_RESERVATION_STATUSES =
             List.of(ReservationStatus.PENDING, ReservationStatus.CONFIRMED);
+    private static final List<ReservationStatus> RESERVATIONS_UNDONE_BY_SALE_DELETE =
+            List.of(ReservationStatus.FULFILLED, ReservationStatus.PENDING, ReservationStatus.CONFIRMED);
 
     private final CarRepository carRepository;
     private final MotorcycleRepository motorcycleRepository;
@@ -146,7 +148,7 @@ public class SaleServiceImpl implements SaleService {
             // Fulfil any active reservation of this motorcycle
             reservationRepository.findByMotorcycleIdAndStatusIn(motorcycle.getId(), ACTIVE_RESERVATION_STATUSES)
                     .forEach(reservation -> {
-                        reservation.setStatus(ReservationStatus.CONFIRMED);
+                        reservation.setStatus(ReservationStatus.FULFILLED);
                         reservationRepository.save(reservation);
                     });
             vehicleLabel = "Motorcycle ID: " + motorcycle.getId();
@@ -163,10 +165,10 @@ public class SaleServiceImpl implements SaleService {
                 storageLocationRepository.save(location);
             }
 
-            // If there's an active reservation, mark it as converted/fulfilled
+            // If there's an active reservation, mark it as fulfilled by this sale
             reservationRepository.findByCarIdAndStatusIn(car.getId(), ACTIVE_RESERVATION_STATUSES)
                     .forEach(reservation -> {
-                        reservation.setStatus(ReservationStatus.CONFIRMED);
+                        reservation.setStatus(ReservationStatus.FULFILLED);
                         reservationRepository.save(reservation);
                     });
             vehicleLabel = "Car ID: " + car.getId();
@@ -302,19 +304,20 @@ public class SaleServiceImpl implements SaleService {
             financialTransactionRepository.deleteAll(ownSaleRows);
         }
 
-        // Revert vehicle status. The reservations the sale fulfilled are still CONFIRMED (= active);
-        // cancel them, or they would block reserving the vehicle again (RESERVATION_EXISTS).
+        // Revert vehicle status. The reservations the sale fulfilled (FULFILLED; a vehicle has at most one
+        // sale, so these are this sale's) are cancelled, and so is anything still active, so the vehicle
+        // can be reserved again.
         List<Reservation> consumed;
         if (motorcycleSale) {
             Motorcycle motorcycle = sale.getMotorcycle();
             motorcycle.setStatus(MotorcycleStatus.AVAILABLE);
             motorcycleRepository.save(motorcycle);
-            consumed = reservationRepository.findByMotorcycleIdAndStatusIn(motorcycle.getId(), ACTIVE_RESERVATION_STATUSES);
+            consumed = reservationRepository.findByMotorcycleIdAndStatusIn(motorcycle.getId(), RESERVATIONS_UNDONE_BY_SALE_DELETE);
         } else {
             Car car = sale.getCar();
             car.setStatus(CarStatus.AVAILABLE);
             carRepository.save(car);
-            consumed = reservationRepository.findByCarIdAndStatusIn(car.getId(), ACTIVE_RESERVATION_STATUSES);
+            consumed = reservationRepository.findByCarIdAndStatusIn(car.getId(), RESERVATIONS_UNDONE_BY_SALE_DELETE);
         }
         consumed.forEach(reservation -> {
             reservation.setStatus(ReservationStatus.CANCELLED);
