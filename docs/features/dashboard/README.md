@@ -82,24 +82,23 @@ Labels for every enum are available from `GET /api/v1/meta/enums`.
 - Monthly/YTD revenue, revenue trends
 - Inventory by status, total value, aging inventory
 - Employee performance, top performers
-- Expiring reservations, inspections due, capacity warnings
+- Expiring reservations, capacity warnings (inspections due: not available)
 
 ### SALES Dashboard
 **Widgets** (`SalesDashboardResponse`): `personalStats`, `pipeline`, `performance`, `quickActions`, `availableInventory`, `notifications`
 
 **Key Metrics**:
 - Active inquiries, conversions, sales, commission
-- Inquiries by status, follow-ups due
-- Monthly sales vs target, conversion rate
+- Inquiries by status (follow-ups: not available)
+- Monthly sales vs configured target, conversion rate
 - Pending responses, expiring reservations
 
 ### INSPECTOR Dashboard
 **Widgets** (`InspectorDashboardResponse`): `inspectionQueue`, `personalStats`, `vehicleStatus`, `assignedTasks`, `locationSummary`, `recentInspections`, `notifications`
 
 **Key Metrics**:
-- Pending/scheduled/overdue inspections
-- Inspections completed, pass rate, avg time
-- Vehicles needing inspection, failed inspections
+- Inspection queue and personal stats: not available (see above)
+- Failed inspections, cars in maintenance
 - High priority tasks, tasks due today
 
 ### FINANCE Dashboard
@@ -107,11 +106,10 @@ Labels for every enum are available from `GET /api/v1/meta/enums`.
 
 **Key Metrics**:
 - Total revenue, expenses, net profit, profit margin
-- Pending transactions, recent payments
-- Avg profit per vehicle, margins, ROI
+- Recent transactions (pending: not available)
+- Avg profit per vehicle, average margin, best-performing body type
 - Profitability rows (`profitability`) carry `carId` (the vehicle id of either kind) and `vehicleType` (`CAR` / `MOTORCYCLE`); motorcycle sales no longer break the dashboards (admin recent-activity text reads "Motorcycle <VIN> sold…")
-- Overdue payments, pending deposits
-- Budget spent vs remaining
+- Budget spent vs configured budget (aging analysis: not available)
 
 ### STORE_MANAGER Dashboard
 **Widgets** (`StoreManagerDashboardResponse`): `locationOverview`, `vehicleDistribution`, `movements`, `capacityAlerts`, `maintenanceStatus`, `performance`, `notifications`
@@ -119,9 +117,34 @@ Labels for every enum are available from `GET /api/v1/meta/enums`.
 **Key Metrics**:
 - Total/managed locations, capacity, utilization
 - Vehicles by location and status
-- Recent movements, pending transfers
+- Movements today / this week, recent movements
 - Near-full/underutilized locations
-- Vehicles in maintenance, avg maintenance time
+- Vehicles in maintenance, by location
+
+## Live and not-available fields
+
+Every figure is computed from data. Fields that have no data source yet are **`null`** (the frontend should show
+"—" / "not available"), never a made-up number. On an empty database the other figures are `0` or empty lists.
+
+| Dashboard | Field | Value |
+|-----------|-------|-------|
+| Admin | `alerts.inspectionsDue` | `null`: there is no definition of "inspection due" yet |
+| Sales | `pipeline.followUpToday`, `pipeline.followUpThisWeek` | `null`: inquiries have no follow-up date |
+| Sales | `performance.monthlyTarget`, `performance.targetProgress` | From `dashboard.sales.monthly-target` (`DASHBOARD_SALES_MONTHLY_TARGET`); `null` when not configured |
+| Sales | `personalStats.activeReservations` | Live: active (`PENDING`/`CONFIRMED`) reservations of the employee's clients (clients with an inquiry assigned to them) |
+| Inspector | `inspectionQueue.*` (`pendingInspections`, `scheduledToday`, `scheduledThisWeek`, `overdue`) | `null`: inspections are not scheduled in the system |
+| Inspector | `personalStats.*` | `null`: car inspections do not record the inspector, so there are no per-inspector figures |
+| Inspector | `vehicleStatus.needingInspection`, `locationSummary[].pendingInspections` | `null` (no definition of "needs inspection" yet) |
+| Finance | `transactions.pendingCount`, `transactions.pendingAmount` | `null`: ledger rows have no status |
+| Finance | `profitability.avgMargin` | Live: average margin of sales whose vehicle purchase price is known; `null` without such sales |
+| Finance | `profitability.bestPerformingCategory` | Live: car body type with the highest total profit; `null` without car sales |
+| Finance | `aging.*` (`overduePayments`, `overdueAmount`, `pendingDeposits`) | `null`: payments have no due dates |
+| Finance | `budgetTracking.totalBudget`, `remaining`, `utilizationRate` | From `dashboard.finance.total-budget` (`DASHBOARD_FINANCE_TOTAL_BUDGET`); `null` when not configured. `spent` is always live |
+| Store manager | `locationOverview.managedLocations` | Live: locations in the employee's data scope (locations are not assigned to managers) |
+| Store manager | `movements.todayMovements`, `thisWeekMovements`, `recentMovements` | Live: car and motorcycle movements (last 30 days for the list; each item has `vehicleType` and `vehicleId`; `carId` only for cars) |
+| Store manager | `movements.pendingTransfers` | `null`: moves are immediate |
+| Store manager | `maintenanceStatus.byLocation` | Live: cars in maintenance per location name (`Unassigned` without a location) |
+| Store manager | `maintenanceStatus.avgMaintenanceTime`, `performance.*` | `null`: maintenance duration and turnover history are not recorded |
 
 ## Data Scopes
 
