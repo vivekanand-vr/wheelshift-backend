@@ -16,9 +16,8 @@ digraph NotificationStatusFlow {
   PENDING -> SENT [label=" consumer: published to Redis\n / sent_at = now"];
   SCHEDULED -> SENT [label=" NotificationDigestScheduler (hourly)\n [scheduled_for ≤ now]\n / one summary message for all due jobs"];
   SCHEDULED -> PENDING [label=" processScheduledNotifications()\n [scheduled_for < now]\n (defined, but no scheduler calls it)", style=dashed, color="#94a3b8", fontcolor="#64748b"];
-  PENDING -> SENT [label=" PUT /{id}/read · PUT /me/read-all\n / sent_at = now", style=dashed, color="#1d4ed8", fontcolor="#1d4ed8"];
 
-  note [shape=note, fillcolor="#fff7ed", color="#c2410c", fontsize=10, label="FAILED and CANCELLED exist in the enum\n(and FAILED is counted in stats) but no code\nsets them yet, and retries is never incremented.\nUnread = sent_at IS NULL."];
+  note [shape=note, fillcolor="#fff7ed", color="#c2410c", fontsize=10, label="FAILED and CANCELLED exist in the enum\n(and FAILED is counted in stats) but no code\nsets them yet, and retries is never incremented.\nRead state is separate: read_at (NULL = unread),\nset by PUT /{id}/read and /me/read-all in any status."];
   FAILED -> note [style=invis];
   { rank=same; FAILED; CANCELLED; }
   SENT -> FAILED [style=invis];

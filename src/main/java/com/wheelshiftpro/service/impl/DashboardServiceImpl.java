@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.enums.notifications.NotificationChannel;
+
 import org.springframework.context.annotation.Lazy;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.wheelshiftpro.entity.Motorcycle;
@@ -956,10 +958,12 @@ public class DashboardServiceImpl implements DashboardService {
     private NotificationsWidget buildNotificationsWidget(Long employeeId) {
         try {
             Pageable pageable = PageRequest.of(0, 5);
-            long unreadCount = notificationService.getUnreadCount(RecipientType.EMPLOYEE, employeeId, null);
+            // IN_APP is the channel the bell shows; a null channel matched nothing (channel = NULL)
+            long unreadCount = notificationService.getUnreadCount(RecipientType.EMPLOYEE, employeeId,
+                    NotificationChannel.IN_APP);
             
             List<NotificationItem> recent = notificationService
-                    .getNotificationsForRecipient(RecipientType.EMPLOYEE, employeeId, null, pageable)
+                    .getNotificationsForRecipient(RecipientType.EMPLOYEE, employeeId, NotificationChannel.IN_APP, pageable)
                     .getContent()
                     .stream()
                     .map(jobResponse -> NotificationItem.builder()
@@ -972,7 +976,7 @@ public class DashboardServiceImpl implements DashboardService {
                             .severity("INFO")
                             .createdAt(jobResponse.getCreatedAt() != null ? 
                                     jobResponse.getCreatedAt().format(DATE_FORMATTER) : "")
-                            .isRead(jobResponse.getSentAt() != null)
+                            .isRead(jobResponse.getReadAt() != null)
                             .build())
                     .collect(Collectors.toList());
             

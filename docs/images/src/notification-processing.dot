@@ -27,7 +27,7 @@ digraph NotificationProcessing {
   listener [label="NotificationRedisMessageListener\n(subscribed to notification:*:* on every instance)", fillcolor="#dcfce7"];
   sse [label="NotificationSseEmitterManager\nsendToRecipient() → every open tab of that user", fillcolor="#dcfce7"];
   ui [label="Browser  EventSource\nGET /api/v1/notifications/stream/me?ticket=…\nevent: notification", shape=oval, fillcolor="#e0e7ff"];
-  read [label="PUT /api/v1/notifications/{id}/read\nsets sent_at", shape=note, fillcolor="#f8fafc"];
+  read [label="PUT /api/v1/notifications/{id}/read\nsets read_at (status and sent_at unchanged)", shape=note, fillcolor="#f8fafc"];
 
   caller -> helper [label=" e.g. TASK_OVERDUE"];
   helper -> s1 [label=" CreateNotificationEventRequest"];

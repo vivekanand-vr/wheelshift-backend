@@ -49,9 +49,19 @@ public interface NotificationJobRepository extends JpaRepository<NotificationJob
             NotificationStatus status, LocalDateTime scheduledFor);
     
     @Query("SELECT COUNT(j) FROM NotificationJob j WHERE j.recipientType = :recipientType " +
-           "AND j.recipientId = :recipientId AND j.channel = :channel AND j.sentAt IS NULL")
+           "AND j.recipientId = :recipientId AND j.channel = :channel AND j.readAt IS NULL")
     Long countUnreadNotifications(
             @Param("recipientType") RecipientType recipientType,
             @Param("recipientId") Long recipientId,
             @Param("channel") NotificationChannel channel);
+
+    /** Marks every unread job of the recipient on the channel as read; returns how many were updated. */
+    @org.springframework.data.jpa.repository.Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE NotificationJob j SET j.readAt = :readAt WHERE j.recipientType = :recipientType " +
+           "AND j.recipientId = :recipientId AND j.channel = :channel AND j.readAt IS NULL")
+    int markAllRead(
+            @Param("recipientType") RecipientType recipientType,
+            @Param("recipientId") Long recipientId,
+            @Param("channel") NotificationChannel channel,
+            @Param("readAt") LocalDateTime readAt);
 }

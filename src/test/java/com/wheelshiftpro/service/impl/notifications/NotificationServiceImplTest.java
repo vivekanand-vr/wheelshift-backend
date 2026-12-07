@@ -358,10 +358,13 @@ class NotificationServiceImplTest {
     class MarkNotificationAsRead {
 
         @Test
-        @DisplayName("should mark notification as read when sentAt is null")
+        @DisplayName("sets readAt only; delivery state (status, sentAt) is left alone")
         void happyPath() {
             NotificationJob job = buildJob(5L, 42L);
-            job.setSentAt(null);
+            LocalDateTime delivered = LocalDateTime.now().minusMinutes(5);
+            job.setStatus(NotificationStatus.SENT);
+            job.setSentAt(delivered);
+            job.setReadAt(null);
 
             when(jobRepository.findById(5L)).thenReturn(Optional.of(job));
             when(jobRepository.save(job)).thenReturn(job);
@@ -370,19 +373,30 @@ class NotificationServiceImplTest {
 
             NotificationJobResponse result = notificationService.markNotificationAsRead(5L);
 
-            assertThat(result).isNotNull();
+            assertThat(result.getRead()).isTrue();
+            assertThat(job.getReadAt()).isNotNull();
             assertThat(job.getStatus()).isEqualTo(NotificationStatus.SENT);
-            assertThat(job.getSentAt()).isNotNull();
+            assertThat(job.getSentAt()).isEqualTo(delivered);
             verify(jobRepository).save(job);
             verify(auditService).log(eq(AuditCategory.SYSTEM), eq(5L), eq("MARK_AS_READ"),
                     eq(AuditLevel.REGULAR), any(), any());
         }
 
         @Test
+        @DisplayName("a delivered but unopened notification counts as unread (readAt IS NULL, not sentAt)")
+        void deliveredIsStillUnread() throws Exception {
+            String jpql = com.wheelshiftpro.repository.notifications.NotificationJobRepository.class
+                    .getMethod("countUnreadNotifications", RecipientType.class, Long.class, NotificationChannel.class)
+                    .getAnnotation(org.springframework.data.jpa.repository.Query.class).value();
+
+            assertThat(jpql).contains("j.readAt IS NULL").doesNotContain("sentAt");
+        }
+
+        @Test
         @DisplayName("should not re-save or re-audit when notification already read")
         void alreadyRead_noSave() {
             NotificationJob job = buildJob(5L, 42L);
-            job.setSentAt(LocalDateTime.now().minusHours(1));
+            job.setReadAt(LocalDateTime.now().minusHours(1));
 
             when(jobRepository.findById(5L)).thenReturn(Optional.of(job));
 
@@ -476,38 +490,24 @@ class NotificationServiceImplTest {
     class MarkAllNotificationsAsRead {
 
         @Test
-        @DisplayName("should mark all pending/scheduled notifications as SENT and log REGULAR audit")
+        @DisplayName("marks every unread job read in one update (whatever its delivery status) and audits REGULAR")
         void happyPath() {
-            NotificationJob job1 = buildJob(1L, 10L);
-            NotificationJob job2 = buildJob(2L, 10L);
-            job1.setStatus(NotificationStatus.PENDING);
-            job2.setStatus(NotificationStatus.SCHEDULED);
-
-            org.springframework.data.domain.Page<NotificationJob> page =
-                    new org.springframework.data.domain.PageImpl<>(List.of(job1, job2));
-            when(jobRepository.findByRecipientAndChannelAndStatusIn(
-                    eq(RecipientType.EMPLOYEE), eq(10L), eq(NotificationChannel.IN_APP),
-                    any(), any())).thenReturn(page);
-            when(jobRepository.saveAll(any())).thenReturn(List.of(job1, job2));
+            when(jobRepository.markAllRead(eq(RecipientType.EMPLOYEE), eq(10L), eq(NotificationChannel.IN_APP),
+                    any(LocalDateTime.class))).thenReturn(3);
 
             notificationService.markAllNotificationsAsRead(RecipientType.EMPLOYEE, 10L, NotificationChannel.IN_APP);
 
-            assertThat(job1.getStatus()).isEqualTo(NotificationStatus.SENT);
-            assertThat(job2.getStatus()).isEqualTo(NotificationStatus.SENT);
-            assertThat(job1.getSentAt()).isNotNull();
-            verify(jobRepository).saveAll(List.of(job1, job2));
+            verify(jobRepository).markAllRead(eq(RecipientType.EMPLOYEE), eq(10L), eq(NotificationChannel.IN_APP),
+                    any(LocalDateTime.class));
+            verify(jobRepository, never()).saveAll(any());
             verify(auditService).log(eq(AuditCategory.SYSTEM), eq(10L), eq("MARK_ALL_AS_READ"),
-                    eq(AuditLevel.REGULAR), any(), any());
+                    eq(AuditLevel.REGULAR), any(), org.mockito.ArgumentMatchers.contains("All 3"));
         }
 
         @Test
         @DisplayName("should complete without error when no unread notifications exist")
         void noUnreadNotifications() {
-            org.springframework.data.domain.Page<NotificationJob> emptyPage =
-                    org.springframework.data.domain.Page.empty();
-            when(jobRepository.findByRecipientAndChannelAndStatusIn(
-                    any(), any(), any(), any(), any())).thenReturn(emptyPage);
-            when(jobRepository.saveAll(any())).thenReturn(Collections.emptyList());
+            when(jobRepository.markAllRead(any(), any(), any(), any())).thenReturn(0);
 
             notificationService.markAllNotificationsAsRead(RecipientType.EMPLOYEE, 99L, NotificationChannel.IN_APP);
 

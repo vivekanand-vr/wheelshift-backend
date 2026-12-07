@@ -295,9 +295,9 @@ public class NotificationServiceImpl implements NotificationService {
 
         validateNotificationOwnership(job);
 
-        if (job.getSentAt() == null) {
-            job.setSentAt(LocalDateTime.now());
-            job.setStatus(NotificationStatus.SENT);
+        // Read state only: sentAt/status describe delivery and are left alone
+        if (job.getReadAt() == null) {
+            job.setReadAt(LocalDateTime.now());
             job = jobRepository.save(job);
 
             auditService.log(AuditCategory.SYSTEM, jobId, "MARK_AS_READ",
@@ -311,23 +311,13 @@ public class NotificationServiceImpl implements NotificationService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void markAllNotificationsAsRead(RecipientType recipientType, Long recipientId, NotificationChannel channel) {
-        List<NotificationStatus> unreadStatuses = List.of(NotificationStatus.PENDING, NotificationStatus.SCHEDULED);
-        Page<NotificationJob> jobs = jobRepository.findByRecipientAndChannelAndStatusIn(
-                recipientType, recipientId, channel, unreadStatuses, Pageable.unpaged());
-        
-        LocalDateTime now = LocalDateTime.now();
-        jobs.forEach(job -> {
-            job.setSentAt(now);
-            job.setStatus(NotificationStatus.SENT);
-        });
-        
-        jobRepository.saveAll(jobs.getContent());
-        log.info("Marked {} notifications as read for recipient: {}:{}",
-                jobs.getTotalElements(), recipientType, recipientId);
+        // Every unread job, whatever its delivery status (PENDING, SCHEDULED or already SENT)
+        int marked = jobRepository.markAllRead(recipientType, recipientId, channel, LocalDateTime.now());
+        log.info("Marked {} notifications as read for recipient: {}:{}", marked, recipientType, recipientId);
 
         auditService.log(AuditCategory.SYSTEM, recipientId, "MARK_ALL_AS_READ",
                 AuditLevel.REGULAR, resolveCurrentEmployee(),
-                "All " + jobs.getTotalElements() + " notifications marked as read for recipient " + recipientId);
+                "All " + marked + " notifications marked as read for recipient " + recipientId);
     }
     
     @Override
@@ -409,6 +399,8 @@ public class NotificationServiceImpl implements NotificationService {
                 .retries(job.getRetries())
                 .lastError(job.getLastError())
                 .sentAt(job.getSentAt())
+                .readAt(job.getReadAt())
+                .read(job.getReadAt() != null)
                 .createdAt(job.getCreatedAt())
                 .updatedAt(job.getUpdatedAt())
                 .build();
@@ -452,6 +444,8 @@ public class NotificationServiceImpl implements NotificationService {
                 .retries(job.getRetries())
                 .lastError(job.getLastError())
                 .sentAt(job.getSentAt())
+                .readAt(job.getReadAt())
+                .read(job.getReadAt() != null)
                 .createdAt(job.getCreatedAt())
                 .updatedAt(job.getUpdatedAt())
                 .title(title)
