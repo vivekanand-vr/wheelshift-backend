@@ -50,6 +50,7 @@ public class NotificationPreferenceServiceImpl implements NotificationPreference
         preference.setFrequency(request.getFrequency());
         preference.setQuietHoursStart(request.getQuietHoursStart());
         preference.setQuietHoursEnd(request.getQuietHoursEnd());
+        preference.setTimeZone(validTimeZone(request.getTimeZone()));
         preference.setSeverityThreshold(request.getSeverityThreshold());
         preference.setUpdatedAt(LocalDateTime.now());
         
@@ -98,6 +99,19 @@ public class NotificationPreferenceServiceImpl implements NotificationPreference
         log.info("Deleted notification preference with id: {}", id);
     }
     
+    /** 422 {@code INVALID_TIME_ZONE} unless {@code zone} is blank or a valid IANA zone id. */
+    private static String validTimeZone(String zone) {
+        if (zone == null || zone.isBlank()) {
+            return null;
+        }
+        try {
+            return java.time.ZoneId.of(zone.trim()).getId();
+        } catch (java.time.DateTimeException e) {
+            throw new com.wheelshiftpro.exception.InvalidRequestException(
+                    "Unknown time zone '" + zone + "'; use an IANA id such as Asia/Kolkata", "INVALID_TIME_ZONE");
+        }
+    }
+
     private NotificationPreferenceResponse mapToResponse(NotificationPreference preference) {
         return NotificationPreferenceResponse.builder()
                 .id(preference.getId())
@@ -109,6 +123,7 @@ public class NotificationPreferenceServiceImpl implements NotificationPreference
                 .frequency(preference.getFrequency())
                 .quietHoursStart(preference.getQuietHoursStart())
                 .quietHoursEnd(preference.getQuietHoursEnd())
+                .timeZone(preference.getTimeZone())
                 .severityThreshold(preference.getSeverityThreshold())
                 .createdAt(preference.getCreatedAt())
                 .updatedAt(preference.getUpdatedAt())

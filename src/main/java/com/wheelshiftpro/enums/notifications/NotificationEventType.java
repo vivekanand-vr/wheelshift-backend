@@ -30,6 +30,7 @@ public enum NotificationEventType {
     TASK_ASSIGNED,
     TASK_DUE,
     TASK_OVERDUE,
+    TASK_IN_REVIEW,
     TASK_COMPLETED,
 
     // ── Payment events ────────────────────────────────────────────────────────

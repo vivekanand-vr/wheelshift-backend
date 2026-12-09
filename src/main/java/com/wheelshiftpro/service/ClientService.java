@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service;
 
+import java.time.LocalDate;
 import com.wheelshiftpro.dto.response.ClientLookupResponse;
 import com.wheelshiftpro.dto.response.ClientStatisticsResponse;
 import com.wheelshiftpro.dto.request.ClientRequest;
@@ -121,6 +122,12 @@ public interface ClientService {
      * @param clientId the client ID
      */
     void incrementPurchaseCount(Long clientId);
+
+    /**
+     * Records a purchase made on {@code purchaseDate}: increments {@code totalPurchases} and moves
+     * {@code lastPurchase} forward to that date (never backwards).
+     */
+    void incrementPurchaseCount(Long clientId, LocalDate purchaseDate);
 
     /**
      * Updates the status of a client.

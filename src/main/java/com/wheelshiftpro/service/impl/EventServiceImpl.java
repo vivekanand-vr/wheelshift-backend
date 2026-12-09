@@ -121,8 +121,14 @@ public class EventServiceImpl implements EventService {
             throw new BusinessException("End time must be after start time", "INVALID_END_TIME");
         }
 
+        LocalDateTime previousStart = event.getStartTime();
         eventMapper.updateEntityFromRequest(request, event);
         applyClientAndAttendees(event, request);
+        if (!java.util.Objects.equals(previousStart, event.getStartTime())) {
+            // Rescheduled: the reminders are due again for the new start time
+            event.setReminder24hSentAt(null);
+            event.setReminder1hSentAt(null);
+        }
         Event updated = eventRepository.save(event);
 
         auditService.log(AuditCategory.SYSTEM, id, "UPDATE", AuditLevel.REGULAR,

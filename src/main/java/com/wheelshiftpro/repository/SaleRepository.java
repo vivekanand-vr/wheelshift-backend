@@ -25,6 +25,11 @@ public interface SaleRepository extends JpaRepository<Sale, Long>, JpaSpecificat
      */
     Optional<Sale> findByCarId(Long carId);
 
+    /** The client's most recent sale date, ignoring sale {@code excludedSaleId}; null when there is none. */
+    @Query("SELECT MAX(s.saleDate) FROM Sale s WHERE s.client.id = :clientId AND s.id <> :excludedSaleId")
+    LocalDateTime findLatestSaleDateForClient(@Param("clientId") Long clientId,
+                                              @Param("excludedSaleId") Long excludedSaleId);
+
     /**
      * Check if sale exists for a car.
      */

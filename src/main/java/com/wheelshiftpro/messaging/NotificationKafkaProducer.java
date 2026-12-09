@@ -29,9 +29,9 @@ public class NotificationKafkaProducer {
     private final NotificationTemplateService templateService;
 
     /**
-     * Publish a notification job to Kafka.
-     * Runs on the {@code notificationExecutor} thread pool so the calling transaction
-     * is already committed before the message is sent.
+     * Publish a notification job to Kafka on the {@code notificationExecutor} thread pool.
+     * Callers invoke it only after the job row is committed ({@code NotificationServiceImpl} registers it as an
+     * after-commit action), so the consumer always finds the job.
      */
     @Async("notificationExecutor")
     public void publishJob(NotificationJob job) {

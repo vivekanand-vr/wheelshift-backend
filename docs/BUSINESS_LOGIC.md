@@ -862,12 +862,12 @@ IN_PROGRESS → CLOSED
 | `REVIEW` → `IN_PROGRESS` | `AD`, `SM`, `SA` (send back for rework) |
 | Any → `DONE` | `AD`, `SM`, `SA` |
 
-> **Known gap:** these rules are only *advertised* through `allowedActions` on `GET /tasks/{id}` (assignee: `TODO → IN_PROGRESS → REVIEW`; managers `SA`/`AD`/`SM`: any status). The status endpoint itself is open to any authenticated employee and does not enforce the transitions server-side.
+> **Enforced server-side** (`TaskTransitions`, the same table `allowedActions` advertises): a task manager (holds `tasks:assign` — `SA`/`AD`/`SM` by default) may move a task to any status; the assignee only `TODO → IN_PROGRESS → REVIEW`; anyone else gets `403 TASK_TRANSITION_NOT_ALLOWED`. A `status` sent to `PUT /tasks/{id}` goes through the same check. Omitting `assigneeId` there keeps the assignee; `DELETE /tasks/{id}/assignee` unassigns.
 
 **Side Effects:**
 1. ✅ Task status is updated
-2. 🔔 **Notify Assignee** when status is moved to `REVIEW` (awaiting review)
-3. 🔔 **Notify Task Creator** when status moves to `DONE`
+2. 🔔 **Notify Assignee** when status is moved to `REVIEW` (awaiting review) — `TASK_IN_REVIEW`, also to the task creator (the reviewer); nobody is notified about their own change
+3. 🔔 **Notify Task Creator** when status moves to `DONE` — `TASK_COMPLETED` (`tasks.created_by_id`; tasks created before V32 have no creator)
 4. 📝 **Audit Log**
 
 ---
@@ -1187,7 +1187,7 @@ These are the rules enforced by the services and advertised to clients through `
 - The **assignee** may move `TODO` → `IN_PROGRESS` → `REVIEW`.
 - **Managers** (`SA`, `AD`, `SM`) may move a task to any status (including `REVIEW` → `DONE` and sending `REVIEW` back to `IN_PROGRESS`).
 - `DONE` tasks cannot be deleted.
-- **Known gap:** these rules are advertised via `allowedActions` only; the status endpoint does not enforce them server-side.
+- These rules are enforced by `PUT /tasks/{id}/status` and `PUT /tasks/{id}` (403 `TASK_TRANSITION_NOT_ALLOWED`).
 
 ---
 

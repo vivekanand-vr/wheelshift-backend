@@ -11,7 +11,7 @@ import java.util.List;
 /**
  * MapStruct mapper for Client entity and DTOs.
  */
-@Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE, imports = { FileUrlBuilder.class })
+@Mapper(uses = FileIdMappings.class, componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE, imports = { FileUrlBuilder.class })
 public interface ClientMapper {
 
     @Mapping(target = "profileImageUrl", expression = "java(FileUrlBuilder.buildFileUrl(entity.getProfileImageId()))")
@@ -36,6 +36,6 @@ public interface ClientMapper {
     @Mapping(target = "inquiries", ignore = true)
     @Mapping(target = "reservations", ignore = true)
     @Mapping(target = "sales", ignore = true)
-    @Mapping(target = "documentFileIds", expression = "java(FileUrlBuilder.joinList(request.getDocumentFileIds()))")
+    @Mapping(target = "documentFileIds", source = "documentFileIds", qualifiedByName = "joinFileIds")
     void updateEntityFromRequest(ClientRequest request, @MappingTarget Client entity);
 }

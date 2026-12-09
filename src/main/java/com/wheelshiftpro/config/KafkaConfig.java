@@ -2,6 +2,7 @@ package com.wheelshiftpro.config;
 
 import com.wheelshiftpro.messaging.NotificationJobMessage;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;
@@ -14,6 +15,9 @@ import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.*;
 import org.springframework.kafka.listener.ContainerProperties;
+import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
+import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.util.backoff.FixedBackOff;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
 
 import java.util.HashMap;
@@ -26,6 +30,7 @@ import java.util.Map;
  * Topics:
  *   notification.jobs.inapp  — IN_APP jobs
  *   notification.jobs.email  — EMAIL jobs (ready when email is implemented)
+ *   notification.jobs.inapp.DLT — IN_APP records that still failed after the retries (inspect / replay by hand)
  */
 @Configuration
 @EnableKafka
@@ -36,15 +41,33 @@ public class KafkaConfig {
     public static final String TOPIC_EMAIL  = "notification.jobs.email";
     public static final String GROUP_INAPP  = "notification-inapp-consumer-group";
     public static final String GROUP_EMAIL  = "notification-email-consumer-group";
+    public static final String DLT_SUFFIX   = ".DLT";
+    public static final String TOPIC_INAPP_DLT = TOPIC_INAPP + DLT_SUFFIX;
 
     @Value("${spring.kafka.bootstrap-servers:localhost:9092}")
     private String bootstrapServers;
+
+    /** Delivery attempts after the first failure before a record is dead-lettered. */
+    @Value("${notification.kafka.retry.attempts:4}")
+    private long retryAttempts;
+
+    /** Pause between those attempts. */
+    @Value("${notification.kafka.retry.interval-ms:2000}")
+    private long retryIntervalMs;
 
     // ── Topics ───────────────────────────────────────────────────────────────
 
     @Bean
     public NewTopic inappTopic() {
         return TopicBuilder.name(TOPIC_INAPP)
+                .partitions(3)
+                .replicas(1)
+                .build();
+    }
+
+    @Bean
+    public NewTopic inappDeadLetterTopic() {
+        return TopicBuilder.name(TOPIC_INAPP_DLT)
                 .partitions(3)
                 .replicas(1)
                 .build();
@@ -106,7 +129,21 @@ public class KafkaConfig {
         factory.setConsumerFactory(notificationConsumerFactory());
         // Manual acknowledgement — we ack only after successful Redis publish
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL_IMMEDIATE);
+        // A listener failure is retried, then dead-lettered; the offset moves on only after that
+        factory.setCommonErrorHandler(notificationErrorHandler());
         factory.setConcurrency(2);
         return factory;
+    }
+
+    /**
+     * Failed records are retried {@code notification.kafka.retry.attempts} times, {@code retry.interval-ms} apart
+     * (the container seeks back, so later records of the partition wait), then published to
+     * {@code <topic>.DLT} with the failure in the headers and committed. Nothing is skipped silently.
+     */
+    @Bean
+    public DefaultErrorHandler notificationErrorHandler() {
+        DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(notificationKafkaTemplate(),
+                (record, ex) -> new TopicPartition(record.topic() + DLT_SUFFIX, record.partition()));
+        return new DefaultErrorHandler(recoverer, new FixedBackOff(retryIntervalMs, retryAttempts));
     }
 }

@@ -98,6 +98,10 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long>, JpaSp
      */
     List<Employee> findByRoles_Name(com.wheelshiftpro.enums.rbac.RoleType roleName);
 
+    /** Employees holding {@code roleName} with the given status (schedulers notify ACTIVE employees only). */
+    List<Employee> findByRoles_NameAndStatus(com.wheelshiftpro.enums.rbac.RoleType roleName,
+                                             com.wheelshiftpro.enums.EmployeeStatus status);
+
     /**
      * Picker lookup: optional case-insensitive match on name/email, optional status and role filters.
      */

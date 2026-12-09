@@ -2,6 +2,7 @@ package com.wheelshiftpro.scheduler;
 
 import com.wheelshiftpro.entity.Employee;
 import com.wheelshiftpro.entity.Task;
+import com.wheelshiftpro.enums.EmployeeStatus;
 import com.wheelshiftpro.enums.TaskStatus;
 import com.wheelshiftpro.enums.notifications.NotificationEventType;
 import com.wheelshiftpro.enums.rbac.RoleType;
@@ -90,12 +91,31 @@ class OverdueTaskSchedulerTest {
             Employee assignee = buildEmployee(5L);
             Task task = buildTask(1L, assignee);
             when(taskRepository.findOverdueTasks(any(LocalDateTime.class))).thenReturn(List.of(task));
-            when(employeeRepository.findByRoles_Name(any())).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(any(), any())).thenReturn(Collections.emptyList());
 
             scheduler.detectOverdueTasks();
 
             verify(notificationEventHelper).notifyEmployeeInNewTransaction(
                     eq(5L), eq(NotificationEventType.TASK_OVERDUE), eq("TASK"), eq(1L), any());
+        }
+
+        @Test
+        @DisplayName("an inactive or suspended assignee is not notified; managers are looked up as ACTIVE only")
+        void inactiveAssignee_notNotified() {
+            for (EmployeeStatus status : List.of(EmployeeStatus.INACTIVE, EmployeeStatus.SUSPENDED)) {
+                Employee assignee = buildEmployee(5L);
+                assignee.setStatus(status);
+                when(taskRepository.findOverdueTasks(any(LocalDateTime.class))).thenReturn(List.of(buildTask(1L, assignee)));
+                when(employeeRepository.findByRoles_NameAndStatus(any(), any())).thenReturn(Collections.emptyList());
+
+                scheduler.detectOverdueTasks();
+            }
+
+            verify(notificationEventHelper, never())
+                    .notifyEmployeeInNewTransaction(anyLong(), any(), any(), anyLong(), any());
+            verify(employeeRepository, never()).findByRoles_Name(any());
+            verify(employeeRepository, org.mockito.Mockito.atLeastOnce())
+                    .findByRoles_NameAndStatus(RoleType.ADMIN, EmployeeStatus.ACTIVE);
         }
 
         @Test
@@ -105,9 +125,9 @@ class OverdueTaskSchedulerTest {
             when(taskRepository.findOverdueTasks(any(LocalDateTime.class))).thenReturn(List.of(task));
 
             Employee admin = buildEmployee(10L);
-            when(employeeRepository.findByRoles_Name(RoleType.ADMIN)).thenReturn(List.of(admin));
-            when(employeeRepository.findByRoles_Name(RoleType.SUPER_ADMIN)).thenReturn(Collections.emptyList());
-            when(employeeRepository.findByRoles_Name(RoleType.STORE_MANAGER)).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.ADMIN, EmployeeStatus.ACTIVE)).thenReturn(List.of(admin));
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.SUPER_ADMIN, EmployeeStatus.ACTIVE)).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.STORE_MANAGER, EmployeeStatus.ACTIVE)).thenReturn(Collections.emptyList());
 
             scheduler.detectOverdueTasks();
 
@@ -121,9 +141,9 @@ class OverdueTaskSchedulerTest {
             Employee managerAssignee = buildEmployee(20L);
             Task task = buildTask(3L, managerAssignee);
             when(taskRepository.findOverdueTasks(any(LocalDateTime.class))).thenReturn(List.of(task));
-            when(employeeRepository.findByRoles_Name(RoleType.ADMIN)).thenReturn(List.of(managerAssignee));
-            when(employeeRepository.findByRoles_Name(RoleType.SUPER_ADMIN)).thenReturn(Collections.emptyList());
-            when(employeeRepository.findByRoles_Name(RoleType.STORE_MANAGER)).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.ADMIN, EmployeeStatus.ACTIVE)).thenReturn(List.of(managerAssignee));
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.SUPER_ADMIN, EmployeeStatus.ACTIVE)).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.STORE_MANAGER, EmployeeStatus.ACTIVE)).thenReturn(Collections.emptyList());
 
             scheduler.detectOverdueTasks();
 
@@ -138,7 +158,7 @@ class OverdueTaskSchedulerTest {
             Employee assignee = buildEmployee(7L);
             Task task = buildTask(4L, assignee);
             when(taskRepository.findOverdueTasks(any(LocalDateTime.class))).thenReturn(List.of(task));
-            when(employeeRepository.findByRoles_Name(any())).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(any(), any())).thenReturn(Collections.emptyList());
 
             ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
             scheduler.detectOverdueTasks();
@@ -160,7 +180,7 @@ class OverdueTaskSchedulerTest {
             Task t1 = buildTask(10L, assignee);
             Task t2 = buildTask(11L, assignee);
             when(taskRepository.findOverdueTasks(any(LocalDateTime.class))).thenReturn(List.of(t1, t2));
-            when(employeeRepository.findByRoles_Name(any())).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(any(), any())).thenReturn(Collections.emptyList());
 
             scheduler.detectOverdueTasks();
 
@@ -177,9 +197,9 @@ class OverdueTaskSchedulerTest {
             when(taskRepository.findOverdueTasks(any(LocalDateTime.class))).thenReturn(List.of(task));
 
             Employee multiRole = buildEmployee(50L);
-            when(employeeRepository.findByRoles_Name(RoleType.ADMIN)).thenReturn(List.of(multiRole));
-            when(employeeRepository.findByRoles_Name(RoleType.SUPER_ADMIN)).thenReturn(List.of(multiRole));
-            when(employeeRepository.findByRoles_Name(RoleType.STORE_MANAGER)).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.ADMIN, EmployeeStatus.ACTIVE)).thenReturn(List.of(multiRole));
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.SUPER_ADMIN, EmployeeStatus.ACTIVE)).thenReturn(List.of(multiRole));
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.STORE_MANAGER, EmployeeStatus.ACTIVE)).thenReturn(Collections.emptyList());
 
             scheduler.detectOverdueTasks();
 

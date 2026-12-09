@@ -20,6 +20,8 @@ import java.util.List;
 public class FinancialTransactionResponse {
 
     private Long id;
+    /** The sale this row belongs to (SALE rows created by the sale workflow), else null. */
+    private Long saleId;
     private Long carId;
     private String carVin;
     private Long motorcycleId;

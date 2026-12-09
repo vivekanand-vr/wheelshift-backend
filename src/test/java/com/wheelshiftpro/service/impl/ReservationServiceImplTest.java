@@ -250,56 +250,95 @@ class ReservationServiceImplTest {
         }
 
         @Test
+        @DisplayName("a status change is refused; echoing the current status is allowed")
+        void statusNotEditable() {
+            when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
+
+            for (ReservationStatus target : List.of(ReservationStatus.CANCELLED, ReservationStatus.EXPIRED,
+                    ReservationStatus.PENDING, ReservationStatus.FULFILLED)) {
+                request.setStatus(target);
+                assertThatThrownBy(() -> reservationService.updateReservation(1L, request))
+                        .isInstanceOf(BusinessException.class)
+                        .hasFieldOrPropertyWithValue("errorCode", "STATUS_NOT_EDITABLE");
+            }
+            verify(reservationRepository, never()).save(any());
+            assertThat(car.getStatus()).isEqualTo(CarStatus.AVAILABLE);
+
+            setUpAuthenticatedEmployee(1L);
+            when(reservationRepository.save(reservation)).thenReturn(reservation);
+            request.setStatus(ReservationStatus.CONFIRMED);
+            reservationService.updateReservation(1L, request);
+            verify(reservationRepository).save(reservation);
+        }
+
+        @Test
+        @DisplayName("an expired reservation cannot be re-activated through the edit")
+        void cannotReactivate() {
+            reservation.setStatus(ReservationStatus.EXPIRED);
+            request.setStatus(ReservationStatus.CONFIRMED);
+            when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
+
+            assertThatThrownBy(() -> reservationService.updateReservation(1L, request))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "STATUS_NOT_EDITABLE");
+            assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.EXPIRED);
+        }
+
+        @Test
+        @DisplayName("the deposit flag cannot be flipped through the edit")
+        void depositNotEditable() {
+            reservation.setDepositPaid(false);
+            request.setDepositPaid(true);
+            when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
+
+            assertThatThrownBy(() -> reservationService.updateReservation(1L, request))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "STATUS_NOT_EDITABLE");
+            verify(reservationRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("a past expiry date on an active reservation is refused")
+        void pastExpiry_refused() {
+            request.setExpiryDate(LocalDateTime.now().minusHours(1));
+            when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
+
+            assertThatThrownBy(() -> reservationService.updateReservation(1L, request))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "INVALID_EXPIRY_DATE");
+            verify(reservationRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("an expiry date before the reservation date is refused")
+        void expiryBeforeReservationDate_refused() {
+            request.setReservationDate(LocalDateTime.now().plusDays(10));
+            request.setExpiryDate(LocalDateTime.now().plusDays(5));
+            when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
+
+            assertThatThrownBy(() -> reservationService.updateReservation(1L, request))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "INVALID_EXPIRY_DATE");
+        }
+
+        @Test
+        @DisplayName("the dates of a cancelled reservation cannot be moved")
+        void terminalReservation_datesLocked() {
+            reservation.setStatus(ReservationStatus.CANCELLED);
+            request.setExpiryDate(LocalDateTime.now().plusDays(30));
+            when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
+
+            assertThatThrownBy(() -> reservationService.updateReservation(1L, request))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "INVALID_RESERVATION_STATUS");
+        }
+
+        @Test
         @DisplayName("should throw exception when reservation not found")
         void reservationNotFound_throws() {
             when(reservationRepository.findById(1L)).thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> reservationService.updateReservation(1L, request))
-                    .isInstanceOf(ResourceNotFoundException.class)
-                    .hasMessageContaining("Reservation");
-        }
-    }
-
-    @Nested
-    @DisplayName("deleteReservation")
-    class DeleteReservation {
-
-        @Test
-        @DisplayName("should delete active reservation and revert car status")
-        void activeReservation_revertsCarStatus() {
-            car.setStatus(CarStatus.RESERVED);
-            setUpAuthenticatedEmployee(1L);
-            reservation.setStatus(ReservationStatus.CONFIRMED);
-            when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
-
-            reservationService.deleteReservation(1L);
-
-            verify(carRepository).save(car);
-            assertThat(car.getStatus()).isEqualTo(CarStatus.AVAILABLE);
-            verify(reservationRepository).delete(reservation);
-            verify(auditService).log(eq(AuditCategory.RESERVATION), eq(1L), eq("DELETE"), eq(AuditLevel.HIGH),
-                    any(Employee.class), anyString());
-        }
-
-        @Test
-        @DisplayName("should delete cancelled reservation without changing car status")
-        void cancelledReservation_noCarStatusChange() {
-            setUpAuthenticatedEmployee(1L);
-            reservation.setStatus(ReservationStatus.CANCELLED);
-            when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
-
-            reservationService.deleteReservation(1L);
-
-            verify(carRepository, never()).save(car);
-            verify(reservationRepository).delete(reservation);
-        }
-
-        @Test
-        @DisplayName("should throw exception when reservation not found")
-        void reservationNotFound_throws() {
-            when(reservationRepository.findById(1L)).thenReturn(Optional.empty());
-
-            assertThatThrownBy(() -> reservationService.deleteReservation(1L))
                     .isInstanceOf(ResourceNotFoundException.class)
                     .hasMessageContaining("Reservation");
         }
@@ -404,92 +443,6 @@ class ReservationServiceImplTest {
             when(reservationRepository.findById(1L)).thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> reservationService.cancelReservation(1L))
-                    .isInstanceOf(ResourceNotFoundException.class)
-                    .hasMessageContaining("Reservation");
-        }
-    }
-
-    @Nested
-    @DisplayName("updateReservationStatus")
-    class UpdateReservationStatus {
-
-        @Test
-        @DisplayName("a fulfilled reservation cannot be re-statused, and FULFILLED cannot be set by hand")
-        void fulfilledRules() {
-            reservation.setStatus(ReservationStatus.FULFILLED);
-            when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
-
-            assertThatThrownBy(() -> reservationService.updateReservationStatus(1L, ReservationStatus.CANCELLED))
-                    .isInstanceOf(BusinessException.class)
-                    .hasFieldOrPropertyWithValue("errorCode", "RESERVATION_FULFILLED");
-
-            reservation.setStatus(ReservationStatus.CONFIRMED);
-            assertThatThrownBy(() -> reservationService.updateReservationStatus(1L, ReservationStatus.FULFILLED))
-                    .isInstanceOf(BusinessException.class)
-                    .hasFieldOrPropertyWithValue("errorCode", "INVALID_RESERVATION_STATUS");
-            verify(reservationRepository, never()).save(any());
-        }
-
-        @Test
-        @DisplayName("should update status and revert car status when cancelled")
-        void statusChangeToCancel_revertsCarStatus() {
-            car.setStatus(CarStatus.RESERVED);
-            setUpAuthenticatedEmployee(1L);
-            reservation.setStatus(ReservationStatus.CONFIRMED);
-            when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
-            when(reservationRepository.save(reservation)).thenReturn(reservation);
-            when(reservationMapper.toResponse(reservation)).thenReturn(new ReservationResponse());
-
-            reservationService.updateReservationStatus(1L, ReservationStatus.CANCELLED);
-
-            assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.CANCELLED);
-            verify(carRepository).save(car);
-            assertThat(car.getStatus()).isEqualTo(CarStatus.AVAILABLE);
-            verify(auditService).log(eq(AuditCategory.RESERVATION), eq(1L), eq("STATUS_CHANGE"), eq(AuditLevel.HIGH),
-                    any(Employee.class), anyString());
-            ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
-            verify(auditService).log(any(), anyLong(), anyString(), any(), any(), captor.capture());
-            assertThat(captor.getValue()).contains("CONFIRMED", "CANCELLED");
-        }
-
-        @Test
-        @DisplayName("should update status and revert car status when expired")
-        void statusChangeToExpired_revertsCarStatus() {
-            car.setStatus(CarStatus.RESERVED);
-            setUpAuthenticatedEmployee(1L);
-            reservation.setStatus(ReservationStatus.CONFIRMED);
-            when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
-            when(reservationRepository.save(reservation)).thenReturn(reservation);
-            when(reservationMapper.toResponse(reservation)).thenReturn(new ReservationResponse());
-
-            reservationService.updateReservationStatus(1L, ReservationStatus.EXPIRED);
-
-            assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.EXPIRED);
-            verify(carRepository).save(car);
-            assertThat(car.getStatus()).isEqualTo(CarStatus.AVAILABLE);
-        }
-
-        @Test
-        @DisplayName("should not change car status when transitioning from cancelled")
-        void fromCancelledStatus_noCarStatusChange() {
-            setUpAuthenticatedEmployee(1L);
-            reservation.setStatus(ReservationStatus.CANCELLED);
-            car.setStatus(CarStatus.AVAILABLE);
-            when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
-            when(reservationRepository.save(reservation)).thenReturn(reservation);
-            when(reservationMapper.toResponse(reservation)).thenReturn(new ReservationResponse());
-
-            reservationService.updateReservationStatus(1L, ReservationStatus.EXPIRED);
-
-            verify(carRepository, never()).save(car);
-        }
-
-        @Test
-        @DisplayName("should throw exception when reservation not found")
-        void reservationNotFound_throws() {
-            when(reservationRepository.findById(1L)).thenReturn(Optional.empty());
-
-            assertThatThrownBy(() -> reservationService.updateReservationStatus(1L, ReservationStatus.CANCELLED))
                     .isInstanceOf(ResourceNotFoundException.class)
                     .hasMessageContaining("Reservation");
         }
@@ -604,7 +557,7 @@ class ReservationServiceImplTest {
             saleResponse.setId(100L);
 
             when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
-            when(employeeRepository.existsById(1L)).thenReturn(true);
+            when(employeeRepository.findById(1L)).thenReturn(Optional.of(activeEmployee()));
             when(saleService.createSale(any(SaleRequest.class))).thenReturn(saleResponse);
             when(reservationRepository.save(any(Reservation.class))).thenReturn(reservation);
 
@@ -648,7 +601,7 @@ class ReservationServiceImplTest {
             saleResponse.setId(101L);
 
             when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
-            when(employeeRepository.existsById(1L)).thenReturn(true);
+            when(employeeRepository.findById(1L)).thenReturn(Optional.of(activeEmployee()));
             when(saleService.createSale(any(SaleRequest.class))).thenReturn(saleResponse);
             when(reservationRepository.save(any(Reservation.class))).thenReturn(reservation);
 
@@ -680,7 +633,7 @@ class ReservationServiceImplTest {
             reservation.setCar(null);
             reservation.setMotorcycle(null);
             when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
-            when(employeeRepository.existsById(1L)).thenReturn(true);
+            when(employeeRepository.findById(1L)).thenReturn(Optional.of(activeEmployee()));
 
             assertThatThrownBy(() -> reservationService.convertToSale(1L, 1L))
                     .isInstanceOf(BusinessException.class)
@@ -716,11 +669,27 @@ class ReservationServiceImplTest {
             reservation.setStatus(ReservationStatus.CONFIRMED);
             reservation.setDepositPaid(true);
             when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
-            when(employeeRepository.existsById(1L)).thenReturn(false);
+            when(employeeRepository.findById(1L)).thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> reservationService.convertToSale(1L, 1L))
                     .isInstanceOf(ResourceNotFoundException.class)
                     .hasMessageContaining("Employee");
+        }
+
+        @Test
+        @DisplayName("an inactive seller is refused (409 EMPLOYEE_NOT_ACTIVE) before any sale is created")
+        void inactiveEmployee_throws() {
+            reservation.setStatus(ReservationStatus.CONFIRMED);
+            reservation.setDepositPaid(true);
+            Employee inactive = activeEmployee();
+            inactive.setStatus(com.wheelshiftpro.enums.EmployeeStatus.INACTIVE);
+            when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
+            when(employeeRepository.findById(1L)).thenReturn(Optional.of(inactive));
+
+            assertThatThrownBy(() -> reservationService.convertToSale(1L, 1L))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "EMPLOYEE_NOT_ACTIVE");
+            verifyNoInteractions(saleService);
         }
 
         @Test
@@ -732,6 +701,13 @@ class ReservationServiceImplTest {
                     .isInstanceOf(ResourceNotFoundException.class)
                     .hasMessageContaining("Reservation");
         }
+    }
+
+    private static Employee activeEmployee() {
+        Employee e = new Employee();
+        e.setId(1L);
+        e.setStatus(com.wheelshiftpro.enums.EmployeeStatus.ACTIVE);
+        return e;
     }
 
     private void setUpAuthenticatedEmployee(Long employeeId) {

@@ -8,6 +8,7 @@ import com.wheelshiftpro.dto.response.notifications.NotificationJobResponse;
 import com.wheelshiftpro.entity.Employee;
 import com.wheelshiftpro.entity.notifications.NotificationEvent;
 import com.wheelshiftpro.entity.notifications.NotificationJob;
+import com.wheelshiftpro.entity.notifications.NotificationPreference;
 import com.wheelshiftpro.entity.notifications.NotificationTemplate;
 import com.wheelshiftpro.enums.AuditCategory;
 import com.wheelshiftpro.enums.AuditLevel;
@@ -156,6 +157,57 @@ class NotificationServiceImplTest {
             verify(kafkaProducer).publishJob(any(NotificationJob.class));
             verify(auditService).log(eq(AuditCategory.SYSTEM), eq(1L),
                     eq("CREATE_NOTIFICATION_EVENT"), eq(AuditLevel.REGULAR), any(), any());
+        }
+
+        @Test
+        @DisplayName("a DIGEST-preference job is created SCHEDULED and never published here (issue 019)")
+        void digestJob_notPublished() {
+            CreateNotificationEventRequest request = CreateNotificationEventRequest.builder()
+                    .eventType(NotificationEventType.DATA_SCOPE_CHANGED)
+                    .entityType("EmployeeDataScope").entityId(1L)
+                    .payload(Map.of("recipientId", "42", "recipientType", "EMPLOYEE"))
+                    .severity(NotificationSeverity.INFO).occurredAt(LocalDateTime.now()).build();
+            when(eventRepository.save(any(NotificationEvent.class))).thenReturn(buildEvent(1L));
+            NotificationPreference digest = NotificationPreference.builder()
+                    .enabled(true).frequency(com.wheelshiftpro.enums.notifications.NotificationFrequency.DIGEST)
+                    .build();
+            when(preferenceRepository.findByPrincipalTypeAndPrincipalIdAndEventTypeAndChannel(
+                    any(), any(), any(), any())).thenReturn(Optional.of(digest));
+            when(jobRepository.existsByDedupKey(any())).thenReturn(false);
+            ArgumentCaptor<NotificationJob> saved = ArgumentCaptor.forClass(NotificationJob.class);
+
+            notificationService.createNotificationEvent(request);
+
+            verify(jobRepository).save(saved.capture());
+            assertThat(saved.getValue().getStatus()).isEqualTo(NotificationStatus.SCHEDULED);
+            assertThat(saved.getValue().getScheduledFor()).isNotNull();
+            verify(kafkaProducer, never()).publishJob(any());
+        }
+
+        @Test
+        @DisplayName("inside a transaction the job is published only after commit (issue 019)")
+        void publishedAfterCommit() {
+            CreateNotificationEventRequest request = CreateNotificationEventRequest.builder()
+                    .eventType(NotificationEventType.INQUIRY_ASSIGNED)
+                    .entityType("Inquiry").entityId(100L)
+                    .payload(Map.of("recipientId", "42", "recipientType", "EMPLOYEE"))
+                    .severity(NotificationSeverity.INFO).occurredAt(LocalDateTime.now()).build();
+            when(eventRepository.save(any(NotificationEvent.class))).thenReturn(buildEvent(1L));
+            lenient().when(preferenceRepository.findByPrincipalTypeAndPrincipalIdAndEventTypeAndChannel(
+                    any(), any(), any(), any())).thenReturn(Optional.empty());
+            when(jobRepository.existsByDedupKey(any())).thenReturn(false);
+
+            org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+            try {
+                notificationService.createNotificationEvent(request);
+                verify(kafkaProducer, never()).publishJob(any());
+
+                org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                        .forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
+                verify(kafkaProducer).publishJob(any(NotificationJob.class));
+            } finally {
+                org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+            }
         }
 
         @Test
@@ -588,43 +640,6 @@ class NotificationServiceImplTest {
             Long count = notificationService.getUnreadCount(RecipientType.EMPLOYEE, 10L, NotificationChannel.IN_APP);
 
             assertThat(count).isZero();
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    @Nested
-    @DisplayName("processScheduledNotifications")
-    class ProcessScheduledNotifications {
-
-        @Test
-        @DisplayName("should set SCHEDULED jobs to PENDING and save them")
-        void happyPath() {
-            NotificationJob job1 = buildJob(1L, 10L);
-            NotificationJob job2 = buildJob(2L, 10L);
-            job1.setStatus(NotificationStatus.SCHEDULED);
-            job2.setStatus(NotificationStatus.SCHEDULED);
-
-            when(jobRepository.findByStatusAndScheduledForBefore(eq(NotificationStatus.SCHEDULED), any()))
-                    .thenReturn(List.of(job1, job2));
-            when(jobRepository.saveAll(any())).thenReturn(List.of(job1, job2));
-
-            notificationService.processScheduledNotifications();
-
-            assertThat(job1.getStatus()).isEqualTo(NotificationStatus.PENDING);
-            assertThat(job2.getStatus()).isEqualTo(NotificationStatus.PENDING);
-            verify(jobRepository).saveAll(List.of(job1, job2));
-        }
-
-        @Test
-        @DisplayName("should complete without error when no scheduled jobs exist")
-        void noScheduledJobs() {
-            when(jobRepository.findByStatusAndScheduledForBefore(any(), any()))
-                    .thenReturn(Collections.emptyList());
-            when(jobRepository.saveAll(any())).thenReturn(Collections.emptyList());
-
-            notificationService.processScheduledNotifications();
-
-            verify(jobRepository).saveAll(Collections.emptyList());
         }
     }
 }

@@ -14,7 +14,7 @@ import java.util.List;
  * MapStruct mapper for Motorcycle entity and DTOs.
  * Simplified after merging MotorcycleDetailedSpecs into Motorcycle entity.
  */
-@Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE,
+@Mapper(uses = FileIdMappings.class, componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE,
         nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE,
         imports = { FileUrlBuilder.class })
 public interface MotorcycleMapper {
@@ -72,10 +72,11 @@ public interface MotorcycleMapper {
     @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     @Mapping(target = "motorcycleModel", ignore = true)
     @Mapping(target = "storageLocation", ignore = true)
+    @Mapping(target = "status", ignore = true) // changed through VehicleStatusRules in the service
     
     // File IDs conversion
-    @Mapping(target = "galleryImageIds", expression = "java(FileUrlBuilder.joinList(request.getGalleryImageIds()))")
-    @Mapping(target = "documentFileIds", expression = "java(FileUrlBuilder.joinList(request.getDocumentFileIds()))")
+    @Mapping(target = "galleryImageIds", source = "galleryImageIds", qualifiedByName = "joinFileIds")
+    @Mapping(target = "documentFileIds", source = "documentFileIds", qualifiedByName = "joinFileIds")
     void updateEntityFromRequest(MotorcycleRequest request, @MappingTarget Motorcycle entity);
 
     /**

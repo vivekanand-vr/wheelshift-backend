@@ -2,6 +2,7 @@ package com.wheelshiftpro.scheduler;
 
 import com.wheelshiftpro.entity.Employee;
 import com.wheelshiftpro.entity.Event;
+import com.wheelshiftpro.enums.EmployeeStatus;
 import com.wheelshiftpro.enums.notifications.NotificationEventType;
 import com.wheelshiftpro.enums.rbac.RoleType;
 import com.wheelshiftpro.repository.EmployeeRepository;
@@ -73,7 +74,9 @@ class EventReminderSchedulerTest {
         @Test
         @DisplayName("no events in either window — no notifications dispatched")
         void noEvents_noNotifications() {
-            when(eventRepository.findEventsBetween(any(LocalDateTime.class), any(LocalDateTime.class)))
+            when(eventRepository.findEventsDueFor24hReminder(any(LocalDateTime.class), any(LocalDateTime.class)))
+                    .thenReturn(Collections.emptyList());
+            when(eventRepository.findEventsDueFor1hReminder(any(LocalDateTime.class), any(LocalDateTime.class)))
                     .thenReturn(Collections.emptyList());
 
             scheduler.sendEventReminders();
@@ -89,14 +92,13 @@ class EventReminderSchedulerTest {
             Event event = buildEvent(1L, "Review Meeting", startIn24h);
 
             // 24h window returns this event; 1h window returns nothing
-            when(eventRepository.findEventsBetween(any(), any()))
-                    .thenReturn(List.of(event))
-                    .thenReturn(Collections.emptyList());
+            when(eventRepository.findEventsDueFor24hReminder(any(), any())).thenReturn(List.of(event));
+            when(eventRepository.findEventsDueFor1hReminder(any(), any())).thenReturn(Collections.emptyList());
 
             Employee sm = buildEmployee(10L);
-            when(employeeRepository.findByRoles_Name(RoleType.STORE_MANAGER)).thenReturn(List.of(sm));
-            when(employeeRepository.findByRoles_Name(RoleType.ADMIN)).thenReturn(Collections.emptyList());
-            when(employeeRepository.findByRoles_Name(RoleType.SUPER_ADMIN)).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.STORE_MANAGER, EmployeeStatus.ACTIVE)).thenReturn(List.of(sm));
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.ADMIN, EmployeeStatus.ACTIVE)).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.SUPER_ADMIN, EmployeeStatus.ACTIVE)).thenReturn(Collections.emptyList());
 
             scheduler.sendEventReminders();
 
@@ -111,14 +113,13 @@ class EventReminderSchedulerTest {
             Event event = buildEvent(2L, "Vehicle Handover", startIn1h);
 
             // 24h window empty; 1h window returns the event
-            when(eventRepository.findEventsBetween(any(), any()))
-                    .thenReturn(Collections.emptyList())
-                    .thenReturn(List.of(event));
+            when(eventRepository.findEventsDueFor24hReminder(any(), any())).thenReturn(Collections.emptyList());
+            when(eventRepository.findEventsDueFor1hReminder(any(), any())).thenReturn(List.of(event));
 
             Employee admin = buildEmployee(20L);
-            when(employeeRepository.findByRoles_Name(RoleType.STORE_MANAGER)).thenReturn(Collections.emptyList());
-            when(employeeRepository.findByRoles_Name(RoleType.ADMIN)).thenReturn(List.of(admin));
-            when(employeeRepository.findByRoles_Name(RoleType.SUPER_ADMIN)).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.STORE_MANAGER, EmployeeStatus.ACTIVE)).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.ADMIN, EmployeeStatus.ACTIVE)).thenReturn(List.of(admin));
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.SUPER_ADMIN, EmployeeStatus.ACTIVE)).thenReturn(Collections.emptyList());
 
             scheduler.sendEventReminders();
 
@@ -130,10 +131,9 @@ class EventReminderSchedulerTest {
         @DisplayName("no management employees — no notifications even if events exist")
         void noManagementEmployees_noNotifications() {
             Event event = buildEvent(3L, "Test Drive", LocalDateTime.now().plusHours(24));
-            when(eventRepository.findEventsBetween(any(), any()))
-                    .thenReturn(List.of(event))
-                    .thenReturn(Collections.emptyList());
-            when(employeeRepository.findByRoles_Name(any())).thenReturn(Collections.emptyList());
+            when(eventRepository.findEventsDueFor24hReminder(any(), any())).thenReturn(List.of(event));
+            when(eventRepository.findEventsDueFor1hReminder(any(), any())).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(any(), any())).thenReturn(Collections.emptyList());
 
             scheduler.sendEventReminders();
 
@@ -147,14 +147,13 @@ class EventReminderSchedulerTest {
             LocalDateTime startTime = LocalDateTime.now().plusHours(24);
             Event event = buildEvent(4L, "Inspection", startTime);
 
-            when(eventRepository.findEventsBetween(any(), any()))
-                    .thenReturn(List.of(event))
-                    .thenReturn(Collections.emptyList());
+            when(eventRepository.findEventsDueFor24hReminder(any(), any())).thenReturn(List.of(event));
+            when(eventRepository.findEventsDueFor1hReminder(any(), any())).thenReturn(Collections.emptyList());
 
             Employee recipient = buildEmployee(30L);
-            when(employeeRepository.findByRoles_Name(RoleType.STORE_MANAGER)).thenReturn(List.of(recipient));
-            when(employeeRepository.findByRoles_Name(RoleType.ADMIN)).thenReturn(Collections.emptyList());
-            when(employeeRepository.findByRoles_Name(RoleType.SUPER_ADMIN)).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.STORE_MANAGER, EmployeeStatus.ACTIVE)).thenReturn(List.of(recipient));
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.ADMIN, EmployeeStatus.ACTIVE)).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.SUPER_ADMIN, EmployeeStatus.ACTIVE)).thenReturn(Collections.emptyList());
 
             ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
             scheduler.sendEventReminders();
@@ -176,14 +175,13 @@ class EventReminderSchedulerTest {
             Event event = buildEvent(5L, null, startTime);
             event.setName("Fallback Name");
 
-            when(eventRepository.findEventsBetween(any(), any()))
-                    .thenReturn(List.of(event))
-                    .thenReturn(Collections.emptyList());
+            when(eventRepository.findEventsDueFor24hReminder(any(), any())).thenReturn(List.of(event));
+            when(eventRepository.findEventsDueFor1hReminder(any(), any())).thenReturn(Collections.emptyList());
 
             Employee recipient = buildEmployee(40L);
-            when(employeeRepository.findByRoles_Name(RoleType.STORE_MANAGER)).thenReturn(List.of(recipient));
-            when(employeeRepository.findByRoles_Name(RoleType.ADMIN)).thenReturn(Collections.emptyList());
-            when(employeeRepository.findByRoles_Name(RoleType.SUPER_ADMIN)).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.STORE_MANAGER, EmployeeStatus.ACTIVE)).thenReturn(List.of(recipient));
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.ADMIN, EmployeeStatus.ACTIVE)).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.SUPER_ADMIN, EmployeeStatus.ACTIVE)).thenReturn(Collections.emptyList());
 
             ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
             scheduler.sendEventReminders();
@@ -198,14 +196,13 @@ class EventReminderSchedulerTest {
         @DisplayName("employee in multiple roles — notified only once per event")
         void deduplicatedRecipient_notifiedOncePerEvent() {
             Event event = buildEvent(6L, "Duplicate Test", LocalDateTime.now().plusHours(24));
-            when(eventRepository.findEventsBetween(any(), any()))
-                    .thenReturn(List.of(event))
-                    .thenReturn(Collections.emptyList());
+            when(eventRepository.findEventsDueFor24hReminder(any(), any())).thenReturn(List.of(event));
+            when(eventRepository.findEventsDueFor1hReminder(any(), any())).thenReturn(Collections.emptyList());
 
             Employee dual = buildEmployee(99L);
-            when(employeeRepository.findByRoles_Name(RoleType.STORE_MANAGER)).thenReturn(List.of(dual));
-            when(employeeRepository.findByRoles_Name(RoleType.ADMIN)).thenReturn(List.of(dual));
-            when(employeeRepository.findByRoles_Name(RoleType.SUPER_ADMIN)).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.STORE_MANAGER, EmployeeStatus.ACTIVE)).thenReturn(List.of(dual));
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.ADMIN, EmployeeStatus.ACTIVE)).thenReturn(List.of(dual));
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.SUPER_ADMIN, EmployeeStatus.ACTIVE)).thenReturn(Collections.emptyList());
 
             scheduler.sendEventReminders();
 
@@ -220,20 +217,105 @@ class EventReminderSchedulerTest {
             Event event24h = buildEvent(7L, "24h Event", LocalDateTime.now().plusHours(24));
             Event event1h  = buildEvent(8L, "1h Event",  LocalDateTime.now().plusHours(1));
 
-            when(eventRepository.findEventsBetween(any(), any()))
-                    .thenReturn(List.of(event24h))
-                    .thenReturn(List.of(event1h));
+            when(eventRepository.findEventsDueFor24hReminder(any(), any())).thenReturn(List.of(event24h));
+            when(eventRepository.findEventsDueFor1hReminder(any(), any())).thenReturn(List.of(event1h));
 
             Employee recipient = buildEmployee(50L);
-            when(employeeRepository.findByRoles_Name(RoleType.STORE_MANAGER)).thenReturn(List.of(recipient));
-            when(employeeRepository.findByRoles_Name(RoleType.ADMIN)).thenReturn(Collections.emptyList());
-            when(employeeRepository.findByRoles_Name(RoleType.SUPER_ADMIN)).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.STORE_MANAGER, EmployeeStatus.ACTIVE)).thenReturn(List.of(recipient));
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.ADMIN, EmployeeStatus.ACTIVE)).thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.SUPER_ADMIN, EmployeeStatus.ACTIVE)).thenReturn(Collections.emptyList());
 
             scheduler.sendEventReminders();
 
             // One notification per event per recipient = 2 total
             verify(notificationEventHelper, times(2))
                     .notifyEmployeeInNewTransaction(eq(50L), eq(NotificationEventType.EVENT_REMINDER), eq("EVENT"), anyLong(), any());
+        }
+    }
+
+    @Nested
+    @DisplayName("once per event (issue 020)")
+    class OncePerEvent {
+
+        private void oneManager(Long id) {
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.STORE_MANAGER, EmployeeStatus.ACTIVE))
+                    .thenReturn(List.of(buildEmployee(id)));
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.ADMIN, EmployeeStatus.ACTIVE))
+                    .thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.SUPER_ADMIN, EmployeeStatus.ACTIVE))
+                    .thenReturn(Collections.emptyList());
+        }
+
+        @Test
+        @DisplayName("the same event on consecutive runs gets one 24 h reminder: it is marked after sending")
+        void consecutiveRuns_oneReminder() {
+            Event event = buildEvent(1L, "Review", LocalDateTime.now().plusHours(24).plusMinutes(30));
+            when(eventRepository.findEventsDueFor1hReminder(any(), any())).thenReturn(Collections.emptyList());
+            when(eventRepository.findEventsDueFor24hReminder(any(), any())).thenReturn(List.of(event));
+            when(eventRepository.markReminder24hSent(eq(1L), any())).thenAnswer(inv -> {
+                event.setReminder24hSentAt(inv.getArgument(1));
+                return 1;
+            });
+            oneManager(10L);
+
+            scheduler.sendEventReminders();
+            // a stale read returning the event again must not repeat the reminder
+            scheduler.sendEventReminders();
+
+            verify(notificationEventHelper, times(1)).notifyEmployeeInNewTransaction(
+                    eq(10L), eq(NotificationEventType.EVENT_REMINDER), eq("EVENT"), eq(1L), any());
+            verify(eventRepository, times(1)).markReminder24hSent(eq(1L), any());
+        }
+
+        @Test
+        @DisplayName("the 1 h reminder is marked (which also marks the 24 h one)")
+        void oneHour_marked() {
+            Event event = buildEvent(2L, "Handover", LocalDateTime.now().plusMinutes(45));
+            when(eventRepository.findEventsDueFor1hReminder(any(), any())).thenReturn(List.of(event));
+            when(eventRepository.findEventsDueFor24hReminder(any(), any())).thenReturn(Collections.emptyList());
+            oneManager(10L);
+
+            scheduler.sendEventReminders();
+
+            verify(notificationEventHelper, times(1)).notifyEmployeeInNewTransaction(
+                    eq(10L), eq(NotificationEventType.EVENT_REMINDER), eq("EVENT"), eq(2L), any());
+            verify(eventRepository).markReminder1hSent(eq(2L), any());
+            verify(eventRepository, never()).markReminder24hSent(any(), any());
+        }
+
+        @Test
+        @DisplayName("the windows are contiguous and half-open: 1 h = [now, now+90m), 24 h = [now+90m, now+25h)")
+        void windows() {
+            when(eventRepository.findEventsDueFor1hReminder(any(), any())).thenReturn(Collections.emptyList());
+            when(eventRepository.findEventsDueFor24hReminder(any(), any())).thenReturn(Collections.emptyList());
+            ArgumentCaptor<LocalDateTime> oneFrom = ArgumentCaptor.forClass(LocalDateTime.class);
+            ArgumentCaptor<LocalDateTime> oneTo = ArgumentCaptor.forClass(LocalDateTime.class);
+            ArgumentCaptor<LocalDateTime> dayFrom = ArgumentCaptor.forClass(LocalDateTime.class);
+            ArgumentCaptor<LocalDateTime> dayTo = ArgumentCaptor.forClass(LocalDateTime.class);
+
+            scheduler.sendEventReminders();
+
+            verify(eventRepository).findEventsDueFor1hReminder(oneFrom.capture(), oneTo.capture());
+            verify(eventRepository).findEventsDueFor24hReminder(dayFrom.capture(), dayTo.capture());
+            assertThat(java.time.Duration.between(oneFrom.getValue(), oneTo.getValue())).hasMinutes(90);
+            assertThat(dayFrom.getValue()).isEqualTo(oneTo.getValue());
+            assertThat(java.time.Duration.between(oneFrom.getValue(), dayTo.getValue())).hasHours(25);
+        }
+
+        @Test
+        @DisplayName("recipients are looked up as ACTIVE employees only")
+        void activeRecipientsOnly() {
+            Event event = buildEvent(3L, "Meeting", LocalDateTime.now().plusHours(24));
+            when(eventRepository.findEventsDueFor1hReminder(any(), any())).thenReturn(Collections.emptyList());
+            when(eventRepository.findEventsDueFor24hReminder(any(), any())).thenReturn(List.of(event));
+            when(employeeRepository.findByRoles_NameAndStatus(any(), any())).thenReturn(Collections.emptyList());
+
+            scheduler.sendEventReminders();
+
+            verify(employeeRepository).findByRoles_NameAndStatus(RoleType.STORE_MANAGER, EmployeeStatus.ACTIVE);
+            verify(employeeRepository, never()).findByRoles_Name(any());
+            verify(notificationEventHelper, never())
+                    .notifyEmployeeInNewTransaction(anyLong(), any(), any(), anyLong(), any());
         }
     }
 }

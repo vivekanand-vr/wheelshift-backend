@@ -59,11 +59,6 @@ public interface NotificationService {
     Long getUnreadCount(RecipientType recipientType, Long recipientId, NotificationChannel channel);
     
     /**
-     * Process pending scheduled notifications
-     */
-    void processScheduledNotifications();
-    
-    /**
      * Get all notification events
      */
     Page<NotificationEventResponse> getAllEvents(Pageable pageable);

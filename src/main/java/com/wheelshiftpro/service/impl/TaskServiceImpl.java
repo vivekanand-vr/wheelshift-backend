@@ -19,7 +19,13 @@ import com.wheelshiftpro.enums.AuditLevel;
 import com.wheelshiftpro.enums.EmployeeStatus;
 import com.wheelshiftpro.enums.TaskPriority;
 import com.wheelshiftpro.enums.TaskStatus;
+import com.wheelshiftpro.enums.notifications.NotificationEventType;
 import com.wheelshiftpro.exception.BusinessException;
+import com.wheelshiftpro.exception.ForbiddenException;
+import com.wheelshiftpro.security.CurrentEmployee;
+import com.wheelshiftpro.security.Perm;
+import com.wheelshiftpro.service.TaskTransitions;
+import com.wheelshiftpro.service.notifications.NotificationEventHelper;
 import com.wheelshiftpro.exception.ResourceNotFoundException;
 import com.wheelshiftpro.mapper.TaskMapper;
 import com.wheelshiftpro.repository.EmployeeRepository;
@@ -59,6 +65,7 @@ public class TaskServiceImpl implements TaskService {
     private final EmployeeRepository employeeRepository;
     private final AuditService auditService;
     private final DataScopeFilter dataScopeFilter;
+    private final NotificationEventHelper notificationEventHelper;
 
     @Override
     public TaskResponse createTask(TaskRequest request) {
@@ -97,11 +104,15 @@ public class TaskServiceImpl implements TaskService {
         if (assignee != null) {
             task.setAssignee(assignee);
         }
+        task.setCreatedBy(resolveCurrentEmployee());
 
         Task saved = taskRepository.save(task);
 
         auditService.log(AuditCategory.TASK, saved.getId(), "CREATE", AuditLevel.REGULAR,
                 resolveCurrentEmployee(), "Task: " + saved.getTitle() + (saved.getAssignee() != null ? ", Assigned to: " + saved.getAssignee().getName() : ""));
+        if (saved.getAssignee() != null) {
+            notifyAssigned(saved);
+        }
 
         log.info("Created task with ID: {}", saved.getId());
         return taskMapper.toResponse(saved);
@@ -121,29 +132,37 @@ public class TaskServiceImpl implements TaskService {
             throw new BusinessException("Due date must be in the future", "INVALID_DUE_DATE");
         }
 
-        // Update basic fields via mapper
-        taskMapper.updateEntityFromRequest(request, task);
-        
-        // Handle employee assignment separately
-        if (request.getAssigneeId() != null) {
-            Employee assignee = employeeRepository.findById(request.getAssigneeId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", request.getAssigneeId()));
-            
-            // Validate employee is ACTIVE
-            if (assignee.getStatus() != EmployeeStatus.ACTIVE) {
-                throw new BusinessException("Assignee must be an active employee", "ASSIGNEE_NOT_ACTIVE");
-            }
-            
-            task.setAssignee(assignee);
-        } else if (request.getAssigneeId() == null && task.getAssignee() != null) {
-            // If assigneeId is explicitly null in request, unassign the task
-            task.setAssignee(null);
+        // A status in the body goes through the same BL 13.2 rules as PUT /tasks/{id}/status
+        TaskStatus previousStatus = task.getStatus();
+        boolean statusChange = request.getStatus() != null && request.getStatus() != previousStatus;
+        if (statusChange) {
+            assertTransitionAllowed(task, request.getStatus());
         }
-        
+
+        // Update basic fields via mapper (status and assignee are not mapped)
+        taskMapper.updateEntityFromRequest(request, task);
+
+        // An omitted assigneeId keeps the assignee; unassign with DELETE /tasks/{id}/assignee
+        Employee previousAssignee = task.getAssignee();
+        if (request.getAssigneeId() != null
+                && (previousAssignee == null || !request.getAssigneeId().equals(previousAssignee.getId()))) {
+            task.setAssignee(requireActiveEmployee(request.getAssigneeId()));
+        }
+        if (statusChange) {
+            task.setStatus(request.getStatus());
+        }
+
         Task updated = taskRepository.save(task);
 
         auditService.log(AuditCategory.TASK, id, "UPDATE", AuditLevel.REGULAR,
-                resolveCurrentEmployee(), "Task updated");
+                resolveCurrentEmployee(), "Task updated"
+                        + (statusChange ? " (status " + previousStatus + " → " + updated.getStatus() + ")" : ""));
+        if (updated.getAssignee() != null && updated.getAssignee() != previousAssignee) {
+            notifyAssigned(updated);
+        }
+        if (statusChange) {
+            notifyStatusChange(updated);
+        }
 
         log.info("Updated task ID: {}", id);
         return taskMapper.toResponse(updated);
@@ -346,11 +365,17 @@ public class TaskServiceImpl implements TaskService {
         assertTaskInScope(task);
 
         TaskStatus previousStatus = task.getStatus();
+        if (status == previousStatus) {
+            return taskMapper.toResponse(task); // nothing to change
+        }
+        assertTransitionAllowed(task, status);
+
         task.setStatus(status);
         Task updated = taskRepository.save(task);
 
         auditService.log(AuditCategory.TASK, id, "STATUS_CHANGE", AuditLevel.REGULAR,
                 resolveCurrentEmployee(), "From " + previousStatus + " to " + status);
+        notifyStatusChange(updated);
 
         log.info("Updated task ID: {} to status: {}", id, status);
         return taskMapper.toResponse(updated);
@@ -365,15 +390,42 @@ public class TaskServiceImpl implements TaskService {
 
         assertTaskInScope(task);
 
-        if (!employeeRepository.existsById(employeeId)) {
-            throw new ResourceNotFoundException("Employee", "id", employeeId);
-        }
-
-        // Set assignee using employee reference
-        task.setAssignee(employeeRepository.findById(employeeId).get());
+        Employee assignee = requireActiveEmployee(employeeId);
+        Employee previous = task.getAssignee();
+        task.setAssignee(assignee);
         Task updated = taskRepository.save(task);
 
+        auditService.log(AuditCategory.TASK, taskId, "ASSIGN", AuditLevel.REGULAR, resolveCurrentEmployee(),
+                "Assigned to " + assignee.getName() + " (ID " + assignee.getId() + ")"
+                        + (previous != null ? ", previously ID " + previous.getId() : ""));
+        if (previous == null || !previous.getId().equals(assignee.getId())) {
+            notifyAssigned(updated);
+        }
+
         log.info("Assigned task ID: {} to employee ID: {}", taskId, employeeId);
+        return taskMapper.toResponse(updated);
+    }
+
+    @Override
+    public TaskResponse unassignTask(Long taskId) {
+        log.debug("Unassigning task ID: {}", taskId);
+
+        Task task = taskRepository.findById(taskId)
+                .orElseThrow(() -> new ResourceNotFoundException("Task", "id", taskId));
+
+        assertTaskInScope(task);
+
+        Employee previous = task.getAssignee();
+        if (previous == null) {
+            return taskMapper.toResponse(task);
+        }
+        task.setAssignee(null);
+        Task updated = taskRepository.save(task);
+
+        auditService.log(AuditCategory.TASK, taskId, "UNASSIGN", AuditLevel.REGULAR, resolveCurrentEmployee(),
+                "Unassigned from employee ID " + previous.getId());
+
+        log.info("Unassigned task ID: {}", taskId);
         return taskMapper.toResponse(updated);
     }
 
@@ -417,6 +469,71 @@ public class TaskServiceImpl implements TaskService {
 
         log.info("Retrieved task statistics");
         return statistics;
+    }
+
+    /**
+     * BL 13.2: 403 {@code TASK_TRANSITION_NOT_ALLOWED} unless the caller is a task manager (holds
+     * {@code tasks:assign}) or the assignee making one of their allowed forward moves.
+     */
+    private void assertTransitionAllowed(Task task, TaskStatus target) {
+        Long currentId = CurrentEmployee.get().map(EmployeeUserDetails::getId).orElse(null);
+        boolean manager = CurrentEmployee.hasAuthority(Perm.TASKS_ASSIGN);
+        boolean assignee = currentId != null && task.getAssignee() != null
+                && currentId.equals(task.getAssignee().getId());
+        if (!TaskTransitions.isAllowed(task.getStatus(), target, manager, assignee)) {
+            throw new ForbiddenException("You may not move this task from " + task.getStatus() + " to " + target,
+                    "TASK_TRANSITION_NOT_ALLOWED");
+        }
+    }
+
+    /** 404 when the employee does not exist, 409 {@code ASSIGNEE_NOT_ACTIVE} unless it is ACTIVE. */
+    private Employee requireActiveEmployee(Long employeeId) {
+        Employee employee = employeeRepository.findById(employeeId)
+                .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", employeeId));
+        if (employee.getStatus() != EmployeeStatus.ACTIVE) {
+            throw new BusinessException("Assignee must be an active employee", "ASSIGNEE_NOT_ACTIVE");
+        }
+        return employee;
+    }
+
+    private void notifyAssigned(Task task) {
+        notifyIfOther(task.getAssignee(), NotificationEventType.TASK_ASSIGNED, task);
+    }
+
+    /**
+     * BL 13.2 side effects: REVIEW notifies the assignee and the creator (the reviewer); DONE notifies the
+     * creator. Nobody is notified about their own change.
+     */
+    private void notifyStatusChange(Task task) {
+        if (task.getStatus() == TaskStatus.REVIEW) {
+            notifyIfOther(task.getAssignee(), NotificationEventType.TASK_IN_REVIEW, task);
+            if (!sameEmployee(task.getCreatedBy(), task.getAssignee())) {
+                notifyIfOther(task.getCreatedBy(), NotificationEventType.TASK_IN_REVIEW, task);
+            }
+        } else if (task.getStatus() == TaskStatus.DONE) {
+            notifyIfOther(task.getCreatedBy(), NotificationEventType.TASK_COMPLETED, task);
+        }
+    }
+
+    private void notifyIfOther(Employee recipient, NotificationEventType type, Task task) {
+        if (recipient == null) {
+            return;
+        }
+        Long currentId = CurrentEmployee.get().map(EmployeeUserDetails::getId).orElse(null);
+        if (recipient.getId().equals(currentId)) {
+            return;
+        }
+        Map<String, Object> data = new HashMap<>();
+        data.put("taskId", task.getId());
+        data.put("taskTitle", task.getTitle());
+        data.put("status", task.getStatus().name());
+        data.put("dueDate", task.getDueDate() != null ? task.getDueDate().toString() : "-");
+        data.put("assignedBy", CurrentEmployee.get().map(EmployeeUserDetails::getEmail).orElse("system"));
+        notificationEventHelper.notifyEmployee(recipient.getId(), type, "Task", task.getId(), data);
+    }
+
+    private static boolean sameEmployee(Employee a, Employee b) {
+        return a != null && b != null && a.getId().equals(b.getId());
     }
 
     private Employee resolveCurrentEmployee() {

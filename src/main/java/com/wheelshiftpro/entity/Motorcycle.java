@@ -31,6 +31,14 @@ public class Motorcycle extends BaseEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    /**
+     * Optimistic lock: two requests that change the same row at the same time (e.g. selling or reserving the
+     * same vehicle) cannot both commit; the later one gets 409 {@code CONCURRENT_MODIFICATION}.
+     */
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
+
     @NotBlank(message = "VIN number is required")
     @Size(min = 17, max = 17, message = "VIN number must be exactly 17 characters")
     @Column(name = "vin_number", nullable = false, unique = true, length = 17)

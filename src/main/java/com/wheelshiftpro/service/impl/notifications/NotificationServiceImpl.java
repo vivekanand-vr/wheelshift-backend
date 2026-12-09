@@ -40,6 +40,8 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -82,8 +84,11 @@ public class NotificationServiceImpl implements NotificationService {
         // Auto-generate jobs for IN_APP channel based on event payload
         List<NotificationJob> jobs = generateNotificationJobs(event);
 
-        // Publish each persisted job to Kafka (async, non-blocking for the caller)
-        jobs.forEach(kafkaProducer::publishJob);
+        // Publish the jobs due now (PENDING) once their rows are committed. SCHEDULED jobs (digest preference)
+        // are delivered by NotificationDigestScheduler, never here.
+        publishAfterCommit(jobs.stream()
+                .filter(job -> job.getStatus() == NotificationStatus.PENDING)
+                .toList());
 
         auditService.log(AuditCategory.SYSTEM, event.getId(), "CREATE_NOTIFICATION_EVENT",
                 AuditLevel.REGULAR, resolveCurrentEmployee(),
@@ -92,6 +97,27 @@ public class NotificationServiceImpl implements NotificationService {
         return mapToEventResponse(event);
     }
     
+    /**
+     * Hands the jobs to Kafka after the surrounding transaction commits, so the consumer never looks for a job row
+     * that is not visible yet (and nothing is sent for a transaction that rolls back). Without a transaction the
+     * rows are already committed and the jobs are published at once.
+     */
+    private void publishAfterCommit(List<NotificationJob> jobs) {
+        if (jobs.isEmpty()) {
+            return;
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    jobs.forEach(kafkaProducer::publishJob);
+                }
+            });
+        } else {
+            jobs.forEach(kafkaProducer::publishJob);
+        }
+    }
+
     private List<NotificationJob> generateNotificationJobs(NotificationEvent event) {
         // Extract recipient info from payload if available
         Object recipientIdObj = event.getPayload().get("recipientId");
@@ -348,22 +374,6 @@ public class NotificationServiceImpl implements NotificationService {
     public Long getUnreadCount(RecipientType recipientType, Long recipientId, NotificationChannel channel) {
         Long count = jobRepository.countUnreadNotifications(recipientType, recipientId, channel);
         return count != null ? count : 0L;
-    }
-    
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void processScheduledNotifications() {
-        LocalDateTime now = LocalDateTime.now();
-        List<NotificationJob> scheduledJobs = jobRepository.findByStatusAndScheduledForBefore(
-                NotificationStatus.SCHEDULED, now);
-        
-        scheduledJobs.forEach(job -> {
-            job.setStatus(NotificationStatus.PENDING);
-            job.setUpdatedAt(now);
-        });
-        
-        jobRepository.saveAll(scheduledJobs);
-        log.info("Processed {} scheduled notifications", scheduledJobs.size());
     }
     
     @Override

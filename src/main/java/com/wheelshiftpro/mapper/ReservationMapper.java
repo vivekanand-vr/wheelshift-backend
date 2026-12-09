@@ -11,7 +11,7 @@ import java.util.List;
 /**
  * MapStruct mapper for Reservation entity and DTOs.
  */
-@Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE, imports = { FileUrlBuilder.class })
+@Mapper(uses = FileIdMappings.class, componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE, imports = { FileUrlBuilder.class })
 public interface ReservationMapper {
 
     @Mapping(target = "carId", source = "car.id")
@@ -39,6 +39,9 @@ public interface ReservationMapper {
     @Mapping(target = "car", ignore = true)
     @Mapping(target = "motorcycle", ignore = true)
     @Mapping(target = "client", ignore = true)
-    @Mapping(target = "reservationDocumentIds", expression = "java(FileUrlBuilder.joinList(request.getReservationDocumentIds()))")
+    @Mapping(target = "vehicleType", ignore = true)
+    @Mapping(target = "status", ignore = true)
+    @Mapping(target = "depositPaid", ignore = true)
+    @Mapping(target = "reservationDocumentIds", source = "reservationDocumentIds", qualifiedByName = "joinFileIds")
     void updateEntityFromRequest(ReservationRequest request, @MappingTarget Reservation entity);
 }

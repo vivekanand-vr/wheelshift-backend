@@ -15,6 +15,9 @@ import com.wheelshiftpro.repository.StorageLocationRepository;
  * stock (create, move, delete, sale, sale delete, motorcycle status change to/from EXPORTED) goes through
  * {@link #occupy} and {@link #release}, so the counts always equal the in-stock vehicles per location. There
  * are no database triggers (V20 dropped them).
+ *
+ * <p>The counts are written only by atomic SQL ({@link StorageLocationRepository#occupyCarSlot} and friends); the
+ * entity maps them {@code updatable = false}, so saving a location never overwrites a concurrent change.
  */
 public final class StorageLocationOccupancy {
 
@@ -33,6 +36,8 @@ public final class StorageLocationOccupancy {
 
     /**
      * Takes one slot at {@code location} for a vehicle of {@code type}; does nothing for a null location.
+     * The database row changes in one conditional statement (capacity check + increment), so two concurrent
+     * requests cannot both take the last slot or lose each other's update. The entity is updated to match.
      *
      * @throws BusinessException 409 {@code LOCATION_FULL} when the location has no free slot
      */
@@ -43,12 +48,18 @@ public final class StorageLocationOccupancy {
         if (!location.hasCapacity()) {
             throw new BusinessException("Storage location has reached maximum capacity", "LOCATION_FULL");
         }
+        int changed = type == VehicleType.MOTORCYCLE
+                ? repository.occupyMotorcycleSlot(location.getId())
+                : repository.occupyCarSlot(location.getId());
+        if (changed == 0) {
+            // Another request took the last slot after this one read the location
+            throw new BusinessException("Storage location has reached maximum capacity", "LOCATION_FULL");
+        }
         if (type == VehicleType.MOTORCYCLE) {
             location.setCurrentMotorcycleCount(location.getCurrentMotorcycleCount() + 1);
         } else {
             location.setCurrentCarCount(location.getCurrentCarCount() + 1);
         }
-        repository.save(location);
     }
 
     /** Frees one slot at {@code location} (never below zero); does nothing for a null location. */
@@ -57,10 +68,11 @@ public final class StorageLocationOccupancy {
             return;
         }
         if (type == VehicleType.MOTORCYCLE) {
+            repository.releaseMotorcycleSlot(location.getId());
             location.setCurrentMotorcycleCount(Math.max(0, location.getCurrentMotorcycleCount() - 1));
         } else {
+            repository.releaseCarSlot(location.getId());
             location.setCurrentCarCount(Math.max(0, location.getCurrentCarCount() - 1));
         }
-        repository.save(location);
     }
 }

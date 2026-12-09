@@ -47,7 +47,7 @@ class NotificationReadStateTest {
         NotificationPreferenceRepository preferences = mock(NotificationPreferenceRepository.class);
         ObjectMapper mapper = new JacksonConfig().objectMapper();
         NotificationKafkaConsumer consumer =
-                new NotificationKafkaConsumer(mock(StringRedisTemplate.class), mapper, jobs, preferences);
+                new NotificationKafkaConsumer(mock(StringRedisTemplate.class), mapper, jobs, preferences, "UTC");
 
         NotificationEvent event = NotificationEvent.builder().eventType(NotificationEventType.TASK_ASSIGNED).build();
         NotificationJob job = NotificationJob.builder().id(5L).event(event).recipientType(RecipientType.EMPLOYEE)

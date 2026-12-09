@@ -11,7 +11,7 @@ import java.util.List;
 /**
  * MapStruct mapper for FinancialTransaction entity and DTOs.
  */
-@Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, imports = { FileUrlBuilder.class })
+@Mapper(uses = FileIdMappings.class, componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, imports = { FileUrlBuilder.class })
 public interface FinancialTransactionMapper {
 
     /**
@@ -23,6 +23,7 @@ public interface FinancialTransactionMapper {
     @Mapping(source = "motorcycle.vinNumber", target = "motorcycleVin")
     @Mapping(target = "transactionFileIds", expression = "java(FileUrlBuilder.splitToList(transaction.getTransactionFileIds()))")
     @Mapping(target = "transactionFileUrls", expression = "java(FileUrlBuilder.buildFileUrls(transaction.getTransactionFileIds()))")
+    @Mapping(target = "saleId", source = "sale.id")
     FinancialTransactionResponse toResponse(FinancialTransaction transaction);
 
     /**
@@ -47,6 +48,6 @@ public interface FinancialTransactionMapper {
     @Mapping(target = "id", ignore = true)
     @Mapping(source = "carId", target = "car.id")
     @Mapping(source = "motorcycleId", target = "motorcycle.id")
-    @Mapping(target = "transactionFileIds", expression = "java(FileUrlBuilder.joinList(request.getTransactionFileIds()))")
+    @Mapping(target = "transactionFileIds", source = "transactionFileIds", qualifiedByName = "joinFileIds")
     void updateEntityFromRequest(FinancialTransactionRequest request, @MappingTarget FinancialTransaction transaction);
 }

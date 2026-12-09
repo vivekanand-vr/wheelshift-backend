@@ -21,8 +21,8 @@ Three delivery rule systems control when and how notifications are sent:
 |------|--------|----------------|-------------|
 | **Opt-out** | ✅ Implemented | Job creation | Users can disable specific event types or channels via `NotificationPreference.enabled=false` |
 | **Severity threshold** | ✅ Implemented | Job creation | Filter out low-priority events via `NotificationPreference.severityThreshold` (INFO/WARN/CRITICAL) |
-| **Quiet hours** | ✅ Implemented | Consumer | Jobs arriving during quiet hours (e.g., 22:00-08:00) are rescheduled to the end of the quiet period |
-| **Digest batching** | ✅ Implemented | Scheduler | Jobs with `frequency=DIGEST` are batched hourly and sent as a single summary notification |
+| **Quiet hours** | ✅ Implemented | Consumer | Jobs arriving during quiet hours (e.g., 22:00-08:00) are rescheduled to the end of the quiet period. Evaluated in the preference's `timeZone` (IANA id), else `notification.default-time-zone`; the exact event-type preference is used, else the `ALL` one |
+| **Digest batching** | ✅ Implemented | Scheduler | Jobs with `frequency=DIGEST` are created `SCHEDULED`, never published at creation, and batched hourly into a single summary notification |
 
 ### How It Works
 
@@ -33,14 +33,18 @@ Three delivery rule systems control when and how notifications are sent:
 // 2. Skip job creation if preference.enabled = false
 // 3. Skip if event.severity < preference.severityThreshold
 // 4. Set scheduledFor + status=SCHEDULED if frequency=DIGEST
+// 5. After the transaction commits, publish only the PENDING jobs to Kafka
 ```
 
 **Quiet Hours (Phase 2 — Consumer):**
 ```java
 // NotificationKafkaConsumer.consumeInApp()
-// 1. Check if current time is within recipient's quiet hours
-// 2. If yes: reschedule job to quiet hours end + save with status=SCHEDULED
-// 3. If no: publish to Redis Pub/Sub for SSE delivery
+// 0. A NOTIFICATION_DIGEST message is delivered as it is (its jobs were marked by the digest run)
+// 1. Skip (ack) a job that is not PENDING or whose scheduledFor is in the future
+// 2. Check quiet hours in the recipient's zone (exact event-type preference, else ALL)
+// 3. If quiet: reschedule job to quiet hours end + save with status=SCHEDULED
+// 4. If not: publish to Redis Pub/Sub for SSE delivery, mark SENT, ack
+// Any exception propagates: the container retries, then dead-letters the record
 ```
 
 **Digest Batching (Phase 3 — Scheduler):**
@@ -123,7 +127,7 @@ How Apache Kafka and Redis work together to deliver notifications reliably acros
 
 ![Delivery guarantees sequence](../../images/notification-message-sequence.png)
 
-*The offset is committed only after the Redis publish and the `SENT` update. Note what this does and does not guarantee: a crash or restart before the ack makes Kafka redeliver the record, but an exception that the consumer catches (for example `Job not found` when the consumer runs before the producer's transaction commits) only skips the ack. The consumer then moves on, and the next successful ack on that partition commits past the failed record, so it is effectively dropped. There is no retry topic or dead-letter topic yet.*
+*Jobs are published only after the transaction that created them commits, so the consumer always finds the job row. The offset is committed only after the job was handled (delivered and `SENT`, rescheduled, or skipped as not due). A failure is not swallowed: the container's `DefaultErrorHandler` retries the record (`notification.kafka.retry.attempts`, default 4, `notification.kafka.retry.interval-ms` apart) and then publishes it to `notification.jobs.inapp.DLT` with the exception in the headers, so nothing is skipped silently.*
 
 ---
 
@@ -455,12 +459,14 @@ PUT /api/v1/notifications/preferences/me          # upsert one (eventType + chan
   "frequency":         "IMMEDIATE",
   "quietHoursStart":   "22:00",
   "quietHoursEnd":     "08:00",
+  "timeZone":          "Asia/Kolkata",
   "severityThreshold": "INFO"
 }
 ```
 
 `MyNotificationPreferenceRequest`: `eventType` and `channel` are required; `enabled` defaults to `true`,
-`frequency` to `IMMEDIATE`, `severityThreshold` to `INFO`.
+`frequency` to `IMMEDIATE`, `severityThreshold` to `INFO`. `timeZone` is the IANA zone of the quiet hours
+(422 `INVALID_TIME_ZONE` for an unknown id); omitted = `notification.default-time-zone`.
 
 **Generic (admin tooling)** — non-admins may only target their own principal (`EMPLOYEE/<own id>`), otherwise 403.
 Returns **200** (it is an upsert):

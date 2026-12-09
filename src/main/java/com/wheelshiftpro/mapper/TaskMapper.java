@@ -11,7 +11,7 @@ import java.util.List;
 /**
  * MapStruct mapper for Task entity and DTOs.
  */
-@Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, imports = { FileUrlBuilder.class })
+@Mapper(uses = FileIdMappings.class, componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, imports = { FileUrlBuilder.class })
 public interface TaskMapper {
 
     /**
@@ -19,6 +19,8 @@ public interface TaskMapper {
      */
     @Mapping(source = "assignee.id", target = "assigneeId")
     @Mapping(source = "assignee.name", target = "assigneeName")
+    @Mapping(source = "createdBy.id", target = "createdById")
+    @Mapping(source = "createdBy.name", target = "createdByName")
     @Mapping(target = "attachmentFileIds", expression = "java(FileUrlBuilder.splitToList(task.getAttachmentFileIds()))")
     @Mapping(target = "attachmentFileUrls", expression = "java(FileUrlBuilder.buildFileUrls(task.getAttachmentFileIds()))")
     TaskResponse toResponse(Task task);
@@ -29,6 +31,7 @@ public interface TaskMapper {
      */
     @Mapping(target = "id", ignore = true)
     @Mapping(target = "assignee", ignore = true)
+    @Mapping(target = "createdBy", ignore = true)
     @Mapping(target = "attachmentFileIds", expression = "java(FileUrlBuilder.joinList(request.getAttachmentFileIds()))")
     Task toEntity(TaskRequest request);
 
@@ -40,11 +43,13 @@ public interface TaskMapper {
     /**
      * Updates Task entity from TaskRequest DTO.
      * Ignores null values in the request.
-     * Note: assignee must be set manually in service layer
+     * Note: assignee and status are handled by the service layer (status changes follow BL 13.2).
      */
     @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     @Mapping(target = "id", ignore = true)
     @Mapping(target = "assignee", ignore = true)
-    @Mapping(target = "attachmentFileIds", expression = "java(FileUrlBuilder.joinList(request.getAttachmentFileIds()))")
+    @Mapping(target = "createdBy", ignore = true)
+    @Mapping(target = "status", ignore = true)
+    @Mapping(target = "attachmentFileIds", source = "attachmentFileIds", qualifiedByName = "joinFileIds")
     void updateEntityFromRequest(TaskRequest request, @MappingTarget Task task);
 }

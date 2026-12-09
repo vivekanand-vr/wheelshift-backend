@@ -38,6 +38,14 @@ public class Car extends BaseEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    /**
+     * Optimistic lock: two requests that change the same row at the same time (e.g. selling or reserving the
+     * same vehicle) cannot both commit; the later one gets 409 {@code CONCURRENT_MODIFICATION}.
+     */
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "car_model_id", nullable = false, foreignKey = @ForeignKey(name = "fk_car_model"))
     @NotNull(message = "Car model is required")

@@ -81,16 +81,6 @@ public interface ReservationService {
     PageResponse<ReservationResponse> getActiveReservations(int page, int size);
 
     /**
-     * Updates reservation status.
-     *
-     * @param id the reservation ID
-     * @param status new status
-     * @return updated reservation response
-     * @throws com.wheelshiftpro.exception.ResourceNotFoundException if reservation not found
-     */
-    ReservationResponse updateReservationStatus(Long id, ReservationStatus status);
-
-    /**
      * Updates deposit payment status.
      *
      * @param id the reservation ID

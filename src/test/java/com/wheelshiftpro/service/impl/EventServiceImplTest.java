@@ -414,6 +414,33 @@ class EventServiceImplTest {
         }
 
         @Test
+        @DisplayName("rescheduling clears the reminder marks; other edits keep them")
+        void reschedule_resetsReminders() {
+            LocalDateTime start = LocalDateTime.now().plusDays(1);
+            Event event = new Event();
+            event.setId(1L);
+            event.setStartTime(start);
+            event.setReminder24hSentAt(LocalDateTime.now());
+            event.setReminder1hSentAt(LocalDateTime.now());
+            when(eventRepository.findById(1L)).thenReturn(Optional.of(event));
+            when(eventRepository.save(event)).thenReturn(event);
+
+            EventRequest rename = EventRequest.builder().title("Renamed").build();
+            eventService.updateEvent(1L, rename);
+            assertThat(event.getReminder24hSentAt()).isNotNull();
+
+            EventRequest move = EventRequest.builder().startTime(start.plusDays(2)).build();
+            doAnswer(inv -> {
+                event.setStartTime(start.plusDays(2));
+                return null;
+            }).when(eventMapper).updateEntityFromRequest(move, event);
+            eventService.updateEvent(1L, move);
+
+            assertThat(event.getReminder24hSentAt()).isNull();
+            assertThat(event.getReminder1hSentAt()).isNull();
+        }
+
+        @Test
         @DisplayName("should throw exception when event not found")
         void eventNotFound() {
             EventRequest request = EventRequest.builder().build();

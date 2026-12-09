@@ -96,7 +96,11 @@ class EndpointAccessMatrixTest {
 
     /** Not in the baseline: new endpoints and the roles expected to reach them. */
     private static final Map<String, Set<RoleType>> ADDED = Map.of(
-            "PermissionController#getRolePermissionMatrix", EnumSet.of(RoleType.SUPER_ADMIN, RoleType.ADMIN));
+            "PermissionController#getRolePermissionMatrix", EnumSet.of(RoleType.SUPER_ADMIN, RoleType.ADMIN),
+            // issue 017: admin password reset, same roles as PUT /employees/{id}/status
+            "EmployeeController#resetEmployeePassword", EnumSet.of(RoleType.SUPER_ADMIN, RoleType.ADMIN),
+            // issue 012: explicit unassign, same roles as PUT /tasks/{id}/assign
+            "TaskController#unassignTask", EnumSet.of(RoleType.SUPER_ADMIN, RoleType.ADMIN, RoleType.STORE_MANAGER));
 
     /**
      * Endpoints whose role set intentionally differs from the baseline. Empty: the move to permissions kept

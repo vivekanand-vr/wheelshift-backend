@@ -1,6 +1,7 @@
 package com.wheelshiftpro.service.impl;
 
 import com.wheelshiftpro.service.StorageLocationOccupancy;
+import com.wheelshiftpro.service.VehicleStatusRules;
 import com.wheelshiftpro.enums.VehicleType;
 
 import java.util.Optional;
@@ -73,6 +74,7 @@ public class CarServiceImpl implements CarService {
         log.debug("Creating car with VIN: {}", request.getVinNumber());
 
         dataScopeFilter.assertLocationAllowed(request.getStorageLocationId(), null, null);
+        VehicleStatusRules.validateInitialCarStatus(request.getStatus());
 
         if (carRepository.existsByVinNumber(request.getVinNumber())) {
             throw new DuplicateResourceException("Car", "VIN", request.getVinNumber());
@@ -99,6 +101,9 @@ public class CarServiceImpl implements CarService {
         Car car = carMapper.toEntity(request);
         car.setCarModel(carModel);
         car.setStorageLocation(location);
+        if (car.getStatus() == null) {
+            car.setStatus(CarStatus.AVAILABLE);
+        }
 
         // Take the slot first (409 LOCATION_FULL), so a full location never gets the car
         if (StorageLocationOccupancy.occupiesSlot(car.getStatus())) {
@@ -121,6 +126,13 @@ public class CarServiceImpl implements CarService {
                 .orElseThrow(() -> new ResourceNotFoundException("Car", "id", id));
 
         assertCarInScope(car);
+
+        // A status in the body follows the same rules as PUT /cars/{id}/status (the mapper ignores it)
+        CarStatus previousStatus = car.getStatus();
+        boolean statusChange = request.getStatus() != null && request.getStatus() != previousStatus;
+        if (statusChange) {
+            VehicleStatusRules.validateManualCarChange(previousStatus, request.getStatus());
+        }
 
         // Guard VIN uniqueness when it is being changed
         if (request.getVinNumber() != null && !request.getVinNumber().equals(car.getVinNumber())) {
@@ -153,7 +165,14 @@ public class CarServiceImpl implements CarService {
         }
 
         carMapper.updateEntityFromRequest(request, car);
+        if (statusChange) {
+            car.setStatus(request.getStatus());
+        }
         Car updated = carRepository.save(car);
+        if (statusChange) {
+            auditService.log(AuditCategory.CAR, id, "STATUS_CHANGE", AuditLevel.HIGH,
+                    resolveCurrentEmployee(), "From " + previousStatus + " to " + request.getStatus());
+        }
 
         log.info("Updated car ID: {}", id);
         auditService.log(AuditCategory.CAR, updated.getId(), "UPDATE", AuditLevel.REGULAR,
@@ -360,8 +379,8 @@ public class CarServiceImpl implements CarService {
         // Capture old status before mutation for audit detail
         CarStatus previousStatus = car.getStatus();
 
-        // Validate status transitions
-        validateStatusTransition(previousStatus, newStatus);
+        // RESERVED and SOLD only through the reservation and sale workflows
+        VehicleStatusRules.validateManualCarChange(previousStatus, newStatus);
 
         car.setStatus(newStatus);
         Car updated = carRepository.save(car);
@@ -414,27 +433,6 @@ public class CarServiceImpl implements CarService {
         }
         BigDecimal total = carRepository.calculateTotalInventoryValue();
         return total != null ? total : BigDecimal.ZERO;
-    }
-
-    private void validateStatusTransition(CarStatus currentStatus, CarStatus newStatus) {
-        if (currentStatus == CarStatus.SOLD) {
-            throw new BusinessException("Cannot change status of a sold car", "INVALID_STATUS_TRANSITION");
-        }
-
-        if (newStatus == CarStatus.SOLD) {
-            throw new BusinessException(
-                    "Status cannot be set to SOLD directly; create a sale transaction instead",
-                    "INVALID_STATUS_TRANSITION");
-        }
-
-        if (currentStatus == CarStatus.MAINTENANCE && newStatus == CarStatus.RESERVED) {
-            throw new BusinessException("Cannot reserve a car that is under maintenance",
-                    "INVALID_STATUS_TRANSITION");
-        }
-
-        if (currentStatus == CarStatus.RESERVED && newStatus == CarStatus.AVAILABLE) {
-            log.info("Reverting reservation status to available for car");
-        }
     }
 
     /** Returns the Employee proxy for the currently authenticated user, or null for system actions. */

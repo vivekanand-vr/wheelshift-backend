@@ -494,13 +494,60 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Rohan Kulkarni\",\n  \"email\": \"{{employeeIdEmail}}\",\n  \"password\": \"Welcome@2026\",\n  \"phone\": \"+91-98450-61616\",\n  \"position\": \"Senior Sales Executive\",\n  \"department\": \"Sales\",\n  \"joinDate\": \"{{today}}\",\n  \"status\": \"ACTIVE\"\n}",
+              "raw": "{\n  \"name\": \"Rohan Kulkarni\",\n  \"email\": \"{{employeeIdEmail}}\",\n  \"phone\": \"+91-98450-61616\",\n  \"position\": \"Senior Sales Executive\",\n  \"department\": \"Sales\",\n  \"joinDate\": \"{{today}}\",\n  \"status\": \"ACTIVE\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             }
+          }
+        },
+        {
+          "name": "Reset employee password (admin) — 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/employees/{{employeeId}}/password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "employees",
+                "{{employeeId}}",
+                "password"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"newPassword\": \"Welcome@2027\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Administrator reset (issue 017): sets a new password, revokes the employee's tokens, audit CRITICAL PASSWORD_RESET. PUT /employees/{id} no longer accepts a password (409 PASSWORD_NOT_EDITABLE)."
           }
         },
         {
@@ -1043,7 +1090,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Rohan Kulkarni\",\n  \"email\": \"takeover.{{uniq}}@wheelshift.com\",\n  \"password\": \"Welcome@2026\",\n  \"phone\": \"+91-98450-61616\",\n  \"position\": \"Sales Executive\",\n  \"department\": \"Sales\",\n  \"joinDate\": \"{{today}}\",\n  \"status\": \"ACTIVE\"\n}",
+              "raw": "{\n  \"name\": \"Rohan Kulkarni\",\n  \"email\": \"takeover.{{uniq}}@wheelshift.com\",\n  \"phone\": \"+91-98450-61616\",\n  \"position\": \"Sales Executive\",\n  \"department\": \"Sales\",\n  \"joinDate\": \"{{today}}\",\n  \"status\": \"ACTIVE\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1241,7 +1288,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Rohan Kulkarni\",\n  \"email\": \"rohan.{{uniq}}@wheelshift.com\",\n  \"password\": \"Welcome@2026\",\n  \"phone\": \"+91-98450-61616\",\n  \"position\": \"Sales Executive\",\n  \"department\": \"Sales\",\n  \"joinDate\": \"{{today}}\",\n  \"status\": \"ACTIVE\"\n}",
+              "raw": "{\n  \"name\": \"Rohan Kulkarni\",\n  \"email\": \"rohan.{{uniq}}@wheelshift.com\",\n  \"phone\": \"+91-98450-61616\",\n  \"position\": \"Sales Executive\",\n  \"department\": \"Sales\",\n  \"joinDate\": \"{{today}}\",\n  \"status\": \"ACTIVE\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1632,7 +1679,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Rohan Kulkarni\",\n  \"email\": \"{{employeeIdEmail}}\",\n  \"password\": \"Welcome@2026\",\n  \"phone\": \"+91-98450-61616\",\n  \"position\": \"Sales Executive\",\n  \"department\": \"Sales\",\n  \"joinDate\": \"{{today}}\",\n  \"status\": \"ACTIVE\"\n}",
+              "raw": "{\n  \"name\": \"Rohan Kulkarni\",\n  \"email\": \"{{employeeIdEmail}}\",\n  \"phone\": \"+91-98450-61616\",\n  \"position\": \"Sales Executive\",\n  \"department\": \"Sales\",\n  \"joinDate\": \"{{today}}\",\n  \"status\": \"ACTIVE\"\n}",
               "options": {
                 "raw": {
                   "language": "json"

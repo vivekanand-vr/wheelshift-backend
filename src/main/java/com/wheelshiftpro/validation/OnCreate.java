@@ -1,11 +1,17 @@
 package com.wheelshiftpro.validation;
 
+import jakarta.validation.groups.Default;
+
 /**
- * Validation group interface for CREATE operations.
- * Used to apply specific validations only during entity creation.
- * 
+ * Validation group for CREATE operations: {@code @Validated(OnCreate.class)} runs the create-only checks
+ * (e.g. {@code @NotNull(groups = OnCreate.class)} for required fields) <b>and</b> every constraint of the
+ * {@link Default} group (sizes, ranges, formats), because this group extends {@code Default}.
+ *
+ * <p>Updates validate with {@code @Valid} (the {@code Default} group only), so the create-only required-field
+ * checks do not apply to partial updates.
+ *
  * Example usage:
- * @NotNull(groups = OnCreate.class, message = "Field is required for creation")
+ * {@code @NotNull(groups = OnCreate.class, message = "Field is required for creation")}
  */
-public interface OnCreate {
+public interface OnCreate extends Default {
 }

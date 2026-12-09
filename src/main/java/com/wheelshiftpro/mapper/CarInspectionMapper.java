@@ -11,7 +11,7 @@ import java.util.List;
 /**
  * MapStruct mapper for CarInspection entity and DTOs.
  */
-@Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, imports = { FileUrlBuilder.class })
+@Mapper(uses = FileIdMappings.class, componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, imports = { FileUrlBuilder.class })
 public interface CarInspectionMapper {
 
     /**
@@ -44,6 +44,6 @@ public interface CarInspectionMapper {
     @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     @Mapping(target = "id", ignore = true)
     @Mapping(source = "carId", target = "car.id")
-    @Mapping(target = "inspectionImageIds", expression = "java(FileUrlBuilder.joinList(request.getInspectionImageIds()))")
+    @Mapping(target = "inspectionImageIds", source = "inspectionImageIds", qualifiedByName = "joinFileIds")
     void updateEntityFromRequest(CarInspectionRequest request, @MappingTarget CarInspection carInspection);
 }

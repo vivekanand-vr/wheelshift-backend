@@ -140,4 +140,11 @@ public interface EmployeeService {
      * @return the Employee entity, or empty if not found
      */
     Optional<Employee> findByEmail(String email);
+
+    /**
+     * Sets a new password for another employee (administrator reset). Revokes the employee's tokens and writes a
+     * CRITICAL {@code PASSWORD_RESET} audit entry. Employees change their own password with
+     * {@code PUT /auth/me/password} (409 {@code SELF_PASSWORD_RESET_FORBIDDEN} here).
+     */
+    void resetPassword(Long id, String newPassword);
 }

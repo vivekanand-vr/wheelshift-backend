@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
+import com.wheelshiftpro.validation.OnCreate;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
@@ -13,6 +14,10 @@ import java.time.LocalDate;
 
 /**
  * DTO for creating or updating an employee.
+ *
+ * <p>{@code password} is required on create only ({@link OnCreate}). The general update
+ * ({@code PUT /employees/{id}}) never changes the password or the status: those go through
+ * {@code PUT /employees/{id}/password} and {@code PUT /employees/{id}/status}, which apply their own checks and audit.
  */
 @Data
 @NoArgsConstructor
@@ -29,8 +34,8 @@ public class EmployeeRequest {
     @Size(max = 128, message = "Email must not exceed 128 characters")
     private String email;
 
-    @NotBlank(message = "Password is required")
-    @Size(min = 8, message = "Password must be at least 8 characters")
+    @NotBlank(groups = OnCreate.class, message = "Password is required")
+    @Size(min = 8, max = 128, message = "Password must be between 8 and 128 characters")
     private String password;
 
     @Size(max = 32, message = "Phone must not exceed 32 characters")

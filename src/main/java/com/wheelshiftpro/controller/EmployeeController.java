@@ -1,5 +1,8 @@
 package com.wheelshiftpro.controller;
 
+import org.springframework.validation.annotation.Validated;
+import com.wheelshiftpro.validation.OnCreate;
+import com.wheelshiftpro.dto.request.action.PasswordResetRequest;
 import com.wheelshiftpro.dto.request.action.StatusUpdateRequest;
 import com.wheelshiftpro.enums.rbac.RoleType;
 import com.wheelshiftpro.dto.response.EmployeeLookupResponse;
@@ -33,7 +36,7 @@ public class EmployeeController {
     @PreAuthorize("hasAuthority('" + Perm.EMPLOYEES_WRITE + "')")
     @Operation(summary = "Create a new employee", description = "Registers a new employee in the system")
     public ResponseEntity<ApiResponse<EmployeeResponse>> createEmployee(
-            @Valid @RequestBody EmployeeRequest request) {
+            @Validated(OnCreate.class) @RequestBody EmployeeRequest request) {
         EmployeeResponse response = employeeService.createEmployee(request);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success("Employee created successfully", response));
@@ -41,7 +44,9 @@ public class EmployeeController {
 
     @PutMapping("/{id}")
     @PreAuthorize("hasAuthority('" + Perm.EMPLOYEES_WRITE + "')")
-    @Operation(summary = "Update an employee", description = "Updates an existing employee by ID")
+    @Operation(summary = "Update an employee", description = "Updates an existing employee's profile by ID. "
+            + "The password and the status are not changed here: use PUT /{id}/password and PUT /{id}/status "
+            + "(409 PASSWORD_NOT_EDITABLE / STATUS_NOT_EDITABLE).")
     public ResponseEntity<ApiResponse<EmployeeResponse>> updateEmployee(
             @Parameter(description = "Employee ID") @PathVariable Long id,
             @Valid @RequestBody EmployeeRequest request) {
@@ -137,6 +142,18 @@ public class EmployeeController {
         EmployeeStatus newStatus = ActionParams.require(body, StatusUpdateRequest::getStatus, status, "status");
         employeeService.updateEmployeeStatus(id, newStatus);
         return ResponseEntity.ok(ApiResponse.<Void>success("Employee status updated successfully", null));
+    }
+
+    @PutMapping("/{id}/password")
+    @PreAuthorize("hasAuthority('" + Perm.EMPLOYEES_WRITE + "')")
+    @Operation(summary = "Reset an employee's password",
+            description = "Administrator reset: sets a new password and signs the employee out everywhere. "
+                    + "Audited CRITICAL. Your own password: PUT /auth/me/password.")
+    public ResponseEntity<ApiResponse<Void>> resetEmployeePassword(
+            @Parameter(description = "Employee ID") @PathVariable Long id,
+            @Valid @RequestBody PasswordResetRequest request) {
+        employeeService.resetPassword(id, request.getNewPassword());
+        return ResponseEntity.ok(ApiResponse.<Void>success("Password reset successfully", null));
     }
 
     @GetMapping("/{id}/performance")

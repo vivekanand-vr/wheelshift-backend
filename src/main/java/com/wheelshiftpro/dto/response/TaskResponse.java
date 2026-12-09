@@ -25,6 +25,8 @@ public class TaskResponse {
     private TaskStatus status;
     private Long assigneeId;
     private String assigneeName;
+    private Long createdById;
+    private String createdByName;
     private LocalDateTime dueDate;
     private TaskPriority priority;
     private List<String> tags;

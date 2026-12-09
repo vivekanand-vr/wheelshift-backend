@@ -208,22 +208,43 @@ class EmployeeServiceImplTest {
         }
 
         @Test
-        void passwordProvided_hashesAndSetsPasswordHash() {
-            EmployeeRequest request = requestWithPassword("a@a.com", "newPass");
+        @DisplayName("a password in the edit is refused (409 PASSWORD_NOT_EDITABLE); the hash is unchanged")
+        void passwordProvided_refused() {
+            EmployeeRequest request = requestWithPassword("a@a.com", "newPass1");
             Employee entity = employeeWithId(1L, "a@a.com");
+            entity.setPasswordHash("oldHash");
 
             when(employeeRepository.findById(1L)).thenReturn(Optional.of(entity));
             when(employeeRepository.existsByEmailAndIdNot("a@a.com", 1L)).thenReturn(false);
-            when(passwordEncoder.encode("newPass")).thenReturn("newHashed");
+
+            assertThatThrownBy(() -> employeeService.updateEmployee(1L, request))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo("PASSWORD_NOT_EDITABLE");
+            assertThat(entity.getPasswordHash()).isEqualTo("oldHash");
+            verify(passwordEncoder, never()).encode(any());
+            verify(employeeRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("a status change in the edit is refused (409 STATUS_NOT_EDITABLE); echoing the status is fine")
+        void statusChange_refused() {
+            Employee entity = employeeWithId(1L, "a@a.com");
+            entity.setStatus(EmployeeStatus.ACTIVE);
+            when(employeeRepository.findById(1L)).thenReturn(Optional.of(entity));
+            when(employeeRepository.existsByEmailAndIdNot("a@a.com", 1L)).thenReturn(false);
+
+            EmployeeRequest suspend = requestWithPassword("a@a.com", null);
+            suspend.setStatus(EmployeeStatus.SUSPENDED);
+            assertThatThrownBy(() -> employeeService.updateEmployee(1L, suspend))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting(e -> ((BusinessException) e).getErrorCode()).isEqualTo("STATUS_NOT_EDITABLE");
+            assertThat(entity.getStatus()).isEqualTo(EmployeeStatus.ACTIVE);
+
             when(employeeRepository.save(entity)).thenReturn(entity);
-            when(employeeMapper.toResponse(entity)).thenReturn(new EmployeeResponse());
-
-            employeeService.updateEmployee(1L, request);
-
-            verify(passwordEncoder).encode("newPass");
-            assertThat(entity.getPasswordHash()).isEqualTo("newHashed");
-            // an admin-set password ends the employee's existing sessions
-            assertThat(entity.getTokenVersion()).isEqualTo(1);
+            EmployeeRequest echo = requestWithPassword("a@a.com", null);
+            echo.setStatus(EmployeeStatus.ACTIVE);
+            employeeService.updateEmployee(1L, echo);
+            assertThat(entity.getTokenVersion()).isZero();
         }
 
         @Test
@@ -529,6 +550,45 @@ class EmployeeServiceImplTest {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
+    // resetPassword (admin reset, issue 017)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    @Nested
+    @DisplayName("resetPassword")
+    class ResetPassword {
+
+        @Test
+        @DisplayName("sets the new hash, revokes tokens and writes a CRITICAL PASSWORD_RESET audit")
+        void happyPath() {
+            setUpSecurityContextWithId(9L);
+            Employee entity = employeeWithId(1L, "a@a.com");
+            when(employeeRepository.findById(1L)).thenReturn(Optional.of(entity));
+            when(passwordEncoder.encode("brandNew1")).thenReturn("newHash");
+
+            employeeService.resetPassword(1L, "brandNew1");
+
+            assertThat(entity.getPasswordHash()).isEqualTo("newHash");
+            assertThat(entity.getTokenVersion()).isEqualTo(1);
+            verify(employeeRepository).save(entity);
+            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(1L), eq("PASSWORD_RESET"),
+                    eq(AuditLevel.CRITICAL), any(), anyString());
+        }
+
+        @Test
+        @DisplayName("an employee cannot reset their own password here (409 SELF_PASSWORD_RESET_FORBIDDEN)")
+        void self_refused() {
+            setUpSecurityContextWithId(1L);
+            when(employeeRepository.findById(1L)).thenReturn(Optional.of(employeeWithId(1L, "a@a.com")));
+
+            assertThatThrownBy(() -> employeeService.resetPassword(1L, "brandNew1"))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting(e -> ((BusinessException) e).getErrorCode())
+                    .isEqualTo("SELF_PASSWORD_RESET_FORBIDDEN");
+            verify(employeeRepository, never()).save(any());
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
     // SUPER_ADMIN accounts (escalation guard)
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -558,6 +618,7 @@ class EmployeeServiceImplTest {
 
             assertProtected(() -> employeeService.updateEmployee(1L, requestWithPassword("sa@x.com", "pwned")));
             assertProtected(() -> employeeService.updateEmployeeStatus(1L, EmployeeStatus.SUSPENDED));
+            assertProtected(() -> employeeService.resetPassword(1L, "pwned123"));
             assertProtected(() -> employeeService.deleteEmployee(1L));
             verify(employeeRepository, never()).save(any());
             verify(employeeRepository, never()).delete(any(Employee.class));
