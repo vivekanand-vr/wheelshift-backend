@@ -6,6 +6,7 @@ import com.wheelshiftpro.enums.notifications.NotificationEventType;
 import com.wheelshiftpro.enums.rbac.RoleType;
 import com.wheelshiftpro.repository.EmployeeRepository;
 import com.wheelshiftpro.repository.TaskRepository;
+import com.wheelshiftpro.service.notifications.ActiveRecipients;
 import com.wheelshiftpro.service.notifications.NotificationEventHelper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;

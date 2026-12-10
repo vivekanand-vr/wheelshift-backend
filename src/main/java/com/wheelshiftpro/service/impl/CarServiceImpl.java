@@ -240,51 +240,59 @@ public class CarServiceImpl implements CarService {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<CarResponse> searchCars(CarStatus status, Long locationId, String make,
+    public PageResponse<CarResponse> searchCars(String vin, CarStatus status, Long locationId, String make,
             String model, Integer minYear, Integer maxYear,
             BigDecimal minPrice, BigDecimal maxPrice,
             int page, int size) {
-        log.debug("Searching cars - status: {}, location: {}, make: {}, model: {}", status, locationId, make, model);
+        log.debug("Searching cars - vin: {}, status: {}, location: {}, make: {}, model: {}",
+                vin, status, locationId, make, model);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
 
+        // One specification for every caller; a location-scoped employee also gets their scope
+        Specification<Car> spec = searchSpec(vin, status, locationId, make, model, minYear, maxYear, minPrice, maxPrice);
         Optional<LocationScope> scope = dataScopeFilter.locationRestriction();
         if (scope.isPresent()) {
-            // Same filters as Car searchCars(...), plus the employee's location scope
-            Specification<Car> spec = ScopeSpecifications.<Car>locationScope(scope.get());
-            if (status != null) {
-                spec = spec.and((root, q, cb) -> cb.equal(root.get("status"), status));
-            }
-            if (locationId != null) {
-                spec = spec.and((root, q, cb) -> cb.equal(root.get("storageLocation").get("id"), locationId));
-            }
-            if (make != null) {
-                spec = spec.and((root, q, cb) -> cb.like(cb.lower(root.get("carModel").get("make")),
-                        "%" + make.toLowerCase() + "%"));
-            }
-            if (model != null) {
-                spec = spec.and((root, q, cb) -> cb.like(cb.lower(root.get("carModel").get("model")),
-                        "%" + model.toLowerCase() + "%"));
-            }
-            if (minYear != null) {
-                spec = spec.and((root, q, cb) -> cb.greaterThanOrEqualTo(root.get("year"), minYear));
-            }
-            if (maxYear != null) {
-                spec = spec.and((root, q, cb) -> cb.lessThanOrEqualTo(root.get("year"), maxYear));
-            }
-            if (minPrice != null) {
-                spec = spec.and((root, q, cb) -> cb.greaterThanOrEqualTo(root.get("sellingPrice"), minPrice));
-            }
-            if (maxPrice != null) {
-                spec = spec.and((root, q, cb) -> cb.lessThanOrEqualTo(root.get("sellingPrice"), maxPrice));
-            }
-            return buildPageResponse(carRepository.findAll(spec, pageable));
+            spec = spec.and(ScopeSpecifications.<Car>locationScope(scope.get()));
         }
+        return buildPageResponse(carRepository.findAll(spec, pageable));
+    }
 
-        Page<Car> carsPage = carRepository.searchCars(status, locationId, make, model, minYear, maxYear,
-                minPrice, maxPrice, pageable);
-
-        return buildPageResponse(carsPage);
+    /** Car search filters; text filters are case-insensitive partial matches. Null filters are ignored. */
+    static Specification<Car> searchSpec(String vin, CarStatus status, Long locationId, String make, String model,
+                                         Integer minYear, Integer maxYear, BigDecimal minPrice, BigDecimal maxPrice) {
+        Specification<Car> spec = (root, q, cb) -> cb.conjunction();
+        if (vin != null && !vin.isBlank()) {
+            String pattern = "%" + vin.trim().toLowerCase() + "%";
+            spec = spec.and((root, q, cb) -> cb.like(cb.lower(root.get("vinNumber")), pattern));
+        }
+        if (status != null) {
+            spec = spec.and((root, q, cb) -> cb.equal(root.get("status"), status));
+        }
+        if (locationId != null) {
+            spec = spec.and((root, q, cb) -> cb.equal(root.get("storageLocation").get("id"), locationId));
+        }
+        if (make != null && !make.isBlank()) {
+            spec = spec.and((root, q, cb) -> cb.like(cb.lower(root.get("carModel").get("make")),
+                    "%" + make.toLowerCase() + "%"));
+        }
+        if (model != null && !model.isBlank()) {
+            spec = spec.and((root, q, cb) -> cb.like(cb.lower(root.get("carModel").get("model")),
+                    "%" + model.toLowerCase() + "%"));
+        }
+        if (minYear != null) {
+            spec = spec.and((root, q, cb) -> cb.greaterThanOrEqualTo(root.get("year"), minYear));
+        }
+        if (maxYear != null) {
+            spec = spec.and((root, q, cb) -> cb.lessThanOrEqualTo(root.get("year"), maxYear));
+        }
+        if (minPrice != null) {
+            spec = spec.and((root, q, cb) -> cb.greaterThanOrEqualTo(root.get("sellingPrice"), minPrice));
+        }
+        if (maxPrice != null) {
+            spec = spec.and((root, q, cb) -> cb.lessThanOrEqualTo(root.get("sellingPrice"), maxPrice));
+        }
+        return spec;
     }
 
     @Override

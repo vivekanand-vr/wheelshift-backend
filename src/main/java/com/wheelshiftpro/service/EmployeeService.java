@@ -74,7 +74,7 @@ public interface EmployeeService {
      * @param size the page size
      * @return paginated search results
      */
-    PageResponse<EmployeeResponse> searchEmployees(String name, String role, EmployeeStatus status, int page, int size);
+    PageResponse<EmployeeResponse> searchEmployees(String name, com.wheelshiftpro.enums.rbac.RoleType role, EmployeeStatus status, int page, int size);
 
     /**
      * Retrieves employees by role.
@@ -84,7 +84,7 @@ public interface EmployeeService {
      * @param size the page size
      * @return paginated employees with the specified role
      */
-    PageResponse<EmployeeResponse> getEmployeesByRole(String role, int page, int size);
+    PageResponse<EmployeeResponse> getEmployeesByRole(com.wheelshiftpro.enums.rbac.RoleType role, int page, int size);
 
     /**
      * Retrieves active employees only.

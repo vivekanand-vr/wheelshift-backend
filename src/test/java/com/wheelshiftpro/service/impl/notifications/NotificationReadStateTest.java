@@ -70,7 +70,7 @@ class NotificationReadStateTest {
         NotificationService notificationService = mock(NotificationService.class);
         // repositories are not used by the widget; notificationService is the 10th constructor argument
         DashboardServiceImpl dashboard = new DashboardServiceImpl(
-                null, null, null, null, null, null, null, null, null, notificationService, null, null, null);
+                null, null, null, null, null, null, null, null, null, notificationService, null, null, null, null, null);
         when(notificationService.getUnreadCount(RecipientType.EMPLOYEE, 42L, NotificationChannel.IN_APP)).thenReturn(1L);
         NotificationJobResponse unread = NotificationJobResponse.builder().id(1L).sentAt(LocalDateTime.now())
                 .createdAt(LocalDateTime.now()).build();

@@ -17,8 +17,8 @@ import java.util.stream.Collectors;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Issue 017: the password is required when creating an employee ({@code @Validated(OnCreate.class)}) but not
- * when editing one ({@code @Valid}); an admin reset needs a password of 8–128 characters.
+ * Issue 017 / 025: the password is optional when creating an employee (without one they get an invitation) and
+ * never needed when editing; an admin reset needs a password of 8–128 characters.
  */
 @DisplayName("Employee request validation")
 class EmployeeRequestValidationTest {
@@ -46,9 +46,13 @@ class EmployeeRequestValidationTest {
     }
 
     @Test
-    @DisplayName("create: the password is required")
-    void create_requiresPassword() {
-        assertThat(invalidFields(validator.validate(profile(), OnCreate.class))).containsExactly("password");
+    @DisplayName("create: the password is optional (invitation), but a given one must be 8–128 characters")
+    void create_passwordOptional() {
+        assertThat(validator.validate(profile(), OnCreate.class)).isEmpty();
+
+        EmployeeRequest shortPassword = profile();
+        shortPassword.setPassword("short");
+        assertThat(invalidFields(validator.validate(shortPassword, OnCreate.class))).containsExactly("password");
 
         EmployeeRequest withPassword = profile();
         withPassword.setPassword("longEnough1");

@@ -120,7 +120,10 @@ public class SalesDashboardResponse {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class InventorySummary {
+        /** AVAILABLE cars and motorcycles. */
         private Long totalAvailable;
+        /** AVAILABLE vehicles per type: CAR, MOTORCYCLE. */
+        private Map<String, Long> byType;
         private Long newArrivals;
         private List<FeaturedCar> featured;
     }
@@ -133,6 +136,10 @@ public class SalesDashboardResponse {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class FeaturedCar {
+        /** CAR or MOTORCYCLE. */
+        private String vehicleType;
+        private Long vehicleId;
+        /** Set for cars only (kept for existing clients); use vehicleId. */
         private Long carId;
         private String vinNumber;
         private String make;

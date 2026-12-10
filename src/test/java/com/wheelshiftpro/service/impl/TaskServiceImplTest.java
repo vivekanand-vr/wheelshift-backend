@@ -339,7 +339,7 @@ class TaskServiceImplTest {
             taskService.updateTask(1L, request);
 
             assertThat(task.getStatus()).isEqualTo(TaskStatus.DONE);
-            verify(notificationEventHelper).notifyEmployee(eq(30L), eq(NotificationEventType.TASK_COMPLETED),
+            verify(notificationEventHelper).notifyAfterCommit(eq(30L), eq(NotificationEventType.TASK_COMPLETED),
                     eq("Task"), eq(1L), anyMap());
         }
 
@@ -565,13 +565,13 @@ class TaskServiceImplTest {
         void notifications() {
             authenticate(ASSIGNEE, Perm.TASKS_WRITE);
             expectAllowed(TaskStatus.IN_PROGRESS, TaskStatus.REVIEW);
-            verify(notificationEventHelper).notifyEmployee(eq(CREATOR), eq(NotificationEventType.TASK_IN_REVIEW),
+            verify(notificationEventHelper).notifyAfterCommit(eq(CREATOR), eq(NotificationEventType.TASK_IN_REVIEW),
                     eq("Task"), eq(1L), anyMap());
-            verify(notificationEventHelper, never()).notifyEmployee(eq(ASSIGNEE), any(), any(), any(), any());
+            verify(notificationEventHelper, never()).notifyAfterCommit(eq(ASSIGNEE), any(), any(), any(), any());
 
             authenticate(OTHER, Perm.TASKS_WRITE, Perm.TASKS_ASSIGN);
             expectAllowed(TaskStatus.REVIEW, TaskStatus.DONE);
-            verify(notificationEventHelper).notifyEmployee(eq(CREATOR), eq(NotificationEventType.TASK_COMPLETED),
+            verify(notificationEventHelper).notifyAfterCommit(eq(CREATOR), eq(NotificationEventType.TASK_COMPLETED),
                     eq("Task"), eq(1L), anyMap());
         }
     }
@@ -610,7 +610,7 @@ class TaskServiceImplTest {
 
             assertThat(task.getAssignee().getId()).isEqualTo(10L);
             verify(auditService).log(eq(AuditCategory.TASK), eq(1L), eq("ASSIGN"), eq(AuditLevel.REGULAR), any(), any());
-            verify(notificationEventHelper).notifyEmployee(eq(10L), eq(NotificationEventType.TASK_ASSIGNED),
+            verify(notificationEventHelper).notifyAfterCommit(eq(10L), eq(NotificationEventType.TASK_ASSIGNED),
                     eq("Task"), eq(1L), anyMap());
         }
 

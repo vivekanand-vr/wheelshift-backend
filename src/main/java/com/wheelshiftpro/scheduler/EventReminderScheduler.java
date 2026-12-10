@@ -6,6 +6,7 @@ import com.wheelshiftpro.enums.notifications.NotificationEventType;
 import com.wheelshiftpro.enums.rbac.RoleType;
 import com.wheelshiftpro.repository.EmployeeRepository;
 import com.wheelshiftpro.repository.EventRepository;
+import com.wheelshiftpro.service.notifications.ActiveRecipients;
 import com.wheelshiftpro.service.notifications.NotificationEventHelper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,10 +35,10 @@ import java.util.Map;
  *   <li><b>24 h reminder</b> — events starting in [now + 90 m, now + 25 h) without a 24 h mark.</li>
  * </ul>
  *
- * The {@code Event} entity does not carry a direct creator / linked-employee
- * relationship. Reminders are therefore broadcast to the ACTIVE employees with
- * STORE_MANAGER, ADMIN, and SUPER_ADMIN roles — the roles authorised to
- * create and manage events per BL 14.1.
+ * <b>Recipients:</b> the event's ACTIVE attendees ({@code event_attendees}, fetched with the event). An event
+ * without attendees falls back to the ACTIVE STORE_MANAGER, ADMIN and SUPER_ADMIN employees (the roles that
+ * create and manage events per BL 14.1), so it is never silently skipped. Inactive or suspended attendees are
+ * skipped.
  *
  * Protected by ShedLock so only one node fires the job in a clustered
  * deployment.
@@ -78,15 +79,24 @@ public class EventReminderScheduler {
             return;
         }
 
-        List<Employee> recipients = ActiveRecipients.withRoles(employeeRepository, RECIPIENT_ROLES);
-        if (recipients.isEmpty()) {
-            log.debug("No active management employees found — skipping event reminder notifications");
-            return;
-        }
-
-        log.info("Sending {} reminders for {} event(s) to {} employee(s)", windowLabel, events.size(), recipients.size());
+        log.info("Sending {} reminders for {} event(s)", windowLabel, events.size());
+        List<Employee> managers = null; // resolved only if an event has no attendees
 
         for (Event event : events) {
+            List<Employee> recipients;
+            if (event.getAttendees() != null && !event.getAttendees().isEmpty()) {
+                recipients = event.getAttendees().stream().filter(ActiveRecipients::isActive).toList();
+            } else {
+                if (managers == null) {
+                    managers = ActiveRecipients.withRoles(employeeRepository, RECIPIENT_ROLES);
+                }
+                recipients = managers;
+            }
+            if (recipients.isEmpty()) {
+                log.debug("Event {} has no active recipients — reminder not sent", event.getId());
+                continue;
+            }
+
             Map<String, Object> payload = Map.of(
                     "eventId", event.getId(),
                     "eventTitle", event.getTitle() != null ? event.getTitle() : event.getName() != null ? event.getName() : "",

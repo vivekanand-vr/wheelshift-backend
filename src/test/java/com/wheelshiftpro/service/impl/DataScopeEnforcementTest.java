@@ -104,16 +104,15 @@ class DataScopeEnforcementTest {
         }
 
         @Test
-        @DisplayName("restricted search uses a specification; unrestricted keeps the JPQL search")
+        @DisplayName("restricted search uses a specification (with the location scope)")
         @SuppressWarnings("unchecked")
         void searchRestrictedAndNot() {
             when(dataScopeFilter.locationRestriction()).thenReturn(Optional.of(SCOPE_3));
             when(carRepository.findAll(any(Specification.class), any(Pageable.class))).thenReturn(Page.empty());
 
-            service.searchCars(CarStatus.AVAILABLE, null, "Toyota", null, 2018, null, null, null, 0, 20);
+            service.searchCars(null, CarStatus.AVAILABLE, null, "Toyota", null, 2018, null, null, null, 0, 20);
 
             verify(carRepository).findAll(any(Specification.class), any(Pageable.class));
-            verify(carRepository, never()).searchCars(any(), any(), any(), any(), any(), any(), any(), any(), any());
         }
 
         @Test

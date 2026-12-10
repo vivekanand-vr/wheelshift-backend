@@ -171,8 +171,11 @@ class NotificationServiceImplTest {
             NotificationPreference digest = NotificationPreference.builder()
                     .enabled(true).frequency(com.wheelshiftpro.enums.notifications.NotificationFrequency.DIGEST)
                     .build();
-            when(preferenceRepository.findByPrincipalTypeAndPrincipalIdAndEventTypeAndChannel(
-                    any(), any(), any(), any())).thenReturn(Optional.of(digest));
+            lenient().when(preferenceRepository.findByPrincipalTypeAndPrincipalIdAndEventTypeAndChannel(
+                    any(), any(), any(), any())).thenReturn(Optional.empty());
+            lenient().when(preferenceRepository.findByPrincipalTypeAndPrincipalIdAndEventTypeAndChannel(
+                    any(), any(), any(), eq(com.wheelshiftpro.enums.notifications.NotificationChannel.IN_APP)))
+                    .thenReturn(Optional.of(digest));
             when(jobRepository.existsByDedupKey(any())).thenReturn(false);
             ArgumentCaptor<NotificationJob> saved = ArgumentCaptor.forClass(NotificationJob.class);
 
@@ -182,6 +185,32 @@ class NotificationServiceImplTest {
             assertThat(saved.getValue().getStatus()).isEqualTo(NotificationStatus.SCHEDULED);
             assertThat(saved.getValue().getScheduledFor()).isNotNull();
             verify(kafkaProducer, never()).publishJob(any());
+        }
+
+        @Test
+        @DisplayName("an EMAIL job is created only when the recipient enabled EMAIL (issue 025)")
+        void emailOptIn() {
+            CreateNotificationEventRequest request = CreateNotificationEventRequest.builder()
+                    .eventType(NotificationEventType.INQUIRY_ASSIGNED).entityType("Inquiry").entityId(1L)
+                    .payload(Map.of("recipientId", "42", "recipientType", "EMPLOYEE"))
+                    .severity(NotificationSeverity.INFO).occurredAt(LocalDateTime.now()).build();
+            when(eventRepository.save(any(NotificationEvent.class))).thenReturn(buildEvent(1L));
+            when(jobRepository.existsByDedupKey(any())).thenReturn(false);
+            NotificationPreference emailOn = NotificationPreference.builder().enabled(true).build();
+            lenient().when(preferenceRepository.findByPrincipalTypeAndPrincipalIdAndEventTypeAndChannel(
+                    any(), any(), any(), any())).thenReturn(Optional.empty());
+            lenient().when(preferenceRepository.findByPrincipalTypeAndPrincipalIdAndEventTypeAndChannel(any(), any(),
+                    eq(NotificationEventType.ALL), eq(com.wheelshiftpro.enums.notifications.NotificationChannel.EMAIL)))
+                    .thenReturn(Optional.of(emailOn));
+            ArgumentCaptor<NotificationJob> saved = ArgumentCaptor.forClass(NotificationJob.class);
+
+            notificationService.createNotificationEvent(request);
+
+            verify(jobRepository, times(2)).save(saved.capture());
+            assertThat(saved.getAllValues()).extracting(NotificationJob::getChannel).containsExactly(
+                    com.wheelshiftpro.enums.notifications.NotificationChannel.IN_APP,
+                    com.wheelshiftpro.enums.notifications.NotificationChannel.EMAIL);
+            verify(kafkaProducer, times(2)).publishJob(any(NotificationJob.class));
         }
 
         @Test
@@ -348,6 +377,8 @@ class NotificationServiceImplTest {
             verify(jobRepository).save(any(NotificationJob.class));
             verify(auditService).log(eq(AuditCategory.SYSTEM), eq(20L),
                     eq("CREATE_NOTIFICATION_JOB"), eq(AuditLevel.REGULAR), any(), any());
+            // issue 025: an admin-created job is delivered too (it used to be stored and never sent)
+            verify(kafkaProducer).publishJob(saved);
         }
 
         @Test

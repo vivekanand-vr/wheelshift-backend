@@ -128,9 +128,13 @@ public class NotificationServiceImpl implements NotificationService {
                 Long recipientId = Long.parseLong(recipientIdObj.toString());
                 RecipientType recipientType = RecipientType.valueOf(recipientTypeObj.toString());
                 
-                // Create IN_APP notification job with preference checks
-                return createJobForRecipient(event, recipientType, recipientId, NotificationChannel.IN_APP)
-                        .map(List::of).orElse(List.of());
+                // IN_APP job with preference checks; an EMAIL job too when the recipient opted in to EMAIL
+                List<NotificationJob> jobs = new java.util.ArrayList<>();
+                createJobForRecipient(event, recipientType, recipientId, NotificationChannel.IN_APP).ifPresent(jobs::add);
+                if (emailEnabled(event, recipientType, recipientId)) {
+                    createJobForRecipient(event, recipientType, recipientId, NotificationChannel.EMAIL).ifPresent(jobs::add);
+                }
+                return jobs;
             } catch (Exception e) {
                 log.warn("Failed to parse recipient info from event payload: {}", e.getMessage());
             }
@@ -138,6 +142,23 @@ public class NotificationServiceImpl implements NotificationService {
         return List.of();
     }
     
+    /**
+     * EMAIL is off by default (issue 025): an EMAIL job is created only when the recipient has an enabled EMAIL
+     * preference for this event type, or for ALL. Roles have no address and never get email.
+     */
+    private boolean emailEnabled(NotificationEvent event, RecipientType recipientType, Long recipientId) {
+        if (recipientType == RecipientType.ROLE) {
+            return false;
+        }
+        return preferenceRepository.findByPrincipalTypeAndPrincipalIdAndEventTypeAndChannel(
+                        toPrincipalType(recipientType), recipientId, event.getEventType(), NotificationChannel.EMAIL)
+                .or(() -> preferenceRepository.findByPrincipalTypeAndPrincipalIdAndEventTypeAndChannel(
+                        toPrincipalType(recipientType), recipientId,
+                        com.wheelshiftpro.enums.notifications.NotificationEventType.ALL, NotificationChannel.EMAIL))
+                .map(p -> Boolean.TRUE.equals(p.getEnabled()))
+                .orElse(false);
+    }
+
     private Optional<NotificationJob> createJobForRecipient(NotificationEvent event, RecipientType recipientType,
                                       Long recipientId, NotificationChannel channel) {
         // 1. CHECK OPT-OUT & FETCH PREFERENCE
@@ -286,6 +307,11 @@ public class NotificationServiceImpl implements NotificationService {
                 .build();
 
         job = jobRepository.save(job);
+        // Deliver it like any generated job (previously admin-created jobs were stored and never sent)
+        if (job.getStatus() == NotificationStatus.PENDING
+                && (job.getScheduledFor() == null || !job.getScheduledFor().isAfter(LocalDateTime.now()))) {
+            publishAfterCommit(List.of(job));
+        }
 
         auditService.log(AuditCategory.SYSTEM, job.getId(), "CREATE_NOTIFICATION_JOB",
                 AuditLevel.REGULAR, resolveCurrentEmployee(), "dedupKey: " + dedupKey);

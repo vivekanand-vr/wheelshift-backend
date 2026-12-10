@@ -544,4 +544,62 @@ class CarServiceImplTest {
             verify(carRepository, never()).save(any());
         }
     }
+
+    // ── search (issue 022) ───────────────────────────────────────────────────
+
+    @Nested
+    @DisplayName("searchCars - VIN filter")
+    class SearchCars {
+
+        @SuppressWarnings("unchecked")
+        private org.springframework.data.jpa.domain.Specification<Car> capturedSpec() {
+            ArgumentCaptor<org.springframework.data.jpa.domain.Specification<Car>> captor =
+                    ArgumentCaptor.forClass(org.springframework.data.jpa.domain.Specification.class);
+            verify(carRepository).findAll(captor.capture(), any(org.springframework.data.domain.Pageable.class));
+            return captor.getValue();
+        }
+
+        @org.junit.jupiter.api.BeforeEach
+        void emptyPage() {
+            when(carRepository.findAll(any(org.springframework.data.jpa.domain.Specification.class),
+                    any(org.springframework.data.domain.Pageable.class)))
+                    .thenReturn(org.springframework.data.domain.Page.empty());
+        }
+
+        @Test
+        @DisplayName("unscoped: vin is a case-insensitive partial match, combined with the other filters")
+        void unscoped() {
+            when(dataScopeFilter.locationRestriction()).thenReturn(Optional.empty());
+
+            carService.searchCars("AbC12", CarStatus.AVAILABLE, null, "Toyota", null, null, null, null, null, 0, 20);
+
+            var probe = com.wheelshiftpro.testsupport.SpecProbe.run(capturedSpec(), Car.class);
+            assertThat(probe.paths).contains("vinNumber", "status", "carModel.make");
+            assertThat(probe.likePatterns).contains("%abc12%", "%toyota%");
+        }
+
+        @Test
+        @DisplayName("scoped: the vin filter is kept and the location scope is added")
+        void scoped() {
+            when(dataScopeFilter.locationRestriction()).thenReturn(Optional.of(
+                    new com.wheelshiftpro.service.rbac.LocationScope(java.util.Set.of(3L), java.util.Set.of())));
+
+            carService.searchCars("XYZ", null, null, null, null, null, null, null, null, 0, 20);
+
+            var probe = com.wheelshiftpro.testsupport.SpecProbe.run(capturedSpec(), Car.class);
+            assertThat(probe.paths).contains("vinNumber", "storageLocation");
+            assertThat(probe.likePatterns).containsExactly("%xyz%");
+        }
+
+        @Test
+        @DisplayName("a blank vin is ignored")
+        void blankVin() {
+            when(dataScopeFilter.locationRestriction()).thenReturn(Optional.empty());
+
+            carService.searchCars("  ", null, null, null, null, null, null, null, null, 0, 20);
+
+            assertThat(com.wheelshiftpro.testsupport.SpecProbe.run(capturedSpec(), Car.class).paths)
+                    .doesNotContain("vinNumber");
+        }
+    }
 }

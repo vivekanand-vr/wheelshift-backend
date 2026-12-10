@@ -31,18 +31,6 @@ public interface EventRepository extends JpaRepository<Event, Long>, JpaSpecific
      */
     Page<Event> findByCarId(Long carId, Pageable pageable);
 
-    /**
-     * Find events within date range.
-     */
-    @Query("SELECT e FROM Event e WHERE e.startTime BETWEEN :startTime AND :endTime ORDER BY e.startTime")
-    List<Event> findEventsBetween(@Param("startTime") LocalDateTime startTime, 
-                                   @Param("endTime") LocalDateTime endTime);
-
-    /**
-     * Find upcoming events.
-     */
-    @Query("SELECT e FROM Event e WHERE e.startTime >= :currentTime ORDER BY e.startTime")
-    List<Event> findUpcomingEvents(@Param("currentTime") LocalDateTime currentTime, Pageable pageable);
 
     /**
      * Find events by type within date range.
@@ -72,12 +60,12 @@ public interface EventRepository extends JpaRepository<Event, Long>, JpaSpecific
     // ── Reminders (EventReminderScheduler) ──────────────────────────────────────
 
     /** Events starting in {@code [from, to)} whose 24 h reminder has not gone out. */
-    @Query("SELECT e FROM Event e WHERE e.startTime >= :from AND e.startTime < :to "
+    @Query("SELECT DISTINCT e FROM Event e LEFT JOIN FETCH e.attendees WHERE e.startTime >= :from AND e.startTime < :to "
             + "AND e.reminder24hSentAt IS NULL ORDER BY e.startTime")
     List<Event> findEventsDueFor24hReminder(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 
     /** Events starting in {@code [from, to)} whose 1 h reminder has not gone out. */
-    @Query("SELECT e FROM Event e WHERE e.startTime >= :from AND e.startTime < :to "
+    @Query("SELECT DISTINCT e FROM Event e LEFT JOIN FETCH e.attendees WHERE e.startTime >= :from AND e.startTime < :to "
             + "AND e.reminder1hSentAt IS NULL ORDER BY e.startTime")
     List<Event> findEventsDueFor1hReminder(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 

@@ -318,4 +318,66 @@ class EventReminderSchedulerTest {
                     .notifyEmployeeInNewTransaction(anyLong(), any(), any(), anyLong(), any());
         }
     }
+
+    @Nested
+    @DisplayName("recipients are the event's attendees (issue 029)")
+    class Attendees {
+
+        @Test
+        @DisplayName("active attendees are notified; managers who are not attendees are not; inactive attendees skipped")
+        void attendeesOnly() {
+            Employee active = buildEmployee(1L);
+            Employee suspended = buildEmployee(2L);
+            suspended.setStatus(EmployeeStatus.SUSPENDED);
+            Event event = buildEvent(9L, "Handover", LocalDateTime.now().plusHours(24));
+            event.setAttendees(new java.util.HashSet<>(List.of(active, suspended)));
+            when(eventRepository.findEventsDueFor1hReminder(any(), any())).thenReturn(Collections.emptyList());
+            when(eventRepository.findEventsDueFor24hReminder(any(), any())).thenReturn(List.of(event));
+
+            scheduler.sendEventReminders();
+
+            verify(notificationEventHelper).notifyEmployeeInNewTransaction(
+                    eq(1L), eq(NotificationEventType.EVENT_REMINDER), eq("EVENT"), eq(9L), any());
+            verify(notificationEventHelper, never()).notifyEmployeeInNewTransaction(
+                    eq(2L), any(), any(), anyLong(), any());
+            // managers are never looked up for an event with attendees
+            verify(employeeRepository, never()).findByRoles_NameAndStatus(any(), any());
+            verify(eventRepository).markReminder24hSent(eq(9L), any());
+        }
+
+        @Test
+        @DisplayName("an event without attendees falls back to the active managers")
+        void noAttendees_managers() {
+            Event event = buildEvent(10L, "Open day", LocalDateTime.now().plusHours(24));
+            when(eventRepository.findEventsDueFor1hReminder(any(), any())).thenReturn(Collections.emptyList());
+            when(eventRepository.findEventsDueFor24hReminder(any(), any())).thenReturn(List.of(event));
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.STORE_MANAGER, EmployeeStatus.ACTIVE))
+                    .thenReturn(List.of(buildEmployee(30L)));
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.ADMIN, EmployeeStatus.ACTIVE))
+                    .thenReturn(Collections.emptyList());
+            when(employeeRepository.findByRoles_NameAndStatus(RoleType.SUPER_ADMIN, EmployeeStatus.ACTIVE))
+                    .thenReturn(Collections.emptyList());
+
+            scheduler.sendEventReminders();
+
+            verify(notificationEventHelper).notifyEmployeeInNewTransaction(
+                    eq(30L), eq(NotificationEventType.EVENT_REMINDER), eq("EVENT"), eq(10L), any());
+        }
+
+        @Test
+        @DisplayName("an event whose attendees are all inactive sends nothing and stays unmarked")
+        void allInactive() {
+            Employee inactive = buildEmployee(3L);
+            inactive.setStatus(EmployeeStatus.INACTIVE);
+            Event event = buildEvent(11L, "Review", LocalDateTime.now().plusMinutes(40));
+            event.setAttendees(new java.util.HashSet<>(List.of(inactive)));
+            when(eventRepository.findEventsDueFor1hReminder(any(), any())).thenReturn(List.of(event));
+            when(eventRepository.findEventsDueFor24hReminder(any(), any())).thenReturn(Collections.emptyList());
+
+            scheduler.sendEventReminders();
+
+            verify(notificationEventHelper, never()).notifyEmployeeInNewTransaction(anyLong(), any(), any(), anyLong(), any());
+            verify(eventRepository, never()).markReminder1hSent(any(), any());
+        }
+    }
 }

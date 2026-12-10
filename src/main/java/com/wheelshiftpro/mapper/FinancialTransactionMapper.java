@@ -30,6 +30,7 @@ public interface FinancialTransactionMapper {
      * Converts FinancialTransactionRequest DTO to FinancialTransaction entity.
      */
     @Mapping(target = "id", ignore = true)
+    @Mapping(target = "sale", ignore = true)
     @Mapping(source = "carId", target = "car.id")
     @Mapping(source = "motorcycleId", target = "motorcycle.id")
     @Mapping(target = "transactionFileIds", expression = "java(FileUrlBuilder.joinList(request.getTransactionFileIds()))")
@@ -46,6 +47,7 @@ public interface FinancialTransactionMapper {
      */
     @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     @Mapping(target = "id", ignore = true)
+    @Mapping(target = "sale", ignore = true)
     @Mapping(source = "carId", target = "car.id")
     @Mapping(source = "motorcycleId", target = "motorcycle.id")
     @Mapping(target = "transactionFileIds", source = "transactionFileIds", qualifiedByName = "joinFileIds")

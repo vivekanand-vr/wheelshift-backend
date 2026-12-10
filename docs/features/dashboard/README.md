@@ -133,8 +133,9 @@ Every figure is computed from data. Fields that have no data source yet are **`n
 | Sales | `performance.monthlyTarget`, `performance.targetProgress` | From `dashboard.sales.monthly-target` (`DASHBOARD_SALES_MONTHLY_TARGET`); `null` when not configured |
 | Sales | `personalStats.activeReservations` | Live: active (`PENDING`/`CONFIRMED`) reservations of the employee's clients (clients with an inquiry assigned to them) |
 | Inspector | `inspectionQueue.*` (`pendingInspections`, `scheduledToday`, `scheduledThisWeek`, `overdue`) | `null`: inspections are not scheduled in the system |
-| Inspector | `personalStats.*` | `null`: car inspections do not record the inspector, so there are no per-inspector figures |
-| Inspector | `vehicleStatus.needingInspection`, `locationSummary[].pendingInspections` | `null` (no definition of "needs inspection" yet) |
+| Inspector | `personalStats.completedThisMonth`, `totalCompleted`, `passRate`, `avgRepairCost` | Live: the employee's car and motorcycle inspections (both record the inspector since V38); `avgInspectionTime` is `null` (duration not recorded) |
+| Inspector | `vehicleStatus.needingInspection` | Live: unsold cars with no inspection in the last 365 days (same rule as `/car-inspections/requiring-inspection`) |
+| Inspector | `locationSummary[].pendingInspections` | `null`: inspections are not scheduled per location |
 | Finance | `transactions.pendingCount`, `transactions.pendingAmount` | `null`: ledger rows have no status |
 | Finance | `profitability.avgMargin` | Live: average margin of sales whose vehicle purchase price is known; `null` without such sales |
 | Finance | `profitability.bestPerformingCategory` | Live: car body type with the highest total profit; `null` without car sales |
@@ -143,8 +144,27 @@ Every figure is computed from data. Fields that have no data source yet are **`n
 | Store manager | `locationOverview.managedLocations` | Live: locations in the employee's data scope (locations are not assigned to managers) |
 | Store manager | `movements.todayMovements`, `thisWeekMovements`, `recentMovements` | Live: car and motorcycle movements (last 30 days for the list; each item has `vehicleType` and `vehicleId`; `carId` only for cars) |
 | Store manager | `movements.pendingTransfers` | `null`: moves are immediate |
-| Store manager | `maintenanceStatus.byLocation` | Live: cars in maintenance per location name (`Unassigned` without a location) |
+| Store manager | `maintenanceStatus.byLocation` | Live: cars and motorcycles in maintenance per location name (`Unassigned` without a location) |
 | Store manager | `maintenanceStatus.avgMaintenanceTime`, `performance.*` | `null`: maintenance duration and turnover history are not recorded |
+
+## Cars and motorcycles
+
+The inventory and inspection widgets cover both vehicle types. Existing car fields keep their meaning; motorcycle
+figures and per-type breakdowns sit next to them (additive, no field was renamed):
+
+| Dashboard | Field | Contents |
+|-----------|-------|----------|
+| Admin | `overview.totalCars`, `availableCars`, `reservedCars` | cars only (unchanged) |
+| Admin | `overview.totalMotorcycles`, `availableMotorcycles`, `reservedMotorcycles` | motorcycles |
+| Admin | `overview.totalVehicles`, `availableVehicles`, `reservedVehicles` | cars + motorcycles |
+| Admin | `inventoryHealth.byStatus` / `motorcyclesByStatus` | cars by status / motorcycles by status |
+| Admin, Store manager | `inventoryHealth.byType`, `vehicleDistribution.byType` | vehicles in stock per type (`CAR`, `MOTORCYCLE`; motorcycles exclude `SOLD` and `EXPORTED`) |
+| Admin | `inventoryHealth.totalValue`, `avgAge`, `agingInventory` | both types; aging items carry `vehicleType` and `vehicleId` (`carId` only for cars) |
+| Sales | `inventory.totalAvailable`, `byType`, `newArrivals`, `featured` | both types; featured items carry `vehicleType` and `vehicleId` |
+| Store manager | `vehicleDistribution.byStatus` / `motorcyclesByStatus` | cars / motorcycles by status |
+| Inspector, Store manager | `vehicleStatus.failedInspections`, `inMaintenance`, `maintenanceStatus.vehiclesInMaintenance` | both types |
+
+All motorcycle figures follow the employee's location scope, like the car figures.
 
 ## Data Scopes
 

@@ -79,6 +79,10 @@ public class Reservation extends BaseEntity {
     @Column(name = "notes", columnDefinition = "TEXT")
     private String notes;
 
+    /** When the "expires within 24 h" reminder went out (V39); cleared when the expiry date changes. */
+    @Column(name = "expiry_reminder_sent_at")
+    private LocalDateTime expiryReminderSentAt;
+
     @Column(name = "reservation_document_ids", columnDefinition = "TEXT")
     private String reservationDocumentIds;
 

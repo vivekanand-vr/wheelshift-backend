@@ -64,6 +64,11 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long>,
     @Query("SELECT r FROM Reservation r WHERE r.expiryDate < :currentTime AND r.status IN ('PENDING', 'CONFIRMED')")
     List<Reservation> findExpiredReservations(@Param("currentTime") LocalDateTime currentTime);
 
+    /** Active reservations expiring in {@code (from, to]} whose expiry reminder has not gone out. */
+    @Query("SELECT r FROM Reservation r WHERE r.expiryDate > :from AND r.expiryDate <= :to "
+            + "AND r.status IN ('PENDING', 'CONFIRMED') AND r.expiryReminderSentAt IS NULL")
+    List<Reservation> findDueForExpiryReminder(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+
     /**
      * Find reservations expiring soon (for notifications).
      */

@@ -94,8 +94,8 @@ This document defines all business rules, workflows, side effects, validations, 
 1. ✅ Car record is persisted with status `AVAILABLE` by default
 2. ✅ **Storage Location Count** — `storageLocation.currentCarCount` is incremented by 1
 3. ⚠️ **Purchase Financial Transaction** — A `FinancialTransaction` of type `PURCHASE` should be automatically created with `amount = purchasePrice`, linked to the new car
-4. 🔔 **Notify Store Manager** — Notification event `VEHICLE_ADDED` should be dispatched to all employees with the `SM` role at the target storage location
-5. 🔔 **Notify Admin** — `VEHICLE_ADDED` notification should be sent to `AD` roles for visibility
+4. 🔔 **Notify Store Manager** — Notification event `VEHICLE_ADDED` should be dispatched to all employees with the `SM` role at the target storage location — ❌ *not implemented yet*
+5. 🔔 **Notify Admin** — `VEHICLE_ADDED` notification should be sent to `AD` roles for visibility — ❌ *not implemented yet*
 6. 📝 **Audit Log** — Entry: `{actorId} created car {carId} (VIN: {vin}) and assigned to location {locationId}`
 7. ⚠️ **Cache Invalidation** — Clear inventory cache keys for cars and the affected storage location
 
@@ -197,7 +197,7 @@ Car statuses are `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE` (there is no `UN
 2. ✅ **Old Location** — `oldLocation.currentCarCount` is decremented by 1
 3. ✅ **New Location** — `newLocation.currentCarCount` is incremented by 1
 4. ✅ **Movement Record** — A `CarMovement` record is created with `fromLocation`, `toLocation`, `movedAt`, and `movedByEmployeeId`
-5. 🔔 **Notify Store Manager** of both old and new locations
+5. 🔔 **Notify Store Manager** of both old and new locations — ❌ *not implemented yet*
 6. 📝 **Audit Log** — Entry: `{actorId} moved car {carId} from location {fromId} to location {toId}`
 7. ⚠️ **Cache Invalidation** — Clear car cache and both affected location caches
 
@@ -281,8 +281,8 @@ All business logic mirrors the car section (1.1–1.5) with the following differ
 1. ✅ Inspection record is persisted
 2. ⚠️ **Vehicle Status Update** — If the inspection fails, the vehicle should be moved to `MAINTENANCE` (motorcycles may use `INSPECTION_PENDING` / `DAMAGED`); if it passes, optionally revert to `AVAILABLE`. *Not implemented: the inspection services currently do not change vehicle status.*
 3. ⚠️ **Repair Task Creation** — If `requiresRepair = true`, automatically create a `Task` with title `"Repair required for {vehicle}"`, priority `HIGH`, and assign it to the inspector or store manager
-4. 🔔 **Notify Store Manager** with inspection result (pass/fail, estimated repair cost)
-5. 🔔 **Notify Admin** if inspection fails or accident history is recorded
+4. 🔔 **Notify Store Manager** with inspection result (pass/fail, estimated repair cost) — ✅ *implemented for failed inspections only* (`INSPECTION_FAILED` to the active store managers)
+5. 🔔 **Notify Admin** if inspection fails or accident history is recorded — ❌ *not implemented yet* (store managers are notified)
 6. 📝 **Audit Log** — Entry: `{inspectorId} completed inspection {inspectionId} for vehicle {vehicleId} — Result: {pass/fail}`
 7. ⚠️ **Cache Invalidation** — Clear vehicle detail cache
 
@@ -361,7 +361,7 @@ Movement records are automatically created by the **Move Car** (`BL 1.5`) and **
 
 **Side Effects:**
 1. ✅ Location record is updated
-2. 🔔 **Notify Store Manager** if capacity is being reduced (warn about tight space)
+2. 🔔 **Notify Store Manager** if capacity is being reduced (warn about tight space) — ❌ *not implemented yet*
 3. 📝 **Audit Log**
 
 ---
@@ -379,8 +379,8 @@ Movement records are automatically created by the **Move Car** (`BL 1.5`) and **
 ### 6.4 Capacity Threshold Alerts
 
 **Business Rule (automated):**
-- 🔔 **At 80% capacity** — Send a notification to `SM` and `AD` that the location is nearing full
-- 🔔 **At 100% capacity** — Send a notification to `SM` and `AD` that the location is full and no new vehicles can be assigned
+- 🔔 **At 80% capacity** — Send a notification to `SM` and `AD` that the location is nearing full — ✅ *implemented* (`StorageLocationCapacityScheduler`, once per threshold crossing)
+- 🔔 **At 100% capacity** — Send a notification to `SM` and `AD` that the location is full and no new vehicles can be assigned — ✅ *implemented* (`StorageLocationCapacityScheduler`, once per threshold crossing)
 
 These alerts trigger whenever `currentCarCount` or `currentMotorcycleCount` is updated.
 
@@ -475,7 +475,7 @@ These alerts trigger whenever `currentCarCount` or `currentMotorcycleCount` is u
 
 **Side Effects:**
 1. ✅ `EmployeeRole` join entries are created
-2. 🔔 **Notify Employee** — Notify the employee that their roles have been updated
+2. 🔔 **Notify Employee** — Notify the employee that their roles have been updated — ❌ *not implemented yet*
 3. 📝 **Audit Log** — Entry: `{actorId} assigned roles {roleNames} to employee {employeeId}`
 
 ---
@@ -495,7 +495,7 @@ These alerts trigger whenever `currentCarCount` or `currentMotorcycleCount` is u
 **Side Effects:**
 1. ✅ Employee status is updated
 2. ⚠️ **SUSPENDED** — Revoke all active sessions / invalidate JWT tokens for that employee. *Known gap: the JWT filter does not re-check employee status, so a deactivated or suspended employee keeps API access until their token expires (24 h). New logins are refused with `403 ACCOUNT_INACTIVE`, and SSE stream tickets are refused for inactive employees.*
-3. 🔔 **Notify Employee** — Notify about status change
+3. 🔔 **Notify Employee** — Notify about status change — ❌ *not implemented yet*
 4. 📝 **Audit Log**
 
 ---
@@ -535,8 +535,8 @@ Sections 9–11 form the sales pipeline: an inquiry (lead) is converted into a r
 
 **Side Effects:**
 1. ✅ Inquiry record is persisted
-2. 🔔 **Notify Assigned Employee** — If `assignedEmployeeId` is set, notify that employee that a new inquiry has been assigned to them
-3. 🔔 **Notify Sales Team** — Send a `INQUIRY_RECEIVED` notification to all employees with the `SL` role (if no specific assignment)
+2. 🔔 **Notify Assigned Employee** — If `assignedEmployeeId` is set, notify that employee that a new inquiry has been assigned to them — ✅ *implemented* (`INQUIRY_ASSIGNED`)
+3. 🔔 **Notify Sales Team** — Send a `INQUIRY_RECEIVED` notification to all employees with the `SL` role (if no specific assignment) — ❌ *not implemented yet*
 4. 📝 **Audit Log** — Entry: `{actorId} created inquiry {inquiryId} for client {clientId}`
 
 ---
@@ -549,8 +549,8 @@ Sections 9–11 form the sales pipeline: an inquiry (lead) is converted into a r
 
 **Side Effects:**
 1. ✅ `inquiry.assignedEmployeeId` is updated
-2. 🔔 **Notify Newly Assigned Employee** — `INQUIRY_ASSIGNED` notification
-3. 🔔 **Notify Previously Assigned Employee** if the inquiry is being reassigned
+2. 🔔 **Notify Newly Assigned Employee** — `INQUIRY_ASSIGNED` notification — ✅ *implemented*
+3. 🔔 **Notify Previously Assigned Employee** if the inquiry is being reassigned — ❌ *not implemented yet*
 4. 📝 **Audit Log** — Entry: `{actorId} assigned inquiry {inquiryId} to employee {employeeId}`
 
 ---
@@ -628,9 +628,9 @@ IN_PROGRESS → CLOSED
 **Side Effects:**
 1. ✅ Reservation record is persisted with `status = CONFIRMED`
 2. ✅ **Vehicle Status** — Car or motorcycle status is updated to `RESERVED`; `vehicleType` is set on the reservation
-3. 🔔 **Notify Client** — (Future: via email) Notify client that their reservation is confirmed
-4. 🔔 **Notify Sales Employee** — `RESERVATION_CREATED` notification to the employee who created it (or the assigned sales person)
-5. 🔔 **Notify Store Manager** — Inform that a vehicle has been reserved
+3. 🔔 **Notify Client** — (Future: via email) Notify client that their reservation is confirmed — ❌ *not implemented yet* (clients have no email preferences yet)
+4. 🔔 **Notify Sales Employee** — `RESERVATION_CREATED` notification to the employee who created it (or the assigned sales person) — ❌ *not implemented yet* (no creator is stored; the store managers are notified)
+5. 🔔 **Notify Store Manager** — Inform that a vehicle has been reserved — ✅ *implemented* (`RESERVATION_CREATED`)
 6. 📝 **Audit Log** — Entry: `{actorId} created reservation {reservationId} for vehicle {vehicleId} by client {clientId}`
 7. ⚠️ **Cache Invalidation** — Clear vehicle availability cache
 
@@ -649,8 +649,8 @@ IN_PROGRESS → CLOSED
 **Side Effects:**
 1. ✅ Reservation status → `CANCELLED`
 2. ✅ **Vehicle Status** — Vehicle status reverts to `AVAILABLE`
-3. 🔔 **Notify Client** — Cancellation confirmation
-4. 🔔 **Notify Store Manager** — Vehicle is available again
+3. 🔔 **Notify Client** — Cancellation confirmation — ❌ *not implemented yet*
+4. 🔔 **Notify Store Manager** — Vehicle is available again — ✅ *implemented* (`RESERVATION_CANCELLED`)
 5. 📝 **Audit Log** — Entry: `{actorId} cancelled reservation {reservationId}`
 6. ⚠️ **Cache Invalidation** — Clear vehicle and reservation caches
 
@@ -666,8 +666,8 @@ IN_PROGRESS → CLOSED
 **Side Effects (per reservation):**
 1. ✅ Reservation status → `EXPIRED`
 2. ✅ **Vehicle Status** — Vehicle status reverts to `AVAILABLE`
-3. 🔔 **Notify Client** — Reservation has expired
-4. 🔔 **Notify Sales Employee** assigned to the inquiry (if any) — Reservation expired, follow up with client
+3. 🔔 **Notify Client** — Reservation has expired — ❌ *not implemented yet*
+4. 🔔 **Notify Sales Employee** assigned to the inquiry (if any) — Reservation expired, follow up with client — ❌ *not implemented yet* (reservations do not link to the inquiry; store managers get `RESERVATION_EXPIRED`, and `RESERVATION_EXPIRING` 24 h before)
 5. 📝 **Audit Log**
 
 ---
@@ -680,7 +680,7 @@ IN_PROGRESS → CLOSED
 
 **Side Effects:**
 1. ✅ `reservation.depositPaid` is updated
-2. 🔔 **Notify Finance team** when deposit is marked as paid
+2. 🔔 **Notify Finance team** when deposit is marked as paid — ❌ *not implemented yet*
 3. 📝 **Audit Log**
 
 ---
@@ -730,9 +730,9 @@ IN_PROGRESS → CLOSED
 5. ✅ **Active Reservations** — Every active (`PENDING` / `CONFIRMED`) reservation of this vehicle is set to `FULFILLED`; same for cars and motorcycles
 6. ✅ **Storage Location Count** — The sold vehicle leaves stock: `currentCarCount` or `currentMotorcycleCount` of its location is decremented by 1
 7. ⚠️ **Financial Transaction** — Automatically create a `FinancialTransaction` of type `SALE` with `amount = salePrice`, linked to the sale and to the vehicle (for a motorcycle: `vehicleType = MOTORCYCLE`, description "…motorcycle VIN: …")
-8. 🔔 **Notify Finance Team** — `SALE_COMPLETED` notification for recording and commission confirmation
-9. 🔔 **Notify Admin/Store Manager** — Vehicle is sold and leaves inventory
-10. 🔔 **Notify Sales Employee** — Confirm sale and their commission amount
+8. 🔔 **Notify Finance Team** — `SALE_COMPLETED` notification for recording and commission confirmation — ✅ *implemented*
+9. 🔔 **Notify Admin/Store Manager** — Vehicle is sold and leaves inventory — ❌ *not implemented yet*
+10. 🔔 **Notify Sales Employee** — Confirm sale and their commission amount — ✅ *implemented* (`SALE_COMPLETED` with the commission)
 11. 📝 **Audit Log** — Entry: `{employeeId} completed sale {saleId} for vehicle {vehicleId} at price {salePrice}, commission {totalCommission}`
 12. ⚠️ **Cache Invalidation** — Clear vehicle, sales, and inventory caches
 
@@ -843,7 +843,7 @@ IN_PROGRESS → CLOSED
 
 **Side Effects:**
 1. ✅ Task record is persisted
-2. 🔔 **Notify Assigned Employee** — `TASK_ASSIGNED` notification with task details and due date
+2. 🔔 **Notify Assigned Employee** — `TASK_ASSIGNED` notification with task details and due date — ✅ *implemented*
 3. 📝 **Audit Log** — Entry: `{actorId} created task {taskId} assigned to {assigneeId}`
 
 ---
@@ -866,8 +866,8 @@ IN_PROGRESS → CLOSED
 
 **Side Effects:**
 1. ✅ Task status is updated
-2. 🔔 **Notify Assignee** when status is moved to `REVIEW` (awaiting review) — `TASK_IN_REVIEW`, also to the task creator (the reviewer); nobody is notified about their own change
-3. 🔔 **Notify Task Creator** when status moves to `DONE` — `TASK_COMPLETED` (`tasks.created_by_id`; tasks created before V32 have no creator)
+2. 🔔 **Notify Assignee** when status is moved to `REVIEW` (awaiting review) — `TASK_IN_REVIEW`, also to the task creator (the reviewer); nobody is notified about their own change — ✅ *implemented*
+3. 🔔 **Notify Task Creator** when status moves to `DONE` — `TASK_COMPLETED` (`tasks.created_by_id`; tasks created before V32 have no creator) — ✅ *implemented*
 4. 📝 **Audit Log**
 
 ---
@@ -879,8 +879,8 @@ IN_PROGRESS → CLOSED
 **Logic:** Find tasks where `dueDate < NOW()` and `status != DONE`
 
 **Side Effects:**
-1. 🔔 **Notify Assignee** — `TASK_OVERDUE` notification
-2. 🔔 **Notify Admin/Manager** — Overdue task alert with employee name and due date
+1. 🔔 **Notify Assignee** — `TASK_OVERDUE` notification — ✅ *implemented* (`OverdueTaskScheduler`, active employees only)
+2. 🔔 **Notify Admin/Manager** — Overdue task alert with employee name and due date — ✅ *implemented*
 
 ---
 
@@ -951,9 +951,7 @@ Since migration V26 an event can carry:
 **Logic:** Find events scheduled within the next 24 hours (and 1 hour)
 
 **Side Effects:**
-1. 🔔 **Notify Creator and Linked Employees** — Reminder notification
-
-> **Known gap:** `EventReminderScheduler` still sends reminders to all `SM`, `AD` and `SA` employees, not to the event's attendees.
+1. 🔔 **Notify the attendees** — `EVENT_REMINDER` to the event's ACTIVE attendees, once 24 h and once 1 h before the start — ✅ *implemented*. An event without attendees falls back to the ACTIVE `SM`, `AD` and `SA` employees.
 
 ---
 
@@ -974,7 +972,7 @@ Since migration V26 an event can carry:
 **Side Effects:**
 1. ✅ File is stored in the configured storage backend (local or S3)
 2. ✅ `FileMetadata` record is persisted with `status = ACTIVE`
-3. ✅ `FileAccessLog` entry is created for the upload event
+3. ✅ `FileAccessLog` entry (`UPLOAD`) is created for the upload event
 4. 📝 **Audit Log** — Entry: `{actorId} uploaded file {fileId} (type: {type}, size: {size})`
 
 ---
@@ -999,7 +997,7 @@ Since migration V26 an event can carry:
 **Signed URLs:** every `*Url` field in API responses (and `FileMetadataResponse.publicUrl`) is a signed, expiring link of the form `/api/v1/files/public/{fileId}?exp=<epoch seconds>&sig=<HMAC-SHA256>`. It works without a JWT (so it can be used in an `<img>` tag) and stays valid for at least 2 hours (TTL 2 h, 1 h time buckets). `GET /files/public/{fileId}` is public; a missing, invalid or expired signature returns `403 INVALID_FILE_SIGNATURE`.
 
 **Side Effects:**
-1. ✅ `FileAccessLog` entry is created with `accessedBy`, `accessType`, timestamp, and IP
+1. ✅ `FileAccessLog` entry is created with `accessedBy` (`employee:<id>` or `signed-url`), `accessType` (`VIEW` inline, `DOWNLOAD` attachment), timestamp, IP and user agent — written after commit, in its own transaction; a logging failure never breaks the download. Soft delete logs `DELETE`. `GET /api/v1/files/{fileId}/access-log` (`files:admin`) lists them.
 
 ---
 
@@ -1068,7 +1066,7 @@ Roles, the permission catalog and the role → permission matrix are **fixed in 
 
 **Side Effects:**
 1. ✅ `EmployeeDataScope` is persisted and takes effect on the employee's next request: `LOCATION`, `ASSIGNMENT` and `DEPARTMENT` scopes filter every module, including statistics, totals and dashboards (see Cross-Cutting Rules and [rbac/README.md §6](./rbac/README.md#6-data-scopes-by-module)). Dashboards are evicted after every scope change
-2. 🔔 **Notify Employee** — Their data visibility has been updated
+2. 🔔 **Notify Employee** — Their data visibility has been updated — ✅ *implemented* (`DATA_SCOPE_CHANGED`)
 3. 📝 **Audit Log** — Entry: `{actorId} applied {scopeType} scope ({effect}) to employee {employeeId}`
 
 ---

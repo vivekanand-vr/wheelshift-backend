@@ -1,5 +1,9 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.enums.notifications.NotificationEventType;
+import com.wheelshiftpro.enums.rbac.RoleType;
+import com.wheelshiftpro.service.notifications.ActiveRecipients;
+import com.wheelshiftpro.service.notifications.NotificationEventHelper;
 import com.wheelshiftpro.enums.MotorcycleStatus;
 import com.wheelshiftpro.repository.MotorcycleRepository;
 import com.wheelshiftpro.dto.request.ReservationRequest;
@@ -68,6 +72,7 @@ public class ReservationServiceImpl implements ReservationService {
     private final AuditService auditService;
     private final SaleService saleService;
     private final DataScopeFilter dataScopeFilter;
+    private final NotificationEventHelper notificationEventHelper;
 
     @Override
     public ReservationResponse createReservation(ReservationRequest request) {
@@ -153,6 +158,7 @@ public class ReservationServiceImpl implements ReservationService {
 
         auditService.log(AuditCategory.RESERVATION, saved.getId(), "CREATE", AuditLevel.REGULAR,
                 resolveCurrentEmployee(), vehicleLabel + ", Client: " + client.getName());
+        notifyStoreManagers(saved, NotificationEventType.RESERVATION_CREATED, vehicleLabel);
 
         log.info("Created reservation with ID: {}", saved.getId());
         return reservationMapper.toResponse(saved);
@@ -170,7 +176,11 @@ public class ReservationServiceImpl implements ReservationService {
         validateUpdatedDates(reservation, request);
 
         // status and depositPaid are ignored by the mapper: they change only through their own endpoints
+        LocalDateTime previousExpiry = reservation.getExpiryDate();
         reservationMapper.updateEntityFromRequest(request, reservation);
+        if (!java.util.Objects.equals(previousExpiry, reservation.getExpiryDate())) {
+            reservation.setExpiryReminderSentAt(null); // the new expiry gets its own reminder
+        }
         Reservation updated = reservationRepository.save(reservation);
 
         auditService.log(AuditCategory.RESERVATION, id, "UPDATE", AuditLevel.REGULAR,
@@ -390,6 +400,7 @@ public class ReservationServiceImpl implements ReservationService {
 
         auditService.log(AuditCategory.RESERVATION, reservationId, "STATUS_CHANGE", AuditLevel.HIGH,
                 resolveCurrentEmployee(), "Reservation cancelled");
+        notifyStoreManagers(updated, NotificationEventType.RESERVATION_CANCELLED, vehicleLabel(updated));
 
         log.info("Cancelled reservation ID: {}", reservationId);
         return reservationMapper.toResponse(updated);
@@ -412,9 +423,51 @@ public class ReservationServiceImpl implements ReservationService {
 
             auditService.log(AuditCategory.RESERVATION, reservation.getId(), "STATUS_CHANGE", AuditLevel.HIGH,
                     null, "Reservation expired (automated)");
+            notifyStoreManagers(reservation, NotificationEventType.RESERVATION_EXPIRED, vehicleLabel(reservation));
         }
 
         log.info("Expired {} reservations", expiredReservations.size());
+    }
+
+    @Override
+    public void sendExpiryReminders() {
+        LocalDateTime now = LocalDateTime.now();
+        List<Reservation> due = reservationRepository.findDueForExpiryReminder(now, now.plusHours(24));
+        for (Reservation reservation : due) {
+            reservation.setExpiryReminderSentAt(now);
+            reservationRepository.save(reservation);
+            long hours = Math.max(0, java.time.Duration.between(now, reservation.getExpiryDate()).toHours());
+            notifyStoreManagers(reservation, NotificationEventType.RESERVATION_EXPIRING, vehicleLabel(reservation),
+                    java.util.Map.of("hoursRemaining", hours));
+        }
+        if (!due.isEmpty()) {
+            log.info("Sent expiry reminders for {} reservation(s)", due.size());
+        }
+    }
+
+    /** BL 10.x side effects: reservation events go to the active store managers, after commit. */
+    private void notifyStoreManagers(Reservation reservation, NotificationEventType type, String vehicleLabel) {
+        notifyStoreManagers(reservation, type, vehicleLabel, java.util.Map.of());
+    }
+
+    private void notifyStoreManagers(Reservation reservation, NotificationEventType type, String vehicleLabel,
+                                     java.util.Map<String, Object> extra) {
+        java.util.Map<String, Object> data = new java.util.HashMap<>(extra);
+        data.put("reservationId", reservation.getId());
+        data.put("carModel", vehicleLabel);
+        data.put("clientName", reservation.getClient() != null ? reservation.getClient().getName() : "");
+        data.put("pickupDate", reservation.getReservationDate() != null ? reservation.getReservationDate().toString() : "");
+        data.put("expiryDate", reservation.getExpiryDate() != null ? reservation.getExpiryDate().toString() : "");
+        notificationEventHelper.notifyAfterCommit(
+                ActiveRecipients.idsWithRoles(employeeRepository, RoleType.STORE_MANAGER),
+                type, "Reservation", reservation.getId(), data);
+    }
+
+    private static String vehicleLabel(Reservation reservation) {
+        if (reservation.getMotorcycle() != null) {
+            return "Motorcycle ID: " + reservation.getMotorcycle().getId();
+        }
+        return reservation.getCar() != null ? "Car ID: " + reservation.getCar().getId() : "";
     }
 
     @Override

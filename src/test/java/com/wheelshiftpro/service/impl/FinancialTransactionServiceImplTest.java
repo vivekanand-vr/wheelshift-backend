@@ -294,6 +294,87 @@ class FinancialTransactionServiceImplTest {
         }
     }
 
+    @Nested
+    @DisplayName("ledger queries by sale and payment method (issue 021)")
+    class SaleAndPaymentMethodQueries {
+
+        /**
+         * Runs the captured criteria against a root that only knows FinancialTransaction's real attributes, so a
+         * criteria on a missing attribute (the original bug) fails here instead of at runtime in Hibernate.
+         */
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        private java.util.List<String> attributesUsedBy(org.springframework.data.jpa.domain.Specification<FinancialTransaction> spec) {
+            java.util.List<String> used = new java.util.ArrayList<>();
+            jakarta.persistence.criteria.Root root = mock(jakarta.persistence.criteria.Root.class);
+            when(root.get(anyString())).thenAnswer(inv -> {
+                String name = inv.getArgument(0);
+                assertThat(hasField(FinancialTransaction.class, name)).as("FinancialTransaction." + name).isTrue();
+                used.add(name);
+                return mock(jakarta.persistence.criteria.Path.class, RETURNS_DEEP_STUBS);
+            });
+            spec.toPredicate(root, mock(jakarta.persistence.criteria.CriteriaQuery.class),
+                    mock(jakarta.persistence.criteria.CriteriaBuilder.class, RETURNS_DEEP_STUBS));
+            return used;
+        }
+
+        private boolean hasField(Class<?> type, String name) {
+            for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+                for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                    if (f.getName().equals(name)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        @SuppressWarnings("unchecked")
+        private org.springframework.data.jpa.domain.Specification<FinancialTransaction> capturedSpec() {
+            ArgumentCaptor<org.springframework.data.jpa.domain.Specification<FinancialTransaction>> captor =
+                    ArgumentCaptor.forClass(org.springframework.data.jpa.domain.Specification.class);
+            verify(financialTransactionRepository).findAll(captor.capture(), any(org.springframework.data.domain.Pageable.class));
+            return captor.getValue();
+        }
+
+        @BeforeEach
+        void unscopedPage() {
+            when(dataScopeFilter.restriction()).thenReturn(java.util.Optional.empty());
+            when(financialTransactionRepository.findAll(any(org.springframework.data.jpa.domain.Specification.class),
+                    any(org.springframework.data.domain.Pageable.class)))
+                    .thenReturn(new org.springframework.data.domain.PageImpl<>(java.util.List.of(transaction)));
+        }
+
+        @Test
+        @DisplayName("by sale: criteria on FinancialTransaction.sale")
+        void bySale() {
+            when(saleRepository.existsById(7L)).thenReturn(true);
+
+            var page = financialTransactionService.getTransactionsBySaleId(7L, 0, 20);
+
+            assertThat(page.getTotalElements()).isEqualTo(1);
+            assertThat(attributesUsedBy(capturedSpec())).containsExactly("sale");
+        }
+
+        @Test
+        @DisplayName("by payment method: criteria on FinancialTransaction.paymentMethod")
+        void byPaymentMethod() {
+            financialTransactionService.getTransactionsByPaymentMethod(com.wheelshiftpro.enums.PaymentMethod.CASH, 0, 20);
+
+            assertThat(attributesUsedBy(capturedSpec())).containsExactly("paymentMethod");
+        }
+
+        @Test
+        @DisplayName("search with saleId and paymentMethod resolves every filter")
+        void searchFilters() {
+            financialTransactionService.searchTransactions(7L, TransactionType.SALE,
+                    com.wheelshiftpro.enums.PaymentMethod.LOAN, java.time.LocalDate.now().minusDays(7),
+                    java.time.LocalDate.now(), 0, 20);
+
+            assertThat(attributesUsedBy(capturedSpec()))
+                    .contains("sale", "transactionType", "paymentMethod", "transactionDate");
+        }
+    }
+
     private void setUpAuthenticatedEmployee(Long employeeId) {
         Employee e = new Employee();
         e.setId(employeeId);

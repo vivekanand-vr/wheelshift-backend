@@ -73,6 +73,8 @@ class DashboardPlaceholdersTest {
     @Mock DataScopeFilter dataScopeFilter;
     @Mock CarMovementRepository carMovementRepository;
     @Mock MotorcycleMovementRepository motorcycleMovementRepository;
+    @Mock com.wheelshiftpro.repository.MotorcycleRepository motorcycleRepository;
+    @Mock com.wheelshiftpro.repository.MotorcycleInspectionRepository motorcycleInspectionRepository;
     @InjectMocks DashboardServiceImpl dashboard;
 
     /** The constants the dashboards used to return. */
@@ -162,7 +164,8 @@ class DashboardPlaceholdersTest {
             assertThat(absent(node, "/inspectionQueue/" + field)).as(field).isTrue();
         }
         assertThat(absent(node, "/personalStats/avgInspectionTime")).isTrue();
-        assertThat(absent(node, "/vehicleStatus/needingInspection")).isTrue();
+        // issue 026/028: now real — cars with no inspection in the last year
+        assertThat(node.at("/vehicleStatus/needingInspection").isNumber()).isTrue();
         assertThat(absent(node, "/locationSummary/0/pendingInspections")).isTrue();
     }
 

@@ -529,7 +529,7 @@ public class TaskServiceImpl implements TaskService {
         data.put("status", task.getStatus().name());
         data.put("dueDate", task.getDueDate() != null ? task.getDueDate().toString() : "-");
         data.put("assignedBy", CurrentEmployee.get().map(EmployeeUserDetails::getEmail).orElse("system"));
-        notificationEventHelper.notifyEmployee(recipient.getId(), type, "Task", task.getId(), data);
+        notificationEventHelper.notifyAfterCommit(recipient.getId(), type, "Task", task.getId(), data);
     }
 
     private static boolean sameEmployee(Employee a, Employee b) {

@@ -15,7 +15,8 @@ import java.time.LocalDate;
 /**
  * DTO for creating or updating an employee.
  *
- * <p>{@code password} is required on create only ({@link OnCreate}). The general update
+ * <p>{@code password} is optional on create: without it the employee is emailed an invitation link to set their
+ * own (issue 025). The general update
  * ({@code PUT /employees/{id}}) never changes the password or the status: those go through
  * {@code PUT /employees/{id}/password} and {@code PUT /employees/{id}/status}, which apply their own checks and audit.
  */
@@ -34,7 +35,7 @@ public class EmployeeRequest {
     @Size(max = 128, message = "Email must not exceed 128 characters")
     private String email;
 
-    @NotBlank(groups = OnCreate.class, message = "Password is required")
+    /** Optional on create: leave it out to email the employee an invitation link to set their own password. */
     @Size(min = 8, max = 128, message = "Password must be between 8 and 128 characters")
     private String password;
 

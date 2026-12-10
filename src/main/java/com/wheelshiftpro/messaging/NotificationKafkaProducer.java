@@ -98,9 +98,13 @@ public class NotificationKafkaProducer {
         String message = "";
 
         try {
+            // The channel's own template, else the IN_APP one (so EMAIL works without a separate template)
             Optional<NotificationTemplate> template = templateRepository
                     .findLatestByNameAndChannelAndLocale(
-                            event.getEventType().getTemplateName(), job.getChannel(), "en");
+                            event.getEventType().getTemplateName(), job.getChannel(), "en")
+                    .or(() -> templateRepository.findLatestByNameAndChannelAndLocale(
+                            event.getEventType().getTemplateName(),
+                            com.wheelshiftpro.enums.notifications.NotificationChannel.IN_APP, "en"));
 
             if (template.isPresent()) {
                 title   = template.get().getSubject();

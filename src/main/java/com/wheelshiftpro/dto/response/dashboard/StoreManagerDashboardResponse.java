@@ -48,7 +48,12 @@ public class StoreManagerDashboardResponse {
     @AllArgsConstructor
     public static class VehicleDistribution {
         private Map<String, Long> byLocation;
+        /** Cars by status. */
         private Map<String, Long> byStatus;
+        /** Motorcycles by status. */
+        private Map<String, Long> motorcyclesByStatus;
+        /** Vehicles in stock per type: CAR, MOTORCYCLE. */
+        private Map<String, Long> byType;
     }
 
     /**

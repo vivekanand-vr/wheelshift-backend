@@ -87,8 +87,8 @@ public class EmployeeController {
     @PreAuthorize("hasAuthority('" + Perm.EMPLOYEES_READ + "')")
     @Operation(summary = "Search employees", description = "Search employees by name, role, or status")
     public ResponseEntity<ApiResponse<PageResponse<EmployeeResponse>>> searchEmployees(
-            @Parameter(description = "Name filter") @RequestParam(required = false) String name,
-            @Parameter(description = "Role filter") @RequestParam(required = false) String role,
+            @Parameter(description = "Name or email filter (partial, case-insensitive)") @RequestParam(required = false) String name,
+            @Parameter(description = "RBAC role filter") @RequestParam(required = false) RoleType role,
             @Parameter(description = "Employee status filter") @RequestParam(required = false) EmployeeStatus status,
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Page size") @RequestParam(defaultValue = "20") int size) {
@@ -98,9 +98,9 @@ public class EmployeeController {
 
     @GetMapping("/role/{role}")
     @PreAuthorize("hasAuthority('" + Perm.EMPLOYEES_READ + "')")
-    @Operation(summary = "Get employees by role", description = "Retrieves all employees with a specific role")
+    @Operation(summary = "Get employees by role", description = "Employees holding the given RBAC role (not the free-text position)")
     public ResponseEntity<ApiResponse<PageResponse<EmployeeResponse>>> getEmployeesByRole(
-            @Parameter(description = "Employee role") @PathVariable String role,
+            @Parameter(description = "RBAC role, e.g. SALES") @PathVariable RoleType role,
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Page size") @RequestParam(defaultValue = "20") int size) {
         PageResponse<EmployeeResponse> response = employeeService.getEmployeesByRole(role, page, size);

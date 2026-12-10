@@ -46,6 +46,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
@@ -82,6 +83,9 @@ class InquiryServiceImplTest {
 
     @Mock
     private DataScopeFilter dataScopeFilter;
+
+    @Mock
+    private com.wheelshiftpro.service.notifications.NotificationEventHelper notificationEventHelper;
 
     @InjectMocks
     private InquiryServiceImpl inquiryService;
@@ -585,6 +589,10 @@ class InquiryServiceImplTest {
             verify(inquiryRepository).save(inquiry);
             verify(auditService).log(eq(AuditCategory.INQUIRY), eq(inquiryId), eq("ASSIGN"),
                     eq(AuditLevel.HIGH), any(), any());
+            // issue 027: the new assignee is told
+            verify(notificationEventHelper).notifyAfterCommit(eq(employeeId),
+                    eq(com.wheelshiftpro.enums.notifications.NotificationEventType.INQUIRY_ASSIGNED),
+                    eq("Inquiry"), eq(inquiryId), anyMap());
         }
 
         @Test

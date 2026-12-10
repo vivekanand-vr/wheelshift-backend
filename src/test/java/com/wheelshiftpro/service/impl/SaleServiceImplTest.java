@@ -76,6 +76,9 @@ class SaleServiceImplTest {
     @Mock
     private com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
 
+    @Mock
+    private com.wheelshiftpro.service.notifications.NotificationEventHelper notificationEventHelper;
+
     @InjectMocks
     private SaleServiceImpl saleService;
 
@@ -371,6 +374,7 @@ class SaleServiceImplTest {
             setUpAuthenticatedEmployee(1L);
             LocalDateTime saleDate = LocalDateTime.now().minusDays(3);
             request.setSaleDate(saleDate);
+            sale.setPaymentMethod(com.wheelshiftpro.enums.PaymentMethod.LOAN);
             when(carRepository.findById(1L)).thenReturn(Optional.of(car));
             when(clientRepository.findById(1L)).thenReturn(Optional.of(client));
             when(employeeRepository.findById(1L)).thenReturn(Optional.of(employee));
@@ -382,8 +386,30 @@ class SaleServiceImplTest {
             ArgumentCaptor<FinancialTransaction> captor = ArgumentCaptor.forClass(FinancialTransaction.class);
             verify(financialTransactionRepository).save(captor.capture());
             assertThat(captor.getValue().getSale()).isSameAs(sale);
+            assertThat(captor.getValue().getPaymentMethod()).isEqualTo(sale.getPaymentMethod());
             assertThat(captor.getValue().getTransactionDate()).isEqualTo(saleDate);
             verify(clientService).incrementPurchaseCount(1L, saleDate.toLocalDate());
+        }
+
+        @Test
+        @DisplayName("SALE_COMPLETED goes to active finance employees and the seller (issue 027)")
+        void saleCompletedNotified() {
+            setUpAuthenticatedEmployee(99L);
+            Employee finance = new Employee();
+            finance.setId(30L);
+            when(employeeRepository.findByRoles_NameAndStatus(com.wheelshiftpro.enums.rbac.RoleType.FINANCE,
+                    com.wheelshiftpro.enums.EmployeeStatus.ACTIVE)).thenReturn(List.of(finance));
+            when(carRepository.findById(1L)).thenReturn(Optional.of(car));
+            when(clientRepository.findById(1L)).thenReturn(Optional.of(client));
+            when(employeeRepository.findById(1L)).thenReturn(Optional.of(employee));
+            when(saleMapper.toEntity(request)).thenReturn(sale);
+            when(saleRepository.save(sale)).thenReturn(sale);
+
+            saleService.createSale(request);
+
+            verify(notificationEventHelper).notifyAfterCommit(eq(List.of(30L, 1L)),
+                    eq(com.wheelshiftpro.enums.notifications.NotificationEventType.SALE_COMPLETED),
+                    eq("Sale"), eq(1L), anyMap());
         }
     }
 

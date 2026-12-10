@@ -45,6 +45,7 @@ public class AuthController {
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final AuthService authService;
+    private final com.wheelshiftpro.service.PasswordResetService passwordResetService;
 
     @PostMapping("/login")
     @Operation(summary = "Login",
@@ -54,6 +55,29 @@ public class AuthController {
         // getRemoteAddr is the real client when server.forward-headers-strategy trusts the proxy (see prod profile)
         AuthResponse response = authService.login(request, httpRequest.getRemoteAddr());
         return ResponseEntity.ok(ApiResponse.success("Login successful", response));
+    }
+
+    @PostMapping("/forgot-password")
+    @Operation(summary = "Forgot password",
+               description = "Emails a single-use reset link (30 minutes) when the address belongs to an active employee. "
+                       + "Always 200 with the same message, so it never reveals whether the email exists. Rate-limited.")
+    public ResponseEntity<ApiResponse<Void>> forgotPassword(
+            @Valid @RequestBody com.wheelshiftpro.dto.request.ForgotPasswordRequest request,
+            HttpServletRequest httpRequest) {
+        passwordResetService.requestReset(request.getEmail(), httpRequest.getRemoteAddr());
+        return ResponseEntity.ok(ApiResponse.<Void>success(
+                "If that email belongs to an account, a reset link has been sent", null));
+    }
+
+    @PostMapping("/reset-password")
+    @Operation(summary = "Reset password",
+               description = "Sets a new password from the emailed reset or invitation link. The link is single-use; "
+                       + "every existing session is signed out. 409 INVALID_RESET_TOKEN for an unknown, used or expired link.")
+    public ResponseEntity<ApiResponse<Void>> resetPassword(
+            @Valid @RequestBody com.wheelshiftpro.dto.request.ResetPasswordRequest request,
+            HttpServletRequest httpRequest) {
+        passwordResetService.resetPassword(request.getToken(), request.getNewPassword(), httpRequest.getRemoteAddr());
+        return ResponseEntity.ok(ApiResponse.<Void>success("Password set. You can now log in.", null));
     }
 
     @GetMapping("/me")

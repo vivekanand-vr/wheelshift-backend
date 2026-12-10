@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.enums.notifications.NotificationEventType;
+import com.wheelshiftpro.service.notifications.NotificationEventHelper;
 import java.util.Optional;
 import com.wheelshiftpro.utils.ScopeSpecifications;
 import com.wheelshiftpro.enums.rbac.ResourceType;
@@ -75,6 +77,7 @@ public class InquiryServiceImpl implements InquiryService {
     private final AuditService auditService;
     private final DataScopeFilter dataScopeFilter;
     private final ReservationService reservationService;
+    private final NotificationEventHelper notificationEventHelper;
 
     @Override
     public InquiryResponse createInquiry(InquiryRequest request) {
@@ -113,6 +116,9 @@ public class InquiryServiceImpl implements InquiryService {
 
         auditService.log(AuditCategory.INQUIRY, saved.getId(), "CREATE", AuditLevel.REGULAR,
                 resolveCurrentEmployee(), "Client: " + client.getName());
+        if (saved.getAssignedEmployee() != null) {
+            notifyAssigned(saved);
+        }
 
         log.info("Created inquiry with ID: {}", saved.getId());
         return inquiryMapper.toResponse(saved);
@@ -133,11 +139,16 @@ public class InquiryServiceImpl implements InquiryService {
             throw new ResourceNotFoundException("Employee", "id", request.getAssignedEmployeeId());
         }
 
+        Long previousAssigneeId = inquiry.getAssignedEmployee() != null ? inquiry.getAssignedEmployee().getId() : null;
         inquiryMapper.updateEntityFromRequest(request, inquiry);
         Inquiry updated = inquiryRepository.save(inquiry);
 
         auditService.log(AuditCategory.INQUIRY, id, "UPDATE", AuditLevel.REGULAR,
                 resolveCurrentEmployee(), "Inquiry updated");
+        if (updated.getAssignedEmployee() != null
+                && !updated.getAssignedEmployee().getId().equals(previousAssigneeId)) {
+            notifyAssigned(updated);
+        }
 
         log.info("Updated inquiry ID: {}", id);
         return inquiryMapper.toResponse(updated);
@@ -392,6 +403,9 @@ public class InquiryServiceImpl implements InquiryService {
         auditService.log(AuditCategory.INQUIRY, inquiryId, "ASSIGN", AuditLevel.HIGH,
                 resolveCurrentEmployee(),
                 "Assigned to " + newAssignee.getName() + " (previously: " + previousName + ")");
+        if (previousAssignee == null || !previousAssignee.getId().equals(newAssignee.getId())) {
+            notifyAssigned(updated);
+        }
 
         log.info("Assigned inquiry ID: {} to employee ID: {}", inquiryId, employeeId);
         return inquiryMapper.toResponse(updated);
@@ -474,5 +488,16 @@ public class InquiryServiceImpl implements InquiryService {
                 .last(page.isLast())
                 .first(page.isFirst())
                 .build();
+    }
+
+    /** BL 9.x: {@code INQUIRY_ASSIGNED} to the (new) assignee, after commit. */
+    private void notifyAssigned(Inquiry inquiry) {
+        java.util.Map<String, Object> data = new java.util.HashMap<>();
+        data.put("inquiryId", inquiry.getId());
+        data.put("clientName", inquiry.getClient() != null ? inquiry.getClient().getName() : "");
+        data.put("assignedBy", com.wheelshiftpro.security.CurrentEmployee.get()
+                .map(com.wheelshiftpro.security.EmployeeUserDetails::getEmail).orElse("system"));
+        notificationEventHelper.notifyAfterCommit(inquiry.getAssignedEmployee().getId(),
+                NotificationEventType.INQUIRY_ASSIGNED, "Inquiry", inquiry.getId(), data);
     }
 }

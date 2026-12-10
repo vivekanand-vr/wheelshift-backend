@@ -7,7 +7,7 @@ Event-driven notification system that keeps employees and clients informed about
 | Channel | Status | Description |
 |---------|--------|-------------|
 | **IN_APP** | ✅ Active | Browser notifications delivered to the frontend in real-time |
-| **EMAIL** | 📋 Planned | Email delivery via SMTP |
+| **EMAIL** | ✅ Implemented | SMTP via `spring.mail.*` (log-only when `SPRING_MAIL_HOST` is unset); off by default — a recipient opts in with an enabled `EMAIL` preference (for the event type or `ALL`) |
 
 > **Kafka scope.** This module is the only user of Apache Kafka in the codebase: `KafkaConfig`, `NotificationKafkaProducer` and `NotificationKafkaConsumer` are the only Kafka classes, and the two `notification.jobs.*` topics are the only topics. Every other cross-module side effect (sale → vehicle status, ledger row, reservation, client stats, dashboard cache) runs synchronously in the calling service.
 
@@ -96,7 +96,8 @@ How Apache Kafka and Redis work together to deliver notifications reliably acros
 
 | Setting | Value |
 |---------|-------|
-| Topics | `notification.jobs.inapp`, `notification.jobs.email` (3 partitions each; the email topic has no consumer yet) |
+| Topics | `notification.jobs.inapp`, `notification.jobs.email` (3 partitions each), plus `.DLT` dead-letter topics for both |
+| Email consumer | `EmailNotificationConsumer`: sends PENDING EMAIL jobs, counts `retries` / `lastError`, marks `FAILED` after `notification.email.max-attempts` (3); a recipient without an address fails at once; subject/body come from the channel's template, else the `IN_APP` one |
 | Producer | idempotent, `acks=all`, `retries=3`, key = `recipientId` |
 | Consumer | group `notification-inapp-consumer-group`, concurrency 2, `AckMode.MANUAL_IMMEDIATE` |
 | Broker (docker-compose) | single KRaft node, replication factor 1, auto-create topics on |
@@ -151,8 +152,9 @@ All event types are defined in the `NotificationEventType` enum. The enum name i
 | | `INQUIRY_ASSIGNED` | `inquiry_assigned` | Inquiry assigned to employee |
 | | `INQUIRY_UPDATED` | `inquiry_updated` | Inquiry status changed |
 | **Reservations** | `RESERVATION_CREATED` | `reservation_created` | New reservation made |
-| | `RESERVATION_EXPIRING` | `reservation_expiring` | Reservation about to expire |
+| | `RESERVATION_EXPIRING` | `reservation_expiring` | Reservation expires within 24 h (sent once) |
 | | `RESERVATION_CANCELLED` | `reservation_cancelled` | Reservation cancelled |
+| | `RESERVATION_EXPIRED` | `reservation_expired` | Reservation expired; vehicle available again |
 | **Sales** | `SALE_COMPLETED` | `sale_completed` | Sale transaction completed |
 | | `SALE_PENDING` | `sale_pending` | Sale pending approval |
 | **Inspections** | `INSPECTION_DUE` | `inspection_due` | Vehicle inspection due |
@@ -161,14 +163,32 @@ All event types are defined in the `NotificationEventType` enum. The enum name i
 | **Tasks** | `TASK_ASSIGNED` | `task_assigned` | Task assigned to employee |
 | | `TASK_DUE` | `task_due` | Task due soon |
 | | `TASK_OVERDUE` | `task_overdue` | Task is overdue |
+| | `TASK_IN_REVIEW` | `task_in_review` | Task moved to REVIEW |
 | | `TASK_COMPLETED` | `task_completed` | Task completed |
 | **Payments** | `PAYMENT_RECEIVED` | `payment_received` | Payment received |
 | | `PAYMENT_OVERDUE` | `payment_overdue` | Payment overdue |
 | **Storage** | `LOCATION_NEAR_CAPACITY` | `location_near_capacity` | Storage location near capacity |
-| **Calendar** | `EVENT_REMINDER` | `event_reminder` | Calendar event reminder (currently sent to SM/AD/SA, not attendees) |
+| **Calendar** | `EVENT_REMINDER` | `event_reminder` | Calendar event reminder, to the event's active attendees (managers when it has none) |
 | **RBAC** | `DATA_SCOPE_CHANGED` | `data_scope_changed` | Employee data scope changed |
 | **Digest** | `NOTIFICATION_DIGEST` | `notification_digest` | Hourly digest summary |
 | **Wildcard** | `ALL` | — | Matches any event type in preferences |
+
+### Emitted by the business workflows
+
+Business services notify **after their transaction commits**, each notification in its own transaction, and never
+the employee who made the change (`NotificationEventHelper.notifyAfterCommit`): a notification failure never rolls
+back the business operation. Recipients are ACTIVE employees only.
+
+| Event | Emitted when | Recipients |
+|---|---|---|
+| `INQUIRY_ASSIGNED` | inquiry created with an assignee, assigned, or reassigned on edit | the assignee |
+| `TASK_ASSIGNED` | task created with / assigned to an employee | the assignee |
+| `TASK_IN_REVIEW` / `TASK_COMPLETED` | task moved to REVIEW / DONE | assignee and creator / creator |
+| `RESERVATION_CREATED` / `RESERVATION_CANCELLED` / `RESERVATION_EXPIRED` | reservation created / cancelled / expired | store managers |
+| `RESERVATION_EXPIRING` | 24 h before expiry, once per reservation | store managers |
+| `SALE_COMPLETED` | sale recorded (also via convert-to-sale) | finance employees and the seller |
+| `INSPECTION_FAILED` | car or motorcycle inspection recorded (or edited) as failed | store managers |
+| `TASK_OVERDUE`, `EVENT_REMINDER`, `LOCATION_NEAR_CAPACITY` | schedulers | see BL 13.3, 14.2, 6.4 |
 
 ### Adding Custom Events
 

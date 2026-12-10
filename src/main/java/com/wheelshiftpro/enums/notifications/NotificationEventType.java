@@ -16,6 +16,7 @@ public enum NotificationEventType {
     RESERVATION_CREATED,
     RESERVATION_EXPIRING,
     RESERVATION_CANCELLED,
+    RESERVATION_EXPIRED,
 
     // ── Sale events ───────────────────────────────────────────────────────────
     SALE_COMPLETED,

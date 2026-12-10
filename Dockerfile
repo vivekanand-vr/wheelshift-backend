@@ -52,8 +52,10 @@ USER spring:spring
 # Copy the built artifact from build stage
 COPY --from=build /app/target/*.jar app.jar
 
-# Create uploads directory
+# Uploads directory (file.storage.type=local). Declared a volume: mount persistent storage here,
+# otherwise uploaded files are lost on every redeploy. With file.storage.type=s3 it is unused.
 RUN mkdir -p /app/uploads
+VOLUME /app/uploads
 
 # Expose application port
 EXPOSE 8080

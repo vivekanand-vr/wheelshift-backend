@@ -88,6 +88,7 @@ class MotorcycleReservationAndSaleTest {
         @Mock SaleService saleService;
 
         @Mock com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
+        @Mock com.wheelshiftpro.service.notifications.NotificationEventHelper notificationEventHelper;
         @InjectMocks ReservationServiceImpl service;
 
         private ReservationRequest request() {
@@ -233,6 +234,7 @@ class MotorcycleReservationAndSaleTest {
         @Mock ClientService clientService;
         @Mock AuditService auditService;
         @Mock com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
+        @Mock com.wheelshiftpro.service.notifications.NotificationEventHelper notificationEventHelper;
         @InjectMocks SaleServiceImpl service;
 
         private SaleRequest request() {

@@ -210,6 +210,7 @@ public class FileStorageController {
             headers.setCacheControl(CacheControl.maxAge(Duration.ofHours(1)).cachePrivate());
         }
         headers.setContentDisposition(contentDisposition(inline, metadata.getOriginalFilename(), fileId));
+        fileStorageService.recordAccess(fileId, download, signed);
 
         return ResponseEntity.ok()
                 .headers(headers)
@@ -397,6 +398,16 @@ public class FileStorageController {
 
         fileStorageService.restoreFile(fileId);
         return ResponseEntity.ok(ApiResponse.success("File restored successfully", null));
+    }
+
+    @GetMapping("/{fileId}/access-log")
+    @PreAuthorize("hasAuthority('" + Perm.FILES_ADMIN + "')")
+    @Operation(summary = "File access log",
+            description = "Who uploaded, viewed, downloaded or deleted the file (BL 15.3), newest first")
+    public ResponseEntity<ApiResponse<Page<com.wheelshiftpro.dto.response.FileAccessLogResponse>>> getFileAccessLog(
+            @Parameter(description = "File ID") @PathVariable String fileId,
+            @ParameterObject @PageableDefault(size = 50) Pageable pageable) {
+        return ResponseEntity.ok(ApiResponse.success(fileStorageService.getAccessLog(fileId, pageable)));
     }
 
     @GetMapping("/statistics")

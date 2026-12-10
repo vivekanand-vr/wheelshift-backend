@@ -43,6 +43,7 @@ public class KafkaConfig {
     public static final String GROUP_EMAIL  = "notification-email-consumer-group";
     public static final String DLT_SUFFIX   = ".DLT";
     public static final String TOPIC_INAPP_DLT = TOPIC_INAPP + DLT_SUFFIX;
+    public static final String TOPIC_EMAIL_DLT = TOPIC_EMAIL + DLT_SUFFIX;
 
     @Value("${spring.kafka.bootstrap-servers:localhost:9092}")
     private String bootstrapServers;
@@ -68,6 +69,14 @@ public class KafkaConfig {
     @Bean
     public NewTopic inappDeadLetterTopic() {
         return TopicBuilder.name(TOPIC_INAPP_DLT)
+                .partitions(3)
+                .replicas(1)
+                .build();
+    }
+
+    @Bean
+    public NewTopic emailDeadLetterTopic() {
+        return TopicBuilder.name(TOPIC_EMAIL_DLT)
                 .partitions(3)
                 .replicas(1)
                 .build();

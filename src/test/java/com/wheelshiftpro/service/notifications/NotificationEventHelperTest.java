@@ -83,4 +83,44 @@ class NotificationEventHelperTest {
         assertThat(transactions.commits).isEqualTo(1);
         verify(notificationService, times(2)).createNotificationEvent(any());
     }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearContext() {
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    @DisplayName("notifyAfterCommit waits for the commit, skips the actor and duplicates (issue 027)")
+    void afterCommit() {
+        com.wheelshiftpro.security.EmployeeUserDetails actor = mock(com.wheelshiftpro.security.EmployeeUserDetails.class);
+        org.mockito.Mockito.when(actor.getId()).thenReturn(1L);
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(actor, null, List.of()));
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            helper.notifyAfterCommit(List.of(1L, 2L, 2L, 3L), NotificationEventType.SALE_COMPLETED, "Sale", 5L,
+                    new java.util.HashMap<>(Map.of("saleId", 5L)));
+            verify(notificationService, times(0)).createNotificationEvent(any());
+
+            org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+
+        org.mockito.ArgumentCaptor<CreateNotificationEventRequest> sent =
+                org.mockito.ArgumentCaptor.forClass(CreateNotificationEventRequest.class);
+        verify(notificationService, times(2)).createNotificationEvent(sent.capture());
+        assertThat(sent.getAllValues()).extracting(r -> r.getPayload().get("recipientId")).containsExactly(2L, 3L);
+        assertThat(transactions.commits).isEqualTo(2); // each in its own transaction
+    }
+
+    @Test
+    @DisplayName("a failing notification after commit does not throw into the business operation")
+    void afterCommitFailureSwallowed() {
+        doThrow(new IllegalStateException("kafka down")).when(notificationService).createNotificationEvent(any());
+
+        org.assertj.core.api.Assertions.assertThatCode(() -> helper.notifyAfterCommit(7L,
+                NotificationEventType.INQUIRY_ASSIGNED, "Inquiry", 1L, Map.of())).doesNotThrowAnyException();
+    }
 }

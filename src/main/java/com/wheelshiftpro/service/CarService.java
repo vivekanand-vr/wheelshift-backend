@@ -82,13 +82,13 @@ public interface CarService {
      * @param model optional model filter
      * @param minYear optional minimum year
      * @param maxYear optional maximum year
-     * @param minPrice optional minimum price
+     * @param minPrice optional minimum price (vin: optional case-insensitive partial VIN, first parameter)
      * @param maxPrice optional maximum price
      * @param page page number
      * @param size page size
      * @return paginated search results
      */
-    PageResponse<CarResponse> searchCars(CarStatus status, Long locationId, String make, 
+    PageResponse<CarResponse> searchCars(String vin, CarStatus status, Long locationId, String make, 
                                          String model, Integer minYear, Integer maxYear,
                                          BigDecimal minPrice, BigDecimal maxPrice, 
                                          int page, int size);

@@ -42,6 +42,7 @@ public interface ReservationMapper {
     @Mapping(target = "vehicleType", ignore = true)
     @Mapping(target = "status", ignore = true)
     @Mapping(target = "depositPaid", ignore = true)
+    @Mapping(target = "expiryReminderSentAt", ignore = true)
     @Mapping(target = "reservationDocumentIds", source = "reservationDocumentIds", qualifiedByName = "joinFileIds")
     void updateEntityFromRequest(ReservationRequest request, @MappingTarget Reservation entity);
 }

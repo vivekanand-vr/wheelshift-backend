@@ -65,6 +65,7 @@ public class EmployeeServiceImpl implements EmployeeService {
     private final PasswordEncoder passwordEncoder;
     private final AuditService auditService;
     private final DataScopeFilter dataScopeFilter;
+    private final com.wheelshiftpro.service.PasswordResetService passwordResetService;
 
     @Override
     public EmployeeResponse createEmployee(EmployeeRequest request) {
@@ -75,15 +76,18 @@ public class EmployeeServiceImpl implements EmployeeService {
         }
 
         Employee employee = employeeMapper.toEntity(request);
-        
-        // Hash the password before saving
-        if (request.getPassword() != null && !request.getPassword().isEmpty()) {
-            String hashedPassword = passwordEncoder.encode(request.getPassword());
-            employee.setPasswordHash(hashedPassword);
-            log.debug("Password hashed for new employee");
-        }
-        
+
+        // A given password is hashed; without one the employee is invited to set their own (issue 025). Until
+        // then the stored hash is of a random secret nobody knows, so the account cannot be logged into.
+        boolean invite = request.getPassword() == null || request.getPassword().isEmpty();
+        employee.setPasswordHash(passwordEncoder.encode(invite
+                ? java.util.UUID.randomUUID() + "-" + java.util.UUID.randomUUID()
+                : request.getPassword()));
+
         Employee saved = employeeRepository.save(employee);
+        if (invite) {
+            passwordResetService.sendInvitation(saved);
+        }
 
         auditService.log(AuditCategory.EMPLOYEE, saved.getId(), "CREATE",
                 AuditLevel.CRITICAL, resolveCurrentEmployee(), "Email: " + saved.getEmail());
@@ -187,24 +191,25 @@ public class EmployeeServiceImpl implements EmployeeService {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<EmployeeResponse> searchEmployees(String name, String role, EmployeeStatus status, 
+    public PageResponse<EmployeeResponse> searchEmployees(String name, RoleType role, EmployeeStatus status,
                                                           int page, int size) {
-        log.debug("Searching employees");
+        log.debug("Searching employees - name: {}, role: {}, status: {}", name, role, status);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
-        Page<Employee> employeesPage = inScope(p -> employeeRepository.searchEmployees(name, p), pageable);
+        String q = name != null && !name.isBlank() ? name.trim() : null;
+        Page<Employee> employeesPage = inScope(p -> employeeRepository.lookup(q, status, role, p), pageable);
 
         return buildPageResponse(employeesPage);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<EmployeeResponse> getEmployeesByRole(String role, int page, int size) {
+    public PageResponse<EmployeeResponse> getEmployeesByRole(RoleType role, int page, int size) {
         log.debug("Fetching employees by role: {}", role);
 
+        // The RBAC role (not the free-text position), paged and counted in the database
         Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
-        List<Employee> employeesList = inScope(employeeRepository.findByPosition(role));
-        Page<Employee> employeesPage = new PageImpl<>(employeesList, pageable, employeesList.size());
+        Page<Employee> employeesPage = inScope(p -> employeeRepository.lookup(null, null, role, p), pageable);
 
         return buildPageResponse(employeesPage);
     }
@@ -442,9 +447,4 @@ public class EmployeeServiceImpl implements EmployeeService {
         return new PageImpl<>(all.subList(from, to), pageable, all.size());
     }
 
-    private List<Employee> inScope(List<Employee> employees) {
-        return dataScopeFilter.departmentRestriction()
-                .map(scope -> employees.stream().filter(e -> visible(scope, e)).toList())
-                .orElse(employees);
-    }
 }

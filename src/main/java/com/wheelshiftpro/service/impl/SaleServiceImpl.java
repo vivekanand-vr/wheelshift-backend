@@ -77,6 +77,7 @@ public class SaleServiceImpl implements SaleService {
     private final ClientService clientService;
     private final AuditService auditService;
     private final DataScopeFilter dataScopeFilter;
+    private final com.wheelshiftpro.service.notifications.NotificationEventHelper notificationEventHelper;
 
     @Override
     public SaleResponse createSale(SaleRequest request) {
@@ -196,6 +197,7 @@ public class SaleServiceImpl implements SaleService {
                 .motorcycle(motorcycle)
                 .vehicleType(forMotorcycle ? VehicleType.MOTORCYCLE : VehicleType.CAR)
                 .transactionType(TransactionType.SALE)
+                .paymentMethod(saved.getPaymentMethod())
                 .amount(request.getSalePrice())
                 .transactionDate(saleDate)
                 .description("Sale transaction for " + (forMotorcycle ? "motorcycle" : "car") + " VIN: " + vin)
@@ -205,6 +207,20 @@ public class SaleServiceImpl implements SaleService {
         auditService.log(AuditCategory.SALE, saved.getId(), "CREATE", AuditLevel.CRITICAL,
                 resolveCurrentEmployee(),
                 vehicleLabel + ", Price: " + request.getSalePrice() + ", Commission: " + saved.getTotalCommission());
+
+        // BL 11.1: SALE_COMPLETED to finance and to the selling employee (commission), after commit
+        java.util.List<Long> recipients = new java.util.ArrayList<>(
+                com.wheelshiftpro.service.notifications.ActiveRecipients.idsWithRoles(employeeRepository,
+                        com.wheelshiftpro.enums.rbac.RoleType.FINANCE));
+        recipients.add(employee.getId());
+        java.util.Map<String, Object> data = new java.util.HashMap<>();
+        data.put("saleId", saved.getId());
+        data.put("carModel", vehicleLabel);
+        data.put("clientName", client.getName());
+        data.put("amount", request.getSalePrice());
+        data.put("commission", saved.getTotalCommission());
+        notificationEventHelper.notifyAfterCommit(recipients,
+                com.wheelshiftpro.enums.notifications.NotificationEventType.SALE_COMPLETED, "Sale", saved.getId(), data);
 
         log.info("Created sale with ID: {}", saved.getId());
         return saleMapper.toResponse(saved);
@@ -393,6 +409,7 @@ public class SaleServiceImpl implements SaleService {
             }
             row.setSale(sale);
             row.setAmount(sale.getSalePrice());
+            row.setPaymentMethod(sale.getPaymentMethod());
             if (sale.getSaleDate() != null) {
                 row.setTransactionDate(sale.getSaleDate());
             }

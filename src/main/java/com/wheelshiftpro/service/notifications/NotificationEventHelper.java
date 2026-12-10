@@ -59,6 +59,46 @@ public class NotificationEventHelper {
     }
     
     /**
+     * Notifies employees about a business change <b>after the caller's transaction commits</b>, each in its own
+     * read-write transaction, never throwing (issue 027): a notification failure can never roll back the business
+     * operation, and nothing is sent for an operation that rolls back. Duplicates, nulls and the employee who made
+     * the change are skipped. Without an active transaction the notifications go out at once.
+     */
+    public void notifyAfterCommit(java.util.Collection<Long> employeeIds, NotificationEventType eventType,
+                                  String entityType, Long entityId, Map<String, Object> data) {
+        Long actor = com.wheelshiftpro.security.CurrentEmployee.get()
+                .map(com.wheelshiftpro.security.EmployeeUserDetails::getId).orElse(null);
+        java.util.List<Long> recipients = employeeIds.stream()
+                .filter(java.util.Objects::nonNull)
+                .filter(id -> !id.equals(actor))
+                .distinct()
+                .toList();
+        if (recipients.isEmpty()) {
+            return;
+        }
+        Map<String, Object> payload = data != null ? new HashMap<>(data) : new HashMap<>();
+        Runnable send = () -> recipients.forEach(id ->
+                notifyEmployeeInNewTransaction(id, eventType, entityType, entityId, payload));
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            send.run();
+                        }
+                    });
+        } else {
+            send.run();
+        }
+    }
+
+    /** Single-recipient form of {@link #notifyAfterCommit(java.util.Collection, NotificationEventType, String, Long, Map)}. */
+    public void notifyAfterCommit(Long employeeId, NotificationEventType eventType, String entityType,
+                                  Long entityId, Map<String, Object> data) {
+        notifyAfterCommit(java.util.Collections.singletonList(employeeId), eventType, entityType, entityId, data);
+    }
+
+    /**
      * Create and send a notification event
      */
     public void sendNotification(NotificationEventType eventType, String entityType, Long entityId,

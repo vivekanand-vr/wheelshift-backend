@@ -53,6 +53,9 @@ class EmployeeServiceImplTest {
     @Mock
     private com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
 
+    @Mock
+    private com.wheelshiftpro.service.PasswordResetService passwordResetService;
+
     @InjectMocks
     EmployeeServiceImpl employeeService;
 
@@ -110,18 +113,38 @@ class EmployeeServiceImplTest {
         }
 
         @Test
-        void nullPassword_doesNotHashOrSetPasswordHash() {
+        @DisplayName("without a password the employee is invited; the stored hash is of an unknown random secret")
+        void noPassword_invites() {
             EmployeeRequest request = requestWithPassword("a@a.com", null);
             Employee entity = employeeWithId(1L, "a@a.com");
 
             when(employeeRepository.existsByEmail("a@a.com")).thenReturn(false);
             when(employeeMapper.toEntity(request)).thenReturn(entity);
+            when(passwordEncoder.encode(any())).thenReturn("randomHash");
             when(employeeRepository.save(entity)).thenReturn(entity);
             when(employeeMapper.toResponse(entity)).thenReturn(new EmployeeResponse());
 
             employeeService.createEmployee(request);
 
-            verify(passwordEncoder, never()).encode(any());
+            assertThat(entity.getPasswordHash()).isEqualTo("randomHash");
+            verify(passwordResetService).sendInvitation(entity);
+        }
+
+        @Test
+        @DisplayName("with a password no invitation is sent")
+        void password_noInvitation() {
+            EmployeeRequest request = requestWithPassword("z@z.com", "secretPass1");
+            Employee entity = employeeWithId(4L, "z@z.com");
+
+            when(employeeRepository.existsByEmail("z@z.com")).thenReturn(false);
+            when(employeeMapper.toEntity(request)).thenReturn(entity);
+            when(passwordEncoder.encode("secretPass1")).thenReturn("h");
+            when(employeeRepository.save(entity)).thenReturn(entity);
+            when(employeeMapper.toResponse(entity)).thenReturn(new EmployeeResponse());
+
+            employeeService.createEmployee(request);
+
+            verify(passwordResetService, never()).sendInvitation(any());
         }
 
         @Test

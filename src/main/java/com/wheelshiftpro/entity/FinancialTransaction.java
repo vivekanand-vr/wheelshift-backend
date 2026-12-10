@@ -45,6 +45,11 @@ public class FinancialTransaction extends BaseEntity {
     @JoinColumn(name = "sale_id", foreignKey = @ForeignKey(name = "fk_ft_sale"))
     private Sale sale;
 
+    /** How the money moved; SALE rows copy it from their sale. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "payment_method", length = 20)
+    private com.wheelshiftpro.enums.PaymentMethod paymentMethod;
+
     @Column(name = "transaction_file_ids", columnDefinition = "TEXT")
     private String transactionFileIds;
 

@@ -76,6 +76,9 @@ class ReservationServiceImplTest {
     @Mock
     private com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
 
+    @Mock
+    private com.wheelshiftpro.service.notifications.NotificationEventHelper notificationEventHelper;
+
     @InjectMocks
     private ReservationServiceImpl reservationService;
 
@@ -700,6 +703,71 @@ class ReservationServiceImplTest {
             assertThatThrownBy(() -> reservationService.convertToSale(1L, 1L))
                     .isInstanceOf(ResourceNotFoundException.class)
                     .hasMessageContaining("Reservation");
+        }
+    }
+
+    @Nested
+    @DisplayName("workflow notifications (issue 027)")
+    class WorkflowNotifications {
+
+        private final com.wheelshiftpro.enums.notifications.NotificationEventType CREATED =
+                com.wheelshiftpro.enums.notifications.NotificationEventType.RESERVATION_CREATED;
+
+        private void storeManagers(Long... ids) {
+            java.util.List<Employee> managers = new java.util.ArrayList<>();
+            for (Long id : ids) {
+                Employee e = new Employee();
+                e.setId(id);
+                e.setStatus(com.wheelshiftpro.enums.EmployeeStatus.ACTIVE);
+                managers.add(e);
+            }
+            when(employeeRepository.findByRoles_NameAndStatus(com.wheelshiftpro.enums.rbac.RoleType.STORE_MANAGER,
+                    com.wheelshiftpro.enums.EmployeeStatus.ACTIVE)).thenReturn(managers);
+        }
+
+        @Test
+        @DisplayName("create notifies the active store managers")
+        void created() {
+            setUpAuthenticatedEmployee(1L);
+            storeManagers(20L, 21L);
+            when(carRepository.findById(1L)).thenReturn(Optional.of(car));
+            when(clientRepository.findById(1L)).thenReturn(Optional.of(client));
+            when(reservationMapper.toEntity(request)).thenReturn(reservation);
+            when(reservationRepository.save(any(Reservation.class))).thenReturn(reservation);
+
+            reservationService.createReservation(request);
+
+            verify(notificationEventHelper).notifyAfterCommit(eq(List.of(20L, 21L)), eq(CREATED),
+                    eq("Reservation"), eq(1L), anyMap());
+        }
+
+        @Test
+        @DisplayName("expiry notifies RESERVATION_EXPIRED")
+        void expired() {
+            storeManagers(20L);
+            when(reservationRepository.findExpiredReservations(any(LocalDateTime.class))).thenReturn(List.of(reservation));
+
+            reservationService.expireReservations();
+
+            verify(notificationEventHelper).notifyAfterCommit(eq(List.of(20L)),
+                    eq(com.wheelshiftpro.enums.notifications.NotificationEventType.RESERVATION_EXPIRED),
+                    eq("Reservation"), eq(1L), anyMap());
+        }
+
+        @Test
+        @DisplayName("expiry reminder goes out once: the reservation is marked")
+        void expiringReminder() {
+            storeManagers(20L);
+            reservation.setExpiryDate(LocalDateTime.now().plusHours(5));
+            when(reservationRepository.findDueForExpiryReminder(any(), any())).thenReturn(List.of(reservation));
+
+            reservationService.sendExpiryReminders();
+
+            assertThat(reservation.getExpiryReminderSentAt()).isNotNull();
+            verify(reservationRepository).save(reservation);
+            verify(notificationEventHelper).notifyAfterCommit(eq(List.of(20L)),
+                    eq(com.wheelshiftpro.enums.notifications.NotificationEventType.RESERVATION_EXPIRING),
+                    eq("Reservation"), eq(1L), anyMap());
         }
     }
 

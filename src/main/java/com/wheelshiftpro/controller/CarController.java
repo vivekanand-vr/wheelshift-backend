@@ -90,7 +90,7 @@ public class CarController {
     @PreAuthorize("hasAuthority('" + Perm.CARS_READ + "')")
     @Operation(summary = "Search cars", description = "Search cars with multiple filter criteria")
     public ResponseEntity<ApiResponse<PageResponse<CarResponse>>> searchCars(
-            @Parameter(description = "VIN filter") @RequestParam(required = false) String vin,
+            @Parameter(description = "VIN filter (case-insensitive, partial match)") @RequestParam(required = false) String vin,
             @Parameter(description = "Car status filter") @RequestParam(required = false) CarStatus status,
             @Parameter(description = "Storage location ID filter") @RequestParam(required = false) Long storageLocationId,
             @Parameter(description = "Brand filter") @RequestParam(required = false) String brand,
@@ -102,7 +102,7 @@ public class CarController {
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Page size") @RequestParam(defaultValue = "20") int size) {
         PageResponse<CarResponse> response = carService.searchCars(
-                status, storageLocationId, brand, model, minYear, maxYear, minPrice, maxPrice, page, size);
+                vin, status, storageLocationId, brand, model, minYear, maxYear, minPrice, maxPrice, page, size);
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
@@ -113,7 +113,7 @@ public class CarController {
             @Parameter(description = "Car status") @PathVariable CarStatus status,
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Page size") @RequestParam(defaultValue = "20") int size) {
-        PageResponse<CarResponse> response = carService.searchCars(status, null, null, null, null, null, null, null, page, size);
+        PageResponse<CarResponse> response = carService.searchCars(null, status, null, null, null, null, null, null, null, page, size);
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
@@ -124,7 +124,7 @@ public class CarController {
             @Parameter(description = "Storage Location ID") @PathVariable Long locationId,
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Page size") @RequestParam(defaultValue = "20") int size) {
-        PageResponse<CarResponse> response = carService.searchCars(null, locationId, null, null, null, null, null, null, page, size);
+        PageResponse<CarResponse> response = carService.searchCars(null, null, locationId, null, null, null, null, null, null, page, size);
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 

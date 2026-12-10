@@ -23,6 +23,7 @@ public class CarInspectionResponse {
     private Long carId;
     private String carVin;
     private LocalDate inspectionDate;
+    private Long inspectorId;
     private String inspectorName;
     private List<String> inspectionImageIds;
     private String inspectionReportFileId;

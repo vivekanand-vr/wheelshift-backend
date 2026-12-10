@@ -28,6 +28,7 @@ public class FinancialTransactionResponse {
     private String motorcycleVin;
     private TransactionType transactionType;
     private BigDecimal amount;
+    private com.wheelshiftpro.enums.PaymentMethod paymentMethod;
     private LocalDateTime transactionDate;
     private String description;
     private String vendorName;

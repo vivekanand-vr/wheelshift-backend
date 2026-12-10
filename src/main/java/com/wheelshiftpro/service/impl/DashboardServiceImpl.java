@@ -5,6 +5,7 @@ import com.wheelshiftpro.enums.notifications.NotificationChannel;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.wheelshiftpro.entity.Motorcycle;
+import com.wheelshiftpro.enums.MotorcycleStatus;
 import com.wheelshiftpro.dto.response.dashboard.*;
 import com.wheelshiftpro.dto.response.dashboard.AdminDashboardResponse.*;
 import com.wheelshiftpro.dto.response.dashboard.SalesDashboardResponse.*;
@@ -64,6 +65,8 @@ public class DashboardServiceImpl implements DashboardService {
     private final DataScopeFilter dataScopeFilter;
     private final CarMovementRepository carMovementRepository;
     private final MotorcycleMovementRepository motorcycleMovementRepository;
+    private final com.wheelshiftpro.repository.MotorcycleRepository motorcycleRepository;
+    private final com.wheelshiftpro.repository.MotorcycleInspectionRepository motorcycleInspectionRepository;
 
     /** Monthly sales target per salesperson; not configured (null) by default, so no target is reported. */
     @org.springframework.beans.factory.annotation.Value("${dashboard.sales.monthly-target:#{null}}")
@@ -206,6 +209,9 @@ public class DashboardServiceImpl implements DashboardService {
         long totalCars = carCount(null);
         long availableCars = carCount(CarStatus.AVAILABLE);
         long reservedCars = carCount(CarStatus.RESERVED);
+        long totalMotorcycles = motorcycleCount(null);
+        long availableMotorcycles = motorcycleCount(MotorcycleStatus.AVAILABLE);
+        long reservedMotorcycles = motorcycleCount(MotorcycleStatus.RESERVED);
         long soldCarsThisMonth = countSalesThisMonth();
         long activeInquiries = inquiryCount(InquiryStatus.OPEN) +
                               inquiryCount(InquiryStatus.IN_PROGRESS);
@@ -217,6 +223,12 @@ public class DashboardServiceImpl implements DashboardService {
                 .totalCars(totalCars)
                 .availableCars(availableCars)
                 .reservedCars(reservedCars)
+                .totalMotorcycles(totalMotorcycles)
+                .availableMotorcycles(availableMotorcycles)
+                .reservedMotorcycles(reservedMotorcycles)
+                .totalVehicles(totalCars + totalMotorcycles)
+                .availableVehicles(availableCars + availableMotorcycles)
+                .reservedVehicles(reservedCars + reservedMotorcycles)
                 .soldCarsThisMonth(soldCarsThisMonth)
                 .activeInquiries(activeInquiries)
                 .activeReservations(activeReservations)
@@ -286,43 +298,58 @@ public class DashboardServiceImpl implements DashboardService {
     }
     
     private InventoryHealth buildInventoryHealth() {
-        Map<String, Long> byStatus = new HashMap<>();
-        for (CarStatus status : CarStatus.values()) {
-            byStatus.put(status.name(), carCount(status));
-        }
-        
-        List<Car> availableCars = carsByStatus(CarStatus.AVAILABLE);
-        BigDecimal totalValue = availableCars.stream()
-                .map(Car::getSellingPrice)
+        Map<String, Long> byStatus = carCountsByStatus();
+        Map<String, Long> motorcyclesByStatus = motorcycleCountsByStatus();
+
+        BigDecimal totalValue = java.util.stream.Stream.concat(
+                        carsByStatus(CarStatus.AVAILABLE).stream().map(Car::getSellingPrice),
+                        motorcyclesByStatus(MotorcycleStatus.AVAILABLE).stream().map(Motorcycle::getSellingPrice))
                 .filter(Objects::nonNull)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        
-        Double avgAge = calculateAverageInventoryAge();
-        List<AgingInventoryItem> agingInventory = buildAgingInventory();
-        
+
         return InventoryHealth.builder()
                 .byStatus(byStatus)
+                .motorcyclesByStatus(motorcyclesByStatus)
+                .byType(inStockByType(byStatus, motorcyclesByStatus))
                 .totalValue(totalValue)
-                .avgAge(avgAge)
-                .agingInventory(agingInventory)
+                .avgAge(calculateAverageInventoryAge())
+                .agingInventory(buildAgingInventory())
                 .build();
     }
     
+    /** The 10 oldest AVAILABLE vehicles (cars and motorcycles) bought more than 60 days ago. */
     private List<AgingInventoryItem> buildAgingInventory() {
         LocalDate cutoffDate = LocalDate.now().minusDays(60);
         Pageable pageable = PageRequest.of(0, 10);
-        
-        return agingCars(CarStatus.AVAILABLE, cutoffDate, pageable)
-                .stream()
-                .map(car -> AgingInventoryItem.builder()
-                        .carId(car.getId())
-                        .vinNumber(car.getVinNumber())
-                        .make(car.getCarModel().getMake())
-                        .model(car.getCarModel().getModel())
-                        .year(car.getYear())
-                        .daysInInventory(calculateDaysInInventory(car.getPurchaseDate()))
-                        .purchasePrice(car.getPurchasePrice())
-                        .build())
+
+        List<AgingInventoryItem> items = new ArrayList<>();
+        agingCars(CarStatus.AVAILABLE, cutoffDate, pageable).forEach(car -> items.add(AgingInventoryItem.builder()
+                .vehicleType("CAR")
+                .vehicleId(car.getId())
+                .carId(car.getId())
+                .vinNumber(car.getVinNumber())
+                .make(car.getCarModel().getMake())
+                .model(car.getCarModel().getModel())
+                .year(car.getYear())
+                .daysInInventory(calculateDaysInInventory(car.getPurchaseDate()))
+                .purchasePrice(car.getPurchasePrice())
+                .build()));
+        motorcyclesByStatus(MotorcycleStatus.AVAILABLE).stream()
+                .filter(m -> m.getPurchaseDate() != null && m.getPurchaseDate().isBefore(cutoffDate))
+                .forEach(m -> items.add(AgingInventoryItem.builder()
+                        .vehicleType("MOTORCYCLE")
+                        .vehicleId(m.getId())
+                        .vinNumber(m.getVinNumber())
+                        .make(m.getMotorcycleModel() != null ? m.getMotorcycleModel().getMake() : null)
+                        .model(m.getMotorcycleModel() != null ? m.getMotorcycleModel().getModel() : null)
+                        .year(m.getManufactureYear())
+                        .daysInInventory(calculateDaysInInventory(m.getPurchaseDate()))
+                        .purchasePrice(m.getPurchasePrice())
+                        .build()));
+        return items.stream()
+                .sorted(java.util.Comparator.comparing(AgingInventoryItem::getDaysInInventory,
+                        java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())))
+                .limit(10)
                 .collect(Collectors.toList());
     }
     
@@ -551,28 +578,46 @@ public class DashboardServiceImpl implements DashboardService {
     
     private InventorySummary buildInventorySummary() {
         List<Car> availableCars = carsByStatus(CarStatus.AVAILABLE);
-        
+        List<Motorcycle> availableMotorcycles = motorcyclesByStatus(MotorcycleStatus.AVAILABLE);
+
         LocalDate thirtyDaysAgo = LocalDate.now().minusDays(30);
         long newArrivals = availableCars.stream()
-                .filter(car -> car.getPurchaseDate() != null && 
-                              !car.getPurchaseDate().isBefore(thirtyDaysAgo))
+                .filter(car -> car.getPurchaseDate() != null && !car.getPurchaseDate().isBefore(thirtyDaysAgo))
+                .count()
+                + availableMotorcycles.stream()
+                .filter(m -> m.getPurchaseDate() != null && !m.getPurchaseDate().isBefore(thirtyDaysAgo))
                 .count();
-        
-        List<FeaturedCar> featured = availableCars.stream()
-                .limit(5)
-                .map(car -> FeaturedCar.builder()
-                        .carId(car.getId())
-                        .vinNumber(car.getVinNumber())
-                        .make(car.getCarModel().getMake())
-                        .model(car.getCarModel().getModel())
-                        .year(car.getYear())
-                        .sellingPrice(car.getSellingPrice())
-                        .status(car.getStatus().name())
-                        .build())
-                .collect(Collectors.toList());
-        
+
+        List<FeaturedCar> featured = new ArrayList<>();
+        availableCars.stream().limit(5).forEach(car -> featured.add(FeaturedCar.builder()
+                .vehicleType("CAR")
+                .vehicleId(car.getId())
+                .carId(car.getId())
+                .vinNumber(car.getVinNumber())
+                .make(car.getCarModel().getMake())
+                .model(car.getCarModel().getModel())
+                .year(car.getYear())
+                .sellingPrice(car.getSellingPrice())
+                .status(car.getStatus().name())
+                .build()));
+        availableMotorcycles.stream().limit(Math.max(0, 5 - featured.size())).forEach(m -> featured.add(FeaturedCar.builder()
+                .vehicleType("MOTORCYCLE")
+                .vehicleId(m.getId())
+                .vinNumber(m.getVinNumber())
+                .make(m.getMotorcycleModel() != null ? m.getMotorcycleModel().getMake() : null)
+                .model(m.getMotorcycleModel() != null ? m.getMotorcycleModel().getModel() : null)
+                .year(m.getManufactureYear())
+                .sellingPrice(m.getSellingPrice())
+                .status(m.getStatus().name())
+                .build()));
+
+        Map<String, Long> byType = new LinkedHashMap<>();
+        byType.put("CAR", (long) availableCars.size());
+        byType.put("MOTORCYCLE", (long) availableMotorcycles.size());
+
         return InventorySummary.builder()
-                .totalAvailable((long) availableCars.size())
+                .totalAvailable((long) availableCars.size() + availableMotorcycles.size())
+                .byType(byType)
                 .newArrivals(newArrivals)
                 .featured(featured)
                 .build();
@@ -594,23 +639,56 @@ public class DashboardServiceImpl implements DashboardService {
      * Not available: car inspections do not record who performed them, so there are no per-inspector figures.
      * (Organisation-wide inspection figures are in {@code vehicleStatus} and {@code recentInspections}.)
      */
+    /**
+     * The employee's own inspections (cars via inspector_id since V38, motorcycles via inspector_id). Inspection
+     * duration is not recorded, so avgInspectionTime stays null.
+     */
     private InspectorDashboardResponse.PersonalStats buildInspectorPersonalStats(Long employeeId) {
+        if (employeeId == null) {
+            return InspectorDashboardResponse.PersonalStats.builder().build();
+        }
+        List<CarInspection> cars = inspections().stream()
+                .filter(i -> i.getInspector() != null && employeeId.equals(i.getInspector().getId()))
+                .toList();
+        List<com.wheelshiftpro.entity.MotorcycleInspection> motorcycles = motorcycleInspections().stream()
+                .filter(i -> i.getInspector() != null && employeeId.equals(i.getInspector().getId()))
+                .toList();
+
+        long total = cars.size() + motorcycles.size();
+        LocalDate startOfMonth = LocalDate.now().withDayOfMonth(1);
+        long thisMonth = cars.stream().filter(i -> !i.getInspectionDate().isBefore(startOfMonth)).count()
+                + motorcycles.stream().filter(i -> !i.getInspectionDate().isBefore(startOfMonth)).count();
+        long withResult = cars.stream().filter(i -> i.getInspectionPass() != null).count() + motorcycles.size();
+        long passed = cars.stream().filter(i -> Boolean.TRUE.equals(i.getInspectionPass())).count()
+                + motorcycles.stream().filter(i -> Boolean.TRUE.equals(i.getPassed())).count();
+        List<BigDecimal> costs = java.util.stream.Stream.concat(
+                        cars.stream().map(CarInspection::getEstimatedRepairCost),
+                        motorcycles.stream().map(com.wheelshiftpro.entity.MotorcycleInspection::getEstimatedRepairCost))
+                .filter(Objects::nonNull)
+                .toList();
+
         return InspectorDashboardResponse.PersonalStats.builder()
-                .completedThisMonth(null)
-                .totalCompleted(null)
-                .passRate(null)
+                .completedThisMonth(thisMonth)
+                .totalCompleted(total)
+                .passRate(withResult == 0 ? null : Math.round(passed * 10000.0 / withResult) / 100.0)
                 .avgInspectionTime(null)
-                .avgRepairCost(null)
+                .avgRepairCost(costs.isEmpty() ? null : costs.stream().reduce(BigDecimal.ZERO, BigDecimal::add)
+                        .divide(BigDecimal.valueOf(costs.size()), 2, java.math.RoundingMode.HALF_UP))
                 .build();
     }
     
     private InspectorDashboardResponse.VehicleStatus buildVehicleStatus() {
-        Long needingInspection = null; // not available: no definition of "needs inspection" yet
+        // Cars not inspected in the last year (same rule as GET /car-inspections/requiring-inspection)
+        Specification<Car> requiring = CarInspectionServiceImpl.requiringInspection(LocalDate.now().minusDays(365));
+        long needingInspection = scope().filter(ScopeContext::restrictsLocation)
+                .map(s -> carRepository.count(requiring.and(ScopeSpecifications.<Car>vehicles(s))))
+                .orElseGet(() -> carRepository.count(requiring));
         long failedInspections = inspections().stream()
                 .filter(i -> i.getInspectionPass() != null && !i.getInspectionPass())
-                .count();
-        long inMaintenance = carCount(CarStatus.MAINTENANCE);
-        
+                .count()
+                + motorcycleInspections().stream().filter(i -> Boolean.FALSE.equals(i.getPassed())).count();
+        long inMaintenance = carCount(CarStatus.MAINTENANCE) + motorcycleCount(MotorcycleStatus.MAINTENANCE);
+
         return InspectorDashboardResponse.VehicleStatus.builder()
                 .needingInspection(needingInspection)
                 .failedInspections(failedInspections)
@@ -874,15 +952,15 @@ public class DashboardServiceImpl implements DashboardService {
                         StorageLocation::getName,
                         loc -> (long) loc.getCurrentVehicleCount()
                 ));
-        
-        Map<String, Long> byStatus = new HashMap<>();
-        for (CarStatus status : CarStatus.values()) {
-            byStatus.put(status.name(), carCount(status));
-        }
-        
+
+        Map<String, Long> byStatus = carCountsByStatus();
+        Map<String, Long> motorcyclesByStatus = motorcycleCountsByStatus();
+
         return VehicleDistribution.builder()
                 .byLocation(byLocation)
                 .byStatus(byStatus)
+                .motorcyclesByStatus(motorcyclesByStatus)
+                .byType(inStockByType(byStatus, motorcyclesByStatus))
                 .build();
     }
     
@@ -990,12 +1068,14 @@ public class DashboardServiceImpl implements DashboardService {
     }
     
     private MaintenanceStatus buildMaintenanceStatus() {
-        long vehiclesInMaintenance = carCount(CarStatus.MAINTENANCE);
+        long vehiclesInMaintenance = carCount(CarStatus.MAINTENANCE) + motorcycleCount(MotorcycleStatus.MAINTENANCE);
 
-        // Cars in maintenance per storage location (cars without a location under "Unassigned")
-        Map<String, Long> byLocation = carsByStatus(CarStatus.MAINTENANCE).stream()
+        // Vehicles (cars and motorcycles) in maintenance per storage location ("Unassigned" without one)
+        Map<String, Long> byLocation = java.util.stream.Stream.concat(
+                        carsByStatus(CarStatus.MAINTENANCE).stream().map(Car::getStorageLocation),
+                        motorcyclesByStatus(MotorcycleStatus.MAINTENANCE).stream().map(Motorcycle::getStorageLocation))
                 .collect(Collectors.groupingBy(
-                        c -> c.getStorageLocation() != null ? c.getStorageLocation().getName() : "Unassigned",
+                        location -> location != null ? location.getName() : "Unassigned",
                         Collectors.counting()));
 
         return MaintenanceStatus.builder()
@@ -1063,17 +1143,16 @@ public class DashboardServiceImpl implements DashboardService {
                 .count();
     }
     
+    /** Average days in inventory of AVAILABLE cars and motorcycles with a purchase date. */
     private Double calculateAverageInventoryAge() {
-        List<Car> availableCars = carsByStatus(CarStatus.AVAILABLE);
-        if (availableCars.isEmpty()) return 0.0;
-        
-        double totalDays = availableCars.stream()
-                .filter(car -> car.getPurchaseDate() != null)
-                .mapToInt(car -> calculateDaysInInventory(car.getPurchaseDate()))
+        double avg = java.util.stream.Stream.concat(
+                        carsByStatus(CarStatus.AVAILABLE).stream().map(Car::getPurchaseDate),
+                        motorcyclesByStatus(MotorcycleStatus.AVAILABLE).stream().map(Motorcycle::getPurchaseDate))
+                .filter(Objects::nonNull)
+                .mapToInt(this::calculateDaysInInventory)
                 .average()
                 .orElse(0.0);
-        
-        return Math.round(totalDays * 100.0) / 100.0;
+        return Math.round(avg * 100.0) / 100.0;
     }
     
     private int calculateDaysInInventory(LocalDate purchaseDate) {
@@ -1139,6 +1218,61 @@ public class DashboardServiceImpl implements DashboardService {
             spec = spec.and((r, q, cb) -> cb.equal(r.get("status"), status));
         }
         return carRepository.count(spec);
+    }
+
+    private Map<String, Long> carCountsByStatus() {
+        Map<String, Long> byStatus = new LinkedHashMap<>();
+        for (CarStatus status : CarStatus.values()) {
+            byStatus.put(status.name(), carCount(status));
+        }
+        return byStatus;
+    }
+
+    private Map<String, Long> motorcycleCountsByStatus() {
+        Map<String, Long> byStatus = new LinkedHashMap<>();
+        for (MotorcycleStatus status : MotorcycleStatus.values()) {
+            byStatus.put(status.name(), motorcycleCount(status));
+        }
+        return byStatus;
+    }
+
+    /** Vehicles in stock per type: cars not SOLD, motorcycles not SOLD or EXPORTED. */
+    private static Map<String, Long> inStockByType(Map<String, Long> carsByStatus, Map<String, Long> motorcyclesByStatus) {
+        Map<String, Long> byType = new LinkedHashMap<>();
+        byType.put("CAR", carsByStatus.entrySet().stream()
+                .filter(e -> !e.getKey().equals(CarStatus.SOLD.name()))
+                .mapToLong(Map.Entry::getValue).sum());
+        byType.put("MOTORCYCLE", motorcyclesByStatus.entrySet().stream()
+                .filter(e -> !e.getKey().equals(MotorcycleStatus.SOLD.name())
+                        && !e.getKey().equals(MotorcycleStatus.EXPORTED.name()))
+                .mapToLong(Map.Entry::getValue).sum());
+        return byType;
+    }
+
+    /** @param status null counts every motorcycle; location-scoped like cars */
+    private long motorcycleCount(MotorcycleStatus status) {
+        Optional<ScopeContext> scope = scope().filter(ScopeContext::restrictsLocation);
+        if (scope.isEmpty()) {
+            if (status == null) {
+                return motorcycleRepository.count();
+            }
+            Long count = motorcycleRepository.countByStatus(status);
+            return count != null ? count : 0L;
+        }
+        Specification<Motorcycle> spec = ScopeSpecifications.vehicles(scope.get());
+        if (status != null) {
+            spec = spec.and((r, q, cb) -> cb.equal(r.get("status"), status));
+        }
+        return motorcycleRepository.count(spec);
+    }
+
+    private List<Motorcycle> motorcyclesByStatus(MotorcycleStatus status) {
+        return visible(motorcycleRepository.findByStatus(status), (s, m) -> s.allowsVehicle(null, m));
+    }
+
+    private List<com.wheelshiftpro.entity.MotorcycleInspection> motorcycleInspections() {
+        return visible(motorcycleInspectionRepository.findAll(),
+                (s, inspection) -> s.allowsVehicle(null, inspection.getMotorcycle()));
     }
 
     private List<Car> carsByStatus(CarStatus status) {
