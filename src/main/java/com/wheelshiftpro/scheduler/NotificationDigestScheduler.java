@@ -36,6 +36,12 @@ public class NotificationDigestScheduler {
     private final NotificationJobRepository jobRepository;
     private final NotificationKafkaProducer kafkaProducer;
 
+    @org.springframework.beans.factory.annotation.Value("${notification.delivery.max-attempts:4}")
+    private int maxAttempts = 4;
+
+    @org.springframework.beans.factory.annotation.Value("${notification.digest.send-timeout-seconds:30}")
+    private long sendTimeoutSeconds = 30;
+
     @Scheduled(cron = "${notification.digest.cron:0 0 * * * *}")  // Every hour at :00
     @SchedulerLock(name = "NotificationDigestScheduler", lockAtMostFor = "55m", lockAtLeastFor = "5m")
     @Transactional(rollbackFor = Exception.class)
@@ -96,13 +102,38 @@ public class NotificationDigestScheduler {
             .createdAt(LocalDateTime.now())
             .build();
         
-        // Publish to Kafka
-        kafkaProducer.publishJobMessage(digestMessage);
-        
+        // Publish to Kafka and wait for the broker's answer: the jobs are SENT only if the digest really went out
+        // (issue 037). On failure they stay SCHEDULED for the next run, with retries/last_error, and are
+        // CANCELLED after notification.delivery.max-attempts.
+        try {
+            kafkaProducer.publishJobMessage(digestMessage).get(sendTimeoutSeconds, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            String error = NotificationKafkaProducer.truncate(
+                    "Digest send failed: " + NotificationKafkaProducer.rootMessage(e));
+            LocalDateTime now = LocalDateTime.now();
+            jobs.forEach(job -> {
+                int attempts = (job.getRetries() != null ? job.getRetries() : 0) + 1;
+                job.setRetries(attempts);
+                job.setLastError(error);
+                job.setUpdatedAt(now);
+                if (attempts >= maxAttempts) {
+                    job.setStatus(NotificationStatus.CANCELLED);
+                }
+            });
+            jobRepository.saveAll(jobs);
+            log.error("Digest for {}:{} not sent ({} jobs kept for the next run): {}",
+                    firstJob.getRecipientType(), firstJob.getRecipientId(), jobs.size(), error);
+            return;
+        }
+
         // Mark all jobs as SENT
+        LocalDateTime sentAt = LocalDateTime.now();
         jobs.forEach(job -> {
             job.setStatus(NotificationStatus.SENT);
-            job.setSentAt(LocalDateTime.now());
+            job.setSentAt(sentAt);
         });
         jobRepository.saveAll(jobs);
         

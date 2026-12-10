@@ -49,55 +49,25 @@ public class RedisConfig {
                 .serializeValuesWith(RedisSerializationContext.SerializationPair.fromSerializer(createJsonSerializer()))
                 .disableCachingNullValues();
 
-        // Cache-specific configurations with custom TTLs
+        // The cache regions in use (issue 031). Only data that is the same for every caller is cached, so a
+        // data-scoped employee can never be served someone else's results; dashboards are keyed per employee.
         Map<String, RedisCacheConfiguration> cacheConfigurations = new HashMap<>();
-        
-        // Dashboard caches - refresh frequently for real-time data
+
+        // Dashboards (per employee) — evicted after every business write by DashboardCacheEvictionAspect
         cacheConfigurations.put("adminDashboard", defaultConfig.entryTtl(Duration.ofMinutes(5)));
         cacheConfigurations.put("salesDashboard", defaultConfig.entryTtl(Duration.ofMinutes(5)));
         cacheConfigurations.put("inspectorDashboard", defaultConfig.entryTtl(Duration.ofMinutes(5)));
         cacheConfigurations.put("financeDashboard", defaultConfig.entryTtl(Duration.ofMinutes(5)));
         cacheConfigurations.put("storeManagerDashboard", defaultConfig.entryTtl(Duration.ofMinutes(5)));
-        
-        // Car and inventory caches - moderate refresh rate
-        cacheConfigurations.put("cars", defaultConfig.entryTtl(Duration.ofMinutes(15)));
-        cacheConfigurations.put("carDetails", defaultConfig.entryTtl(Duration.ofMinutes(15)));
+
+        // Vehicle model catalogues — evicted on every model create/update/delete
         cacheConfigurations.put("carModels", defaultConfig.entryTtl(Duration.ofHours(1)));
-        cacheConfigurations.put("carStatistics", defaultConfig.entryTtl(Duration.ofMinutes(10)));
-        
-        // Client and employee caches - less frequent changes
-        cacheConfigurations.put("clients", defaultConfig.entryTtl(Duration.ofMinutes(30)));
-        cacheConfigurations.put("employees", defaultConfig.entryTtl(Duration.ofMinutes(30)));
-        
-        // Sales and financial caches - critical data
-        cacheConfigurations.put("sales", defaultConfig.entryTtl(Duration.ofMinutes(10)));
-        cacheConfigurations.put("financialTransactions", defaultConfig.entryTtl(Duration.ofMinutes(10)));
-        cacheConfigurations.put("revenueMetrics", defaultConfig.entryTtl(Duration.ofMinutes(5)));
-        
-        // Inquiry and reservation caches - frequently updated
-        cacheConfigurations.put("inquiries", defaultConfig.entryTtl(Duration.ofMinutes(10)));
-        cacheConfigurations.put("reservations", defaultConfig.entryTtl(Duration.ofMinutes(10)));
-        
-        // Storage location caches - relatively static
-        cacheConfigurations.put("storageLocations", defaultConfig.entryTtl(Duration.ofMinutes(30)));
-        cacheConfigurations.put("locationCapacity", defaultConfig.entryTtl(Duration.ofMinutes(5)));
-        
-        // Task and event caches
-        cacheConfigurations.put("tasks", defaultConfig.entryTtl(Duration.ofMinutes(10)));
-        cacheConfigurations.put("events", defaultConfig.entryTtl(Duration.ofMinutes(15)));
-        
-        // Inspection caches
-        cacheConfigurations.put("inspections", defaultConfig.entryTtl(Duration.ofMinutes(15)));
-        
-        // RBAC caches - rarely change, cache longer
+        cacheConfigurations.put("motorcycleModels", defaultConfig.entryTtl(Duration.ofHours(1)));
+
+        // RBAC catalogue — roles and permissions are fixed in code (seeded rows); time-based expiry only
         cacheConfigurations.put("roles", defaultConfig.entryTtl(Duration.ofHours(2)));
         cacheConfigurations.put("permissions", defaultConfig.entryTtl(Duration.ofHours(2)));
-        cacheConfigurations.put("employeeRoles", defaultConfig.entryTtl(Duration.ofMinutes(30)));
-        
-        // Notification caches
-        cacheConfigurations.put("notifications", defaultConfig.entryTtl(Duration.ofMinutes(5)));
-        cacheConfigurations.put("notificationTemplates", defaultConfig.entryTtl(Duration.ofHours(1)));
-        
+
         return RedisCacheManager.builder(connectionFactory)
                 .cacheDefaults(defaultConfig)
                 .withInitialCacheConfigurations(cacheConfigurations)
@@ -130,7 +100,7 @@ public class RedisConfig {
      * Create JSON serializer with Java 8 time support
      */
     @SuppressWarnings("removal")
-    private GenericJackson2JsonRedisSerializer createJsonSerializer() {
+    static GenericJackson2JsonRedisSerializer createJsonSerializer() {
         ObjectMapper objectMapper = new ObjectMapper();
         
         // Register Java 8 time module for LocalDate, LocalDateTime, etc.

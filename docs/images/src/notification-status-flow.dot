@@ -7,18 +7,23 @@ digraph NotificationStatusFlow {
   PENDING   [fillcolor="#dbeafe"];
   SCHEDULED [fillcolor="#fef3c7"];
   SENT      [fillcolor="#dcfce7"];
-  FAILED    [fillcolor="#f8fafc", style="rounded,filled,dashed", fontcolor="#64748b", color="#94a3b8"];
-  CANCELLED [fillcolor="#f8fafc", style="rounded,filled,dashed", fontcolor="#64748b", color="#94a3b8"];
+  FAILED    [fillcolor="#fee2e2"];
+  CANCELLED [fillcolor="#e2e8f0"];
 
   start -> PENDING   [label=" job created\n frequency = IMMEDIATE"];
   start -> SCHEDULED [label=" job created\n frequency = DIGEST"];
   PENDING -> SCHEDULED [label=" consumer: inside quiet hours\n / scheduled_for = quiet-hours end"];
-  PENDING -> SENT [label=" consumer: published to Redis\n / sent_at = now"];
-  SCHEDULED -> SENT [label=" NotificationDigestScheduler (hourly)\n [scheduled_for ≤ now]\n / one summary message for all due jobs"];
-  SCHEDULED -> PENDING [label=" processScheduledNotifications()\n [scheduled_for < now]\n (defined, but no scheduler calls it)", style=dashed, color="#94a3b8", fontcolor="#64748b"];
+  PENDING -> SENT [label=" consumer: published to Redis\n (email: mail sent)\n / sent_at = now"];
+  SCHEDULED -> SENT [label=" NotificationDigestScheduler (hourly)\n [scheduled_for ≤ now, send acknowledged]\n / one summary message for all due jobs"];
+  SCHEDULED -> CANCELLED [label=" digest send failed\n max-attempts times"];
 
-  note [shape=note, fillcolor="#fff7ed", color="#c2410c", fontsize=10, label="FAILED and CANCELLED exist in the enum\n(and FAILED is counted in stats) but no code\nsets them yet, and retries is never incremented.\nRead state is separate: read_at (NULL = unread),\nset by PUT /{id}/read and /me/read-all in any status."];
-  FAILED -> note [style=invis];
+  PENDING -> FAILED [label=" Kafka send failed, or\n delivery failed in the consumer\n / retries + 1, last_error"];
+  FAILED -> PENDING [label=" NotificationRepublishScheduler\n [after back-off 60 s · 2^(retries−1), ≤ 1 h]\n / re-sent to Kafka"];
+  FAILED -> CANCELLED [label=" retries ≥ max-attempts (4:\n first send + 3 retries)"];
+  PENDING -> PENDING [label=" republisher: not delivered after 5 min\n (lost send, full executor)\n / re-sent, retries + 1"];
+  PENDING -> CANCELLED [label=" stuck and retries ≥ max-attempts,\n or e-mail recipient has no address"];
+
+  note [shape=note, fillcolor="#fff7ed", color="#c2410c", fontsize=10, label="Consumers act only on PENDING jobs, so a\nre-sent message is never delivered twice.\nRead state is separate: read_at (NULL = unread),\nset by PUT /{id}/read and /me/read-all in any status;\nFAILED and CANCELLED jobs stay in the inbox."];
+  CANCELLED -> note [style=invis];
   { rank=same; FAILED; CANCELLED; }
-  SENT -> FAILED [style=invis];
 }

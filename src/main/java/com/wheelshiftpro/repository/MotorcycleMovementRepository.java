@@ -16,7 +16,8 @@ import java.util.List;
  * Provides data access methods for tracking motorcycle location changes.
  */
 @Repository
-public interface MotorcycleMovementRepository extends JpaRepository<MotorcycleMovement, Long> {
+public interface MotorcycleMovementRepository extends JpaRepository<MotorcycleMovement, Long>,
+        org.springframework.data.jpa.repository.JpaSpecificationExecutor<MotorcycleMovement> {
 
     /**
      * Find all movements for a specific motorcycle

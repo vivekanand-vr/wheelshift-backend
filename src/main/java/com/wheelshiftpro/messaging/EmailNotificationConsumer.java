@@ -9,7 +9,6 @@ import com.wheelshiftpro.repository.EmployeeRepository;
 import com.wheelshiftpro.repository.notifications.NotificationJobRepository;
 import com.wheelshiftpro.service.mail.MailService;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.mail.MailException;
@@ -20,9 +19,9 @@ import java.time.LocalDateTime;
 
 /**
  * Delivers EMAIL notification jobs (issue 025). Only a PENDING job is sent; the job then becomes SENT.
- * A mail failure increments {@code retries} and records {@code lastError}; the record is retried by the container
- * (see {@code KafkaConfig}) until {@code notification.email.max-attempts}, after which the job is marked FAILED
- * and acknowledged. A job whose recipient has no email address is FAILED at once.
+ * A mail failure marks the job FAILED ({@code retries + 1}, {@code last_error}); {@code NotificationRepublishScheduler}
+ * retries it with back-off and cancels it after {@code notification.delivery.max-attempts} (issues 037 / 039).
+ * A job whose recipient has no email address cannot succeed and is CANCELLED at once.
  */
 @Component
 @Slf4j
@@ -32,18 +31,15 @@ public class EmailNotificationConsumer {
     private final EmployeeRepository employeeRepository;
     private final ClientRepository clientRepository;
     private final MailService mailService;
-    private final int maxAttempts;
 
     public EmailNotificationConsumer(NotificationJobRepository jobRepository,
                                      EmployeeRepository employeeRepository,
                                      ClientRepository clientRepository,
-                                     MailService mailService,
-                                     @Value("${notification.email.max-attempts:3}") int maxAttempts) {
+                                     MailService mailService) {
         this.jobRepository = jobRepository;
         this.employeeRepository = employeeRepository;
         this.clientRepository = clientRepository;
         this.mailService = mailService;
-        this.maxAttempts = maxAttempts;
     }
 
     @KafkaListener(
@@ -85,19 +81,11 @@ public class EmailNotificationConsumer {
         try {
             mailService.send(address, subject, body);
         } catch (MailException e) {
-            int attempts = (job.getRetries() != null ? job.getRetries() : 0) + 1;
-            job.setRetries(attempts);
-            job.setLastError(truncate(e.getMessage()));
-            job.setUpdatedAt(LocalDateTime.now());
-            if (attempts >= maxAttempts) {
-                job.setStatus(NotificationStatus.FAILED);
-                jobRepository.save(job);
-                log.error("Email job {} failed after {} attempts: {}", job.getId(), attempts, e.getMessage());
-                ack.acknowledge();
-                return;
-            }
-            jobRepository.save(job);
-            throw e; // retried by the container's error handler
+            // FAILED with retries + 1; NotificationRepublishScheduler retries it with back-off, then CANCELLED
+            log.error("Email job {} failed: {}", job.getId(), e.getMessage());
+            jobRepository.recordFailure(job.getId(), truncate("Mail send failed: " + e.getMessage()), LocalDateTime.now());
+            ack.acknowledge();
+            return;
         }
 
         job.setStatus(NotificationStatus.SENT);
@@ -115,8 +103,9 @@ public class EmailNotificationConsumer {
         };
     }
 
+    /** A failure that retrying cannot fix: CANCELLED at once. */
     private void fail(NotificationJob job, String error) {
-        job.setStatus(NotificationStatus.FAILED);
+        job.setStatus(NotificationStatus.CANCELLED);
         job.setLastError(error);
         job.setUpdatedAt(LocalDateTime.now());
         jobRepository.save(job);

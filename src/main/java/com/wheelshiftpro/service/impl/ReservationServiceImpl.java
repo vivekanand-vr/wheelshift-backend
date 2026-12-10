@@ -543,7 +543,7 @@ public class ReservationServiceImpl implements ReservationService {
     // ---- data scope ----
 
     /** Reservations follow the vehicle's location, and the client under ASSIGNMENT / DEPARTMENT scope. */
-    static Specification<Reservation> scopeSpec(ScopeContext scope) {
+    public static Specification<Reservation> scopeSpec(ScopeContext scope) {
         return ScopeSpecifications.<Reservation>vehicleLocation(scope, "car", "motorcycle")
                 .and(ScopeSpecifications.clientRelation(scope, root -> root.get("client").get("id")));
     }

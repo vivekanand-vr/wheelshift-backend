@@ -658,17 +658,17 @@ IN_PROGRESS → CLOSED
 
 ### 10.3 Expire Reservations (Automated)
 
-**Triggered by:** `ReservationExpiryScheduler` (every 5 minutes by default — `reservation.expiry.check-interval-ms`, ShedLock-guarded)
+**Triggered by:** `ReservationExpiryScheduler` (every 5 minutes by default — `reservation.expiry.check-interval-ms`, ShedLock-guarded), which delegates to `ReservationService.expireReservations()` — the only code path that expires reservations
 
 **Logic:**
-- Find all reservations where `expiryDate < NOW()` and `status = CONFIRMED or PENDING`
+- Find all reservations where `expiryDate < NOW()` and `status = CONFIRMED or PENDING` (never `FULFILLED`)
 
 **Side Effects (per reservation):**
 1. ✅ Reservation status → `EXPIRED`
-2. ✅ **Vehicle Status** — Vehicle status reverts to `AVAILABLE`
+2. ✅ **Vehicle Status** — the car or motorcycle reverts to `AVAILABLE`, but only while it is still `RESERVED` (a vehicle sold or moved to maintenance meanwhile is untouched). Vehicles left `RESERVED` by the old job were repaired once by V41.
 3. 🔔 **Notify Client** — Reservation has expired — ❌ *not implemented yet*
 4. 🔔 **Notify Sales Employee** assigned to the inquiry (if any) — Reservation expired, follow up with client — ❌ *not implemented yet* (reservations do not link to the inquiry; store managers get `RESERVATION_EXPIRED`, and `RESERVATION_EXPIRING` 24 h before)
-5. 📝 **Audit Log**
+5. 📝 **Audit Log** — `STATUS_CHANGE` "Reservation expired (automated)" (HIGH)
 
 ---
 
@@ -1111,7 +1111,7 @@ Notifications are created by business events listed throughout this document. Ea
 - ✅ Respect employee **quiet hours** — do not deliver notifications outside configured working hours; queue instead
 - ✅ Respect **opt-out preferences** — if an employee has opted out of a notification type, do not send it
 - ✅ **Digest Mode** — if employee has digest mode enabled, batch notifications into periodic summaries
-- ⚠️ **Retry** — if delivery fails, retry up to 3 times with exponential backoff
+- ✅ **Retry** — if delivery fails, retry up to 3 times with exponential backoff — *implemented*: the job becomes `FAILED` (`retries`, `lastError`); `NotificationRepublishScheduler` re-sends it after 1, 2, 4 min (`notification.delivery.backoff-seconds` doubled, max 1 h) and marks it `CANCELLED` after the 4th failed attempt (`notification.delivery.max-attempts=4`)
 
 ---
 

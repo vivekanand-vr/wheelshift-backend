@@ -302,7 +302,7 @@ public class CarInspectionServiceImpl implements CarInspectionService {
     // ---- data scope ----
 
     /** Inspections follow the inspected vehicle's storage location. */
-    static Specification<CarInspection> scopeSpec(ScopeContext scope) {
+    public static Specification<CarInspection> scopeSpec(ScopeContext scope) {
         return ScopeSpecifications.vehicleLocation(scope, "car", null);
     }
 

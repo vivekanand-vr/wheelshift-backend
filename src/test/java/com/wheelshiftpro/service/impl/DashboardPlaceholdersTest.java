@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.service.dashboard.DashboardQueries;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wheelshiftpro.config.JacksonConfig;
@@ -97,6 +98,36 @@ class DashboardPlaceholdersTest {
         when(carRepository.findAll(any(Specification.class), any(Pageable.class))).thenReturn((Page) empty);
         when(carRepository.findAll(any(Pageable.class))).thenReturn((Page) empty);
         when(notificationService.getNotificationsForRecipient(any(), any(), any(), any())).thenReturn((Page) empty);
+        queries = emptyQueries();
+        ReflectionTestUtils.setField(dashboard, "queries", queries);
+    }
+
+    private DashboardQueries queries;
+
+    /** DashboardQueries answering "empty database" for every query (issue 032 moved the reads there). */
+    static DashboardQueries emptyQueries() {
+        return org.mockito.Mockito.mock(DashboardQueries.class, inv -> {
+            Class<?> type = inv.getMethod().getReturnType();
+            if (type == DashboardQueries.SaleTotals.class) {
+                return DashboardQueries.SaleTotals.EMPTY;
+            }
+            if (type == DashboardQueries.ProfitTotals.class) {
+                return new DashboardQueries.ProfitTotals(0, BigDecimal.ZERO, BigDecimal.ZERO, null);
+            }
+            if (type == DashboardQueries.InspectionStats.class) {
+                return new DashboardQueries.InspectionStats(0, 0, 0, 0, 0, BigDecimal.ZERO);
+            }
+            if (type == BigDecimal.class) {
+                return BigDecimal.ZERO;
+            }
+            if (type == java.util.Map.class) {
+                return new java.util.HashMap<>();
+            }
+            if (type == List.class) {
+                return new ArrayList<>();
+            }
+            return org.mockito.Mockito.RETURNS_DEFAULTS.answer(inv);
+        });
     }
 
     /**
@@ -139,7 +170,10 @@ class DashboardPlaceholdersTest {
         Car car = Car.builder().carModel(suv).purchasePrice(new BigDecimal("80")).status(CarStatus.SOLD).build();
         car.setId(1L);
         Sale sale = Sale.builder().car(car).salePrice(new BigDecimal("100")).build();
-        when(saleRepository.findAll()).thenReturn(List.of(sale));
+        when(queries.profitTotals(any())).thenReturn(new DashboardQueries.ProfitTotals(1, new BigDecimal("100"),
+                new BigDecimal("80"), 20.0));
+        when(queries.bestBodyType(any())).thenReturn("SUV");
+        when(queries.firstSales(any(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of(sale));
         ReflectionTestUtils.setField(dashboard, "financeTotalBudget", new BigDecimal("1000"));
 
         FinanceDashboardResponse response = dashboard.getFinanceDashboard(1L);
@@ -155,7 +189,7 @@ class DashboardPlaceholdersTest {
     void inspector() throws Exception {
         StorageLocation location = StorageLocation.builder().name("Yard").totalCapacity(10).build();
         location.setId(1L);
-        when(storageLocationRepository.findAll()).thenReturn(List.of(location));
+        when(queries.locations(any())).thenReturn(List.of(location));
 
         InspectorDashboardResponse response = dashboard.getInspectorDashboard(1L);
         JsonNode node = toJson(response);
@@ -189,12 +223,12 @@ class DashboardPlaceholdersTest {
         yard.setId(1L);
         Car inMaintenance = Car.builder().status(CarStatus.MAINTENANCE).storageLocation(yard).build();
         inMaintenance.setId(5L);
-        when(carRepository.findByStatus(CarStatus.MAINTENANCE)).thenReturn(List.of(inMaintenance));
         when(carRepository.countByStatus(CarStatus.MAINTENANCE)).thenReturn(1L);
         CarMovement moved = CarMovement.builder().id(9L).car(inMaintenance).toLocation(yard)
                 .movedAt(LocalDateTime.now()).build();
-        when(carMovementRepository.findByMovedAtBetween(any(), any(), any())).thenReturn(new PageImpl<>(List.of(moved)));
-        when(motorcycleMovementRepository.findByMovedAtBetween(any(), any())).thenReturn(new ArrayList<>());
+        when(queries.carMovementsSince(any(), any())).thenReturn(1L);
+        when(queries.recentCarMovements(any(), any(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of(moved));
+        when(queries.maintenanceByLocation(any())).thenReturn(new java.util.HashMap<>(java.util.Map.of("North Yard", 1L)));
 
         StoreManagerDashboardResponse response = dashboard.getStoreManagerDashboard(1L);
         JsonNode node = toJson(response);

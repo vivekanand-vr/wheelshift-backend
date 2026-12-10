@@ -26,6 +26,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,6 +45,7 @@ public class MotorcycleModelServiceImpl implements MotorcycleModelService {
     private final AuditService auditService;
     private final EmployeeRepository employeeRepository;
 
+    @CacheEvict(cacheNames = "motorcycleModels", allEntries = true)
     @Override
     @Transactional(rollbackFor = Exception.class)
     public MotorcycleModelResponse createMotorcycleModel(MotorcycleModelRequest request) {
@@ -63,6 +66,7 @@ public class MotorcycleModelServiceImpl implements MotorcycleModelService {
         return motorcycleModelMapper.toResponse(saved);
     }
 
+    @CacheEvict(cacheNames = "motorcycleModels", allEntries = true)
     @Override
     @Transactional(rollbackFor = Exception.class)
     public MotorcycleModelResponse updateMotorcycleModel(Long id, MotorcycleModelRequest request) {
@@ -88,6 +92,7 @@ public class MotorcycleModelServiceImpl implements MotorcycleModelService {
         return motorcycleModelMapper.toResponse(updated);
     }
 
+    @Cacheable(cacheNames = "motorcycleModels", key = "'id:' + #a0")
     @Override
     @Transactional(readOnly = true)
     public MotorcycleModelResponse getMotorcycleModelById(Long id) {
@@ -99,6 +104,7 @@ public class MotorcycleModelServiceImpl implements MotorcycleModelService {
         return motorcycleModelMapper.toResponse(motorcycleModel);
     }
 
+    @Cacheable(cacheNames = "motorcycleModels", key = "'all:' + #a0 + ':' + #a1")
     @Override
     @Transactional(readOnly = true)
     public PageResponse<MotorcycleModelResponse> getAllMotorcycleModels(int page, int size) {
@@ -110,6 +116,7 @@ public class MotorcycleModelServiceImpl implements MotorcycleModelService {
         return buildPageResponse(motorcycleModelsPage);
     }
 
+    @CacheEvict(cacheNames = "motorcycleModels", allEntries = true)
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteMotorcycleModel(Long id) {
@@ -131,6 +138,7 @@ public class MotorcycleModelServiceImpl implements MotorcycleModelService {
                 resolveCurrentEmployee(), label);
     }
 
+    @Cacheable(cacheNames = "motorcycleModels", key = "'search:' + #a0 + ':' + #a1 + ':' + #a2 + ':' + #a3 + ':' + #a4 + ':' + #a5")
     @Override
     @Transactional(readOnly = true)
     public PageResponse<MotorcycleModelResponse> searchMotorcycleModels(String make, String model, 
@@ -145,25 +153,28 @@ public class MotorcycleModelServiceImpl implements MotorcycleModelService {
         return buildPageResponse(motorcycleModelsPage);
     }
 
+    @Cacheable(cacheNames = "motorcycleModels", key = "'makes'")
     @Override
     @Transactional(readOnly = true)
     public List<String> getAllMakes() {
         log.debug("Fetching all makes");
-        return motorcycleModelRepository.findDistinctMakes();
+        return new java.util.ArrayList<>(motorcycleModelRepository.findDistinctMakes());
     }
 
+    @Cacheable(cacheNames = "motorcycleModels", key = "'models:' + #a0")
     @Override
     @Transactional(readOnly = true)
     public List<String> getModelsByMake(String make) {
         log.debug("Fetching models for make: {}", make);
-        return motorcycleModelRepository.findDistinctModelsByMake(make);
+        return new java.util.ArrayList<>(motorcycleModelRepository.findDistinctModelsByMake(make));
     }
 
+    @Cacheable(cacheNames = "motorcycleModels", key = "'variants:' + #a0 + ':' + #a1")
     @Override
     @Transactional(readOnly = true)
     public List<String> getVariantsByMakeAndModel(String make, String model) {
         log.debug("Fetching variants for make: {}, model: {}", make, model);
-        return motorcycleModelRepository.findDistinctVariantsByMakeAndModel(make, model);
+        return new java.util.ArrayList<>(motorcycleModelRepository.findDistinctVariantsByMakeAndModel(make, model));
     }
 
     @Override
@@ -178,12 +189,13 @@ public class MotorcycleModelServiceImpl implements MotorcycleModelService {
         return Arrays.asList(MotorcycleVehicleType.values());
     }
 
+    @Cacheable(cacheNames = "motorcycleModels", key = "'active'")
     @Override
     @Transactional(readOnly = true)
     public List<MotorcycleModelResponse> getActiveModels() {
         log.debug("Fetching active motorcycle models");
         List<MotorcycleModel> activeModels = motorcycleModelRepository.findByIsActiveTrue();
-        return motorcycleModelMapper.toResponseList(activeModels);
+        return new java.util.ArrayList<>(motorcycleModelMapper.toResponseList(activeModels));
     }
 
     @Override

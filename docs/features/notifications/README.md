@@ -44,7 +44,8 @@ Three delivery rule systems control when and how notifications are sent:
 // 2. Check quiet hours in the recipient's zone (exact event-type preference, else ALL)
 // 3. If quiet: reschedule job to quiet hours end + save with status=SCHEDULED
 // 4. If not: publish to Redis Pub/Sub for SSE delivery, mark SENT, ack
-// Any exception propagates: the container retries, then dead-letters the record
+// A delivery failure marks the job FAILED (retries + 1, lastError) and acks: NotificationRepublishScheduler retries it
+// A missing job or unreadable message propagates: the container retries, then dead-letters the record
 ```
 
 **Digest Batching (Phase 3 — Scheduler):**
@@ -97,10 +98,11 @@ How Apache Kafka and Redis work together to deliver notifications reliably acros
 | Setting | Value |
 |---------|-------|
 | Topics | `notification.jobs.inapp`, `notification.jobs.email` (3 partitions each), plus `.DLT` dead-letter topics for both |
-| Email consumer | `EmailNotificationConsumer`: sends PENDING EMAIL jobs, counts `retries` / `lastError`, marks `FAILED` after `notification.email.max-attempts` (3); a recipient without an address fails at once; subject/body come from the channel's template, else the `IN_APP` one |
+| Email consumer | `EmailNotificationConsumer`: sends PENDING EMAIL jobs; a mail failure marks the job `FAILED` (`retries` / `lastError`) for the republisher; a recipient without an address is `CANCELLED` at once; subject/body come from the channel's template, else the `IN_APP` one |
 | Producer | idempotent, `acks=all`, `retries=3`, key = `recipientId` |
 | Consumer | group `notification-inapp-consumer-group`, concurrency 2, `AckMode.MANUAL_IMMEDIATE` |
-| Broker (docker-compose) | single KRaft node, replication factor 1, auto-create topics on |
+| Broker (docker-compose) | single KRaft node (`apache/kafka:4.1.2`), replication factor 1, auto-create off (topics declared by the app). Production: RF 3, `min.insync.replicas` 2, SASL_SSL, see [`deployment/KAFKA.md`](../../deployment/KAFKA.md) |
+| Retries | `notification.delivery.max-attempts` (4: first send + 3 retries), `backoff-seconds` (60, doubled per retry, max 1 h), `stuck-after-seconds` (300), `republish-interval-ms` (60000); digest send wait `notification.digest.send-timeout-seconds` (30) |
 | Redis channel | `notification:{RECIPIENT_TYPE}:{recipientId}`, listener pattern `notification:*:*` |
 
 ### Why This Design?
@@ -128,7 +130,7 @@ How Apache Kafka and Redis work together to deliver notifications reliably acros
 
 ![Delivery guarantees sequence](../../images/notification-message-sequence.png)
 
-*Jobs are published only after the transaction that created them commits, so the consumer always finds the job row. The offset is committed only after the job was handled (delivered and `SENT`, rescheduled, or skipped as not due). A failure is not swallowed: the container's `DefaultErrorHandler` retries the record (`notification.kafka.retry.attempts`, default 4, `notification.kafka.retry.interval-ms` apart) and then publishes it to `notification.jobs.inapp.DLT` with the exception in the headers, so nothing is skipped silently.*
+*Jobs are published only after the transaction that created them commits, so the consumer always finds the job row. The offset is committed only after the job was handled (delivered and `SENT`, rescheduled, or skipped as not due). A failure is not swallowed. A failed send (broker down, full executor) or a failed delivery marks the job `FAILED`; `NotificationRepublishScheduler` re-sends it with back-off and cancels it after `notification.delivery.max-attempts`, and it also re-sends `PENDING` jobs that were never delivered. A message that cannot be handled at all (job missing, unreadable payload) is retried by the container's `DefaultErrorHandler` (`notification.kafka.retry.attempts`, default 4, `notification.kafka.retry.interval-ms` apart) and then published to its `.DLT` topic with the exception in the headers.*
 
 ---
 
@@ -650,7 +652,7 @@ enum DeliveryStatus { SENT, DELIVERED, BOUNCED, FAILED }
 
 ![NotificationJob status flow](../../images/notification-status-flow.png)
 
-*`PENDING` → `SENT` when the consumer hands the job to Redis; quiet hours and `DIGEST` park it in `SCHEDULED` until the hourly digest. `FAILED` and `CANCELLED` exist in the enum but nothing sets them yet, and `retries` is never incremented.*
+*`PENDING` → `SENT` when the consumer hands the job to Redis (or the mail is sent); quiet hours and `DIGEST` park it in `SCHEDULED` until the hourly digest, which marks jobs `SENT` only once Kafka acknowledged the summary. A failed send or delivery makes the job `FAILED` (`retries` + 1, `lastError`); `NotificationRepublishScheduler` puts it back to `PENDING` and re-sends it after a back-off, and marks it `CANCELLED` after `notification.delivery.max-attempts`. `PENDING` jobs not delivered within `stuck-after-seconds` are re-sent too. `FAILED` and `CANCELLED` jobs stay in the inbox list and the unread count; `/stats` counts them separately.*
 
 **Read state is separate from delivery state.** `status` / `sentAt` say whether a job was delivered (set by the consumer and the digest job). `readAt` says whether the recipient read it: unread = `readAt IS NULL`, set only by `PUT /{id}/read` and `PUT /me/read-all` (which marks every unread job of the channel, whatever its delivery status). `NotificationJobResponse` carries `sentAt`, `readAt` and `read`. Migration V31 added `read_at` and treated every job delivered before it as read.
 

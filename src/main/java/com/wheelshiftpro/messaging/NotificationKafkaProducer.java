@@ -12,6 +12,7 @@ import org.springframework.kafka.support.SendResult;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
@@ -27,24 +28,38 @@ public class NotificationKafkaProducer {
     private final KafkaTemplate<String, NotificationJobMessage> kafkaTemplate;
     private final NotificationTemplateRepository templateRepository;
     private final NotificationTemplateService templateService;
+    private final com.wheelshiftpro.repository.notifications.NotificationJobRepository jobRepository;
 
     /**
      * Publish a notification job to Kafka on the {@code notificationExecutor} thread pool.
      * Callers invoke it only after the job row is committed ({@code NotificationServiceImpl} registers it as an
      * after-commit action), so the consumer always finds the job.
+     *
+     * <p>A send that fails (synchronously, or later in the send callback) marks the job FAILED with
+     * {@code retries + 1} and {@code last_error}; {@code NotificationRepublishScheduler} retries it with back-off.
+     * A send that never happens (executor queue full, process killed) leaves the job PENDING, and the re-publisher
+     * picks it up as stuck. Nothing is lost silently (issue 037).
      */
     @Async("notificationExecutor")
     public void publishJob(NotificationJob job) {
-        String topic = resolveTopic(job);
-        NotificationJobMessage message = buildMessage(job);
+        send(job);
+    }
 
-        CompletableFuture<SendResult<String, NotificationJobMessage>> future =
-                kafkaTemplate.send(topic, String.valueOf(job.getRecipientId()), message);
+    /** Sends the job on the calling thread (the re-publisher uses this); failures are recorded on the job. */
+    public void send(NotificationJob job) {
+        String topic = resolveTopic(job);
+        CompletableFuture<SendResult<String, NotificationJobMessage>> future;
+        try {
+            NotificationJobMessage message = buildMessage(job);
+            future = kafkaTemplate.send(topic, String.valueOf(job.getRecipientId()), message);
+        } catch (RuntimeException e) {
+            recordFailure(job, topic, e);
+            return;
+        }
 
         future.whenComplete((result, ex) -> {
             if (ex != null) {
-                log.error("Failed to publish notification job {} to topic {}: {}",
-                        job.getId(), topic, ex.getMessage());
+                recordFailure(job, topic, ex);
             } else {
                 log.debug("Published notification job {} to topic {} partition {} offset {}",
                         job.getId(), topic,
@@ -53,29 +68,37 @@ public class NotificationKafkaProducer {
             }
         });
     }
-    
+
+    private void recordFailure(NotificationJob job, String topic, Throwable ex) {
+        String error = truncate("Kafka send to " + topic + " failed: " + rootMessage(ex));
+        log.error("Failed to publish notification job {} to topic {}: {}", job.getId(), topic, error);
+        try {
+            jobRepository.recordFailure(job.getId(), error, LocalDateTime.now());
+        } catch (RuntimeException e) {
+            // The job stays PENDING; the re-publisher will find it as stuck
+            log.error("Could not record the failure of notification job {}: {}", job.getId(), e.getMessage());
+        }
+    }
+
     /**
-     * Publish a pre-built notification message to Kafka.
-     * Used for digest notifications and other custom messages.
+     * Publish a pre-built notification message (digest). Returns the send future so the caller can wait for the
+     * outcome: the digest marks its jobs SENT only after the send succeeded.
      */
-    @Async("notificationExecutor")
-    public void publishJobMessage(NotificationJobMessage message) {
+    public CompletableFuture<SendResult<String, NotificationJobMessage>> publishJobMessage(NotificationJobMessage message) {
         String topic = resolveTopicForChannel(message.getChannel());
+        return kafkaTemplate.send(topic, String.valueOf(message.getRecipientId()), message);
+    }
 
-        CompletableFuture<SendResult<String, NotificationJobMessage>> future =
-                kafkaTemplate.send(topic, String.valueOf(message.getRecipientId()), message);
+    public static String rootMessage(Throwable ex) {
+        Throwable root = ex;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
+        return root.getClass().getSimpleName() + (root.getMessage() != null ? ": " + root.getMessage() : "");
+    }
 
-        future.whenComplete((result, ex) -> {
-            if (ex != null) {
-                log.error("Failed to publish notification message {} to topic {}: {}",
-                        message.getJobId(), topic, ex.getMessage());
-            } else {
-                log.debug("Published notification message {} to topic {} partition {} offset {}",
-                        message.getJobId(), topic,
-                        result.getRecordMetadata().partition(),
-                        result.getRecordMetadata().offset());
-            }
-        });
+    public static String truncate(String text) {
+        return text != null && text.length() > 512 ? text.substring(0, 512) : text;
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────

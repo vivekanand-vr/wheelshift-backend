@@ -110,11 +110,24 @@ public class NotificationServiceImpl implements NotificationService {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    jobs.forEach(kafkaProducer::publishJob);
+                    jobs.forEach(NotificationServiceImpl.this::handOff);
                 }
             });
         } else {
-            jobs.forEach(kafkaProducer::publishJob);
+            jobs.forEach(this::handOff);
+        }
+    }
+
+    /**
+     * Hands one job to the producer. If the send cannot even be queued (executor full), the job simply stays
+     * PENDING and the re-publisher sends it; the business request that created it is never failed by this.
+     */
+    private void handOff(NotificationJob job) {
+        try {
+            kafkaProducer.publishJob(job);
+        } catch (RuntimeException e) {
+            log.warn("Notification job {} not queued for sending ({}); the re-publisher will retry it",
+                    job.getId(), e.getMessage());
         }
     }
 
@@ -375,14 +388,16 @@ public class NotificationServiceImpl implements NotificationService {
     @Override
     @Transactional(readOnly = true)
     public NotificationStatsResponse getNotificationStats(RecipientType recipientType, Long recipientId) {
-        Long total = jobRepository.countByRecipientTypeAndRecipientIdAndStatus(
-                recipientType, recipientId, null);
+        // (A null status in the derived count query meant "status IS NULL", so the total was always 0.)
+        Long total = jobRepository.countByRecipientTypeAndRecipientId(recipientType, recipientId);
         Long pending = jobRepository.countByRecipientTypeAndRecipientIdAndStatus(
                 recipientType, recipientId, NotificationStatus.PENDING);
         Long sent = jobRepository.countByRecipientTypeAndRecipientIdAndStatus(
                 recipientType, recipientId, NotificationStatus.SENT);
         Long failed = jobRepository.countByRecipientTypeAndRecipientIdAndStatus(
                 recipientType, recipientId, NotificationStatus.FAILED);
+        Long cancelled = jobRepository.countByRecipientTypeAndRecipientIdAndStatus(
+                recipientType, recipientId, NotificationStatus.CANCELLED);
         Long unread = jobRepository.countUnreadNotifications(
                 recipientType, recipientId, NotificationChannel.IN_APP);
         
@@ -392,6 +407,7 @@ public class NotificationServiceImpl implements NotificationService {
                 .pendingNotifications(pending != null ? pending : 0L)
                 .sentNotifications(sent != null ? sent : 0L)
                 .failedNotifications(failed != null ? failed : 0L)
+                .cancelledNotifications(cancelled != null ? cancelled : 0L)
                 .build();
     }
     

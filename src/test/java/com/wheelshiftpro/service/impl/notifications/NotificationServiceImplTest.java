@@ -673,4 +673,26 @@ class NotificationServiceImplTest {
             assertThat(count).isZero();
         }
     }
+
+    @Nested
+    @DisplayName("getNotificationStats (issue 039)")
+    class Stats {
+
+        @Test
+        @DisplayName("total counts every job; failed and cancelled are real counts")
+        void realCounts() {
+            when(jobRepository.countByRecipientTypeAndRecipientId(RecipientType.EMPLOYEE, 42L)).thenReturn(10L);
+            lenient().when(jobRepository.countByRecipientTypeAndRecipientIdAndStatus(any(), any(), any())).thenReturn(0L);
+            when(jobRepository.countByRecipientTypeAndRecipientIdAndStatus(RecipientType.EMPLOYEE, 42L, NotificationStatus.FAILED))
+                    .thenReturn(2L);
+            when(jobRepository.countByRecipientTypeAndRecipientIdAndStatus(RecipientType.EMPLOYEE, 42L, NotificationStatus.CANCELLED))
+                    .thenReturn(1L);
+
+            var stats = notificationService.getNotificationStats(RecipientType.EMPLOYEE, 42L);
+
+            assertThat(stats.getTotalNotifications()).isEqualTo(10L);
+            assertThat(stats.getFailedNotifications()).isEqualTo(2L);
+            assertThat(stats.getCancelledNotifications()).isEqualTo(1L);
+        }
+    }
 }

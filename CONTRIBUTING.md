@@ -253,18 +253,21 @@ wheelshift-backend/
 │   │       ├── application.properties          ← shared base (no secrets)
 │   │       ├── application-dev.properties      ← dev overrides
 │   │       ├── application-prod.properties     ← prod overrides (all env vars)
-│   │       ├── application-test.properties     ← test profile
 │   │       ├── logback-spring.xml              ← logging config
 │   │       ├── db/
-│   │       │   ├── migration/   ← V{n}__{Description}.sql  (Flyway-managed; latest V27)
+│   │       │   ├── migration/   ← V{n}__{Description}.sql  (Flyway-managed; latest V42)
 │   │       │   └── rollbacks/   ← rollback_V{n}.sql        (manual, documented)
 │   │       ├── META-INF/
 │   │       │   └── additional-spring-configuration-metadata.json
 │   │       └── templates/error/   ← Thymeleaf error pages
 │   │
-│   └── test/java/com/wheelshiftpro/
-│       ├── ArchitectureRulesTest.java   ← ArchUnit layer rules (run on every build)
-│       └── config/ controller/ scheduler/ security/ service/ utils/   ← unit/slice tests
+│   └── test/
+│       ├── java/com/wheelshiftpro/
+│       │   ├── ArchitectureRulesTest.java   ← ArchUnit layer rules (run on every build)
+│       │   ├── it/                          ← *IT integration tests (Testcontainers MySQL + Redis)
+│       │   └── config/ controller/ db/ messaging/ scheduler/ security/ service/ utils/   ← unit/slice tests
+│       └── resources/
+│           └── application-test.properties  ← test profile (integration tests)
 │
 ├── scripts/
 │   └── export-openapi.sh        ← writes docs/api/openapi.json
@@ -425,7 +428,7 @@ The checklist below uses a hypothetical **`ServiceRecord`** feature as the runni
 Create the next versioned script in `src/main/resources/db/migration/`:
 
 ```sql
--- File: V28__Add_Service_Records_Table.sql   (latest existing migration is V27)
+-- File: V43__Add_Service_Records_Table.sql   (latest existing migration is V42)
 CREATE TABLE service_records (
     id             BIGINT       NOT NULL AUTO_INCREMENT,
     car_id         BIGINT       NOT NULL,
@@ -445,7 +448,7 @@ Rules:
 - File name: `V{next_number}__{Description_In_Title_Case}.sql` (double underscore)
 - **Never modify** an existing migration — create a new one instead
 - Always include `created_at` / `updated_at` columns if the entity will extend `BaseEntity`
-- Add a matching rollback in `db/rollbacks/rollback_V28.sql`
+- Add a matching rollback in `db/rollbacks/rollback_V43.sql`
 - `DATETIME` columns hold **UTC** (JVM TZ and `hibernate.jdbc.time_zone` are pinned to UTC)
 
 ### Step 2 — Entity
@@ -779,8 +782,8 @@ Examples:
 ```
 V1__Initial_Schema.sql
 V4__Add_RBAC_Tables.sql
-V27__Allow_Repeat_Reservations_Per_Car.sql           ← latest
-V28__Add_Service_Records_Table.sql                    ← next one
+V42__Notification_Delivery_Retries.sql               ← latest
+V43__Add_Service_Records_Table.sql                    ← next one
 ```
 
 ### Rules
@@ -788,11 +791,11 @@ V28__Add_Service_Records_Table.sql                    ← next one
 1. **Never modify** a committed migration. Flyway checksums every file — a change causes startup failure.
 2. Create a **new migration** for any schema change (add a column → new `ALTER TABLE` script).
 3. Migrations run **automatically** on application startup in all environments.
-4. Write a matching `db/rollbacks/rollback_V{n}.sql` for every new migration (mandatory for destructive ones) so rollback steps are documented. Existing rollbacks: `rollback_V9.sql`, `rollback_V15.sql`, `rollback_V26.sql`.
-5. Test migrations locally by starting the app with Docker Compose — the DB is fresh on first run.
+4. Write a matching `db/rollbacks/rollback_V{n}.sql` for every new migration. `MigrationRollbackCoverageTest` fails the build when a migration from V27 on (or V20/V23) has none. Its header documents the pre-checks and the final `DELETE FROM flyway_schema_history WHERE version = '{n}';` step.
+5. `mvn verify` applies every migration to a fresh MySQL 8 (Testcontainers, `MigrationsIT`) and validates the schema against the entities; also try them on your Docker Compose database. MySQL-specific rules (generated columns over cascading foreign keys, trigger privileges, …) are only caught there, not by the H2 tests.
 6. Store timestamps as UTC — no timezone conversion in SQL defaults or triggers.
 
-The latest migration is **`V26__Add_Event_Client_Attendees_Location_Notes.sql`** (events `client_id`/`location`/`notes` + `event_attendees`); V24 and V25 made `financial_transactions.car_id` and `sales.car_id` nullable.
+The latest migration is **`V42__Notification_Delivery_Retries.sql`** (notification `last_attempt_at` + retry indexes).
 
 ### Seed Data
 
@@ -956,47 +959,57 @@ mvn spring-boot:run -Dspring-boot.run.profiles=dev
 ### Running Tests
 
 ```bash
-# All tests + coverage report + architecture rules
-mvn clean install
+# Unit tests only (no Docker needed): Mockito, MockMvc slices, H2 JPA tests, ArchUnit rules
+mvn test
 
-# Skip tests (faster feedback during development)
-mvn install -DskipTests
+# Unit + integration tests (*IT, Testcontainers MySQL 8 + Redis; needs Docker) + coverage reports
+mvn verify
 
-# Run a specific test class
+# A single class
 mvn test -Dtest=ArchitectureRulesTest
+mvn verify -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=SalesAndLedgerIT   # one IT, no unit tests
 
-# Coverage report (opens in browser)
-open target/site/jacoco/index.html
+# Coverage: target/site/jacoco (unit), target/site/jacoco-it (integration), target/site/jacoco-merged (both)
+open target/site/jacoco-merged/index.html
 ```
+
+CI (`.github/workflows/ci.yml`) runs `mvn verify` on every push to `master` and every pull request.
 
 ### Test Style
 
-The existing suite is plain unit tests: `@ExtendWith(MockitoExtension.class)` for services, schedulers, utils and security helpers, and `MockMvcBuilders.standaloneSetup(...)` for controller slice tests (e.g. `CarControllerActionsTest`). There are currently no `@SpringBootTest` tests. When you add a paginated service method, add/extend a test that exercises `PageRequests` (see `PageRequestsTest`); when you touch date handling, see `UtcDateTimeJsonTest`.
+- **Unit tests** (`*Test`, Surefire): `@ExtendWith(MockitoExtension.class)` for services, schedulers, consumers, utils and security helpers; `MockMvcBuilders.standaloneSetup(...)` for controller slices (e.g. `CarControllerActionsTest`). When you add a paginated service method, add/extend a test that exercises `PageRequests` (see `PageRequestsTest`); when you touch date handling, see `UtcDateTimeJsonTest`.
+- **H2 JPA tests** (`ScopeSpecificationsJpaTest`, `DashboardJpaTest`): real repositories and Criteria queries on an in-memory H2 database (schema generated from the entities) — fast, but not MySQL and no Flyway.
+- **Integration tests** (`*IT` in `src/test/java/com/wheelshiftpro/it`, Failsafe): the whole application on real MySQL 8 and Redis. Use them for anything H2 cannot show: migrations, MySQL SQL and constraints, transactions and concurrency, scheduler writes.
 
-### Test Profiles
+### Writing an Integration Test
 
-The `test` profile (`application-test.properties`) disables caching (`spring.cache.type=none`) and Kafka auto-configuration, and validates the Flyway schema (`ddl-auto=validate`).
-For integration tests against a real database, use Testcontainers (already in `pom.xml`):
+Extend `IntegrationTestBase`. It starts the MySQL and Redis containers once per JVM, so every `*IT` class shares one Spring context; without Docker the tests are skipped.
 
 ```java
-@SpringBootTest
-@Testcontainers
-class ServiceRecordServiceImplTest {
+class ServiceRecordIT extends IntegrationTestBase {
 
-    @Container
-    static MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0")
-            .withDatabaseName("wheelshift_test")
-            .withUsername("test")
-            .withPassword("test");
+    @Autowired ServiceRecordService service;
 
-    @DynamicPropertySource
-    static void properties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", mysql::getJdbcUrl);
-        registry.add("spring.datasource.username", mysql::getUsername);
-        registry.add("spring.datasource.password", mysql::getPassword);
+    @Test
+    void recordsAreSavedForTheCar() {
+        Car car = committed(() -> car(location(10, 1, 0), CarStatus.AVAILABLE, "8000"));
+
+        service.create(/* … */);
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM service_records WHERE car_id = ?",
+                Long.class, car.getId())).isEqualTo(1);
     }
 }
 ```
+
+- The database keeps the V2 seed data and the rows of earlier tests, and nothing is rolled back: create your own rows (`unique()` names, the fixture helpers of `IntegrationTestBase` inside `committed(...)`) and assert on those rows or on differences, never on table totals.
+- Scheduled jobs are off (`wheelshift.scheduling.enabled=false`): call the job's method yourself. Jobs guarded by ShedLock run at most once per `lockAtLeastFor` window.
+- Kafka has no broker: notification sends fail within a second and the jobs end up `FAILED`, as in an outage.
+- Without a signed-in user the data scope is unrestricted, so services can be called directly.
+
+### Test Profile
+
+`src/test/resources/application-test.properties` (`@ActiveProfiles("test")`, used by the integration tests) turns caching off (`spring.cache.type=none`), runs Flyway with `ddl-auto=validate`, keeps Kafka off a broker (no topic creation, listeners not started) and switches off the scheduled jobs. It is not packaged into the application jar.
 
 ### Architecture Rules (ArchUnit)
 

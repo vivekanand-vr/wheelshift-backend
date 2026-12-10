@@ -58,6 +58,13 @@ public class NotificationJob {
     private String lastError;
     
     /** When the job was delivered (pushed to the recipient); delivery state only, not read state. */
+    /**
+     * When the job was last handed to Kafka by the re-publisher (V42); NULL = only the first publish after commit.
+     * Used to find jobs stuck in PENDING (issue 037).
+     */
+    @Column(name = "last_attempt_at")
+    private LocalDateTime lastAttemptAt;
+
     @Column(name = "sent_at")
     private LocalDateTime sentAt;
 

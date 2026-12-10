@@ -40,9 +40,10 @@ import java.time.ZonedDateTime;
  *   <li>Quiet hours are evaluated in the recipient's time zone (the preference's {@code timeZone}, else
  *       {@code notification.default-time-zone}), using the exact event-type preference or else the {@code ALL} one,
  *       the same lookup as job creation.</li>
- *   <li>Failures are not swallowed: the exception reaches the container's error handler, which retries with
- *       back-off and then dead-letters the record (see {@code KafkaConfig}). The offset is acknowledged only after
- *       the job was handled.</li>
+ *   <li>Failures are recorded, never swallowed: a failed delivery marks the job FAILED ({@code retries + 1},
+ *       {@code last_error}) and {@code NotificationRepublishScheduler} retries it with back-off, ending in SENT or
+ *       CANCELLED. Anything else (e.g. a job row that cannot be found) reaches the container's error handler, which
+ *       retries and then dead-letters the record (see {@code KafkaConfig}).</li>
  * </ul>
  *
  * Redis channel convention: {@code notification:{RECIPIENT_TYPE}:{recipientId}}
@@ -136,9 +137,19 @@ public class NotificationKafkaConsumer {
             return;
         }
 
-        // 4. DELIVER NOTIFICATION
-        if (!deliver(message)) {
-            ack.acknowledge(); // not serialisable: retrying cannot help
+        // 4. DELIVER NOTIFICATION. A failure marks the job FAILED (retries + 1, last_error) and the re-publisher
+        //    retries it with back-off until it is SENT or CANCELLED (issue 039).
+        try {
+            if (!deliver(message)) {
+                ack.acknowledge(); // not serialisable: retrying cannot help
+                return;
+            }
+        } catch (RuntimeException e) {
+            log.error("Delivery of notification job {} failed: {}", job.getId(), e.getMessage());
+            jobRepository.recordFailure(job.getId(),
+                    NotificationKafkaProducer.truncate("Delivery failed: " + NotificationKafkaProducer.rootMessage(e)),
+                    LocalDateTime.now(clock));
+            ack.acknowledge();
             return;
         }
 

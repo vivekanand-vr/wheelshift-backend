@@ -77,7 +77,7 @@ spring.cache.redis.time-to-live=600000
 
 Production (`application-prod.properties`) requires `REDIS_HOST` and `REDIS_PASSWORD` and sets `spring.data.redis.ssl.enabled=true`. The test profile sets `spring.cache.type=none`.
 
-Cache names and TTLs are **not** set via `spring.cache.cache-names`; they are defined in code in `config/RedisConfig.java` (26 regions, 30-minute default, nulls not cached), which also overrides `spring.cache.redis.time-to-live`.
+Cache names and TTLs are **not** set via `spring.cache.cache-names`; they are defined in code in `config/RedisConfig.java` (9 regions, 30-minute default, nulls not cached), which also overrides `spring.cache.redis.time-to-live`.
 
 Optional pool/timeout tuning (not currently set; Lettuce pooling additionally requires `org.apache.commons:commons-pool2`):
 

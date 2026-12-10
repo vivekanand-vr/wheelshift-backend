@@ -17,6 +17,7 @@ import com.wheelshiftpro.service.rbac.RbacAdministrationGuard;
 import com.wheelshiftpro.service.rbac.RoleService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -45,12 +46,14 @@ public class RoleServiceImpl implements RoleService {
     private final RbacAdministrationGuard guard;
     private final AuditService auditService;
 
+    @Cacheable(cacheNames = "roles", key = "'id:' + #a0")
     @Override
     @Transactional(readOnly = true)
     public RoleResponse getRoleById(Long roleId) {
         return mapToResponse(findRole(roleId));
     }
 
+    @Cacheable(cacheNames = "roles", key = "'name:' + #a0")
     @Override
     @Transactional(readOnly = true)
     public RoleResponse getRoleByName(RoleType name) {
@@ -59,13 +62,14 @@ public class RoleServiceImpl implements RoleService {
         return mapToResponse(role);
     }
 
+    @Cacheable(cacheNames = "roles", key = "'all'")
     @Override
     @Transactional(readOnly = true)
     public List<RoleResponse> getAllRoles() {
         return roleRepository.findAll().stream()
                 .sorted(Comparator.comparing(Role::getName))
                 .map(this::mapToResponse)
-                .toList();
+                .collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new)); // cacheable (Redis JSON)
     }
 
     @Override

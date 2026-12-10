@@ -36,7 +36,7 @@ class EmailNotificationConsumerTest {
     private final MailService mail = mock(MailService.class);
     private final Acknowledgment ack = mock(Acknowledgment.class);
     private final EmailNotificationConsumer consumer =
-            new EmailNotificationConsumer(jobs, employees, mock(ClientRepository.class), mail, 3);
+            new EmailNotificationConsumer(jobs, employees, mock(ClientRepository.class), mail);
     private NotificationJob job;
 
     @BeforeEach
@@ -66,29 +66,25 @@ class EmailNotificationConsumerTest {
     }
 
     @Test
-    @DisplayName("a failure is counted and retried; the last attempt marks the job FAILED")
-    void retriesThenFailed() {
+    @DisplayName("a mail failure records FAILED with retries/last_error and acknowledges (the re-publisher retries)")
+    void failureRecorded() {
         doThrow(new MailSendException("smtp down")).when(mail).send(any(), any(), any());
 
-        assertThatThrownBy(() -> consumer.consumeEmail(message(), ack)).isInstanceOf(MailSendException.class);
-        assertThatThrownBy(() -> consumer.consumeEmail(message(), ack)).isInstanceOf(MailSendException.class);
-        assertThat(job.getRetries()).isEqualTo(2);
-        assertThat(job.getLastError()).contains("smtp down");
-        verify(ack, never()).acknowledge();
+        consumer.consumeEmail(message(), ack);
 
-        consumer.consumeEmail(message(), ack); // third attempt
-        assertThat(job.getStatus()).isEqualTo(NotificationStatus.FAILED);
+        verify(jobs).recordFailure(org.mockito.ArgumentMatchers.eq(5L),
+                org.mockito.ArgumentMatchers.contains("smtp down"), any());
         verify(ack).acknowledge();
     }
 
     @Test
-    @DisplayName("a recipient without an address fails the job at once")
+    @DisplayName("a recipient without an address cannot succeed: CANCELLED at once")
     void noAddress() {
         when(employees.findById(42L)).thenReturn(Optional.empty());
 
         consumer.consumeEmail(message(), ack);
 
-        assertThat(job.getStatus()).isEqualTo(NotificationStatus.FAILED);
+        assertThat(job.getStatus()).isEqualTo(NotificationStatus.CANCELLED);
         verify(mail, never()).send(any(), any(), any());
     }
 

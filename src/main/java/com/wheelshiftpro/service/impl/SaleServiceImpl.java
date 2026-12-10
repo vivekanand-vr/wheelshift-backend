@@ -511,7 +511,7 @@ public class SaleServiceImpl implements SaleService {
     // ---- data scope ----
 
     /** Sales follow the vehicle's location and the selling employee (ASSIGNMENT / DEPARTMENT). */
-    static Specification<Sale> scopeSpec(ScopeContext scope) {
+    public static Specification<Sale> scopeSpec(ScopeContext scope) {
         return ScopeSpecifications.<Sale>vehicleLocation(scope, "car", "motorcycle")
                 .and(ScopeSpecifications.owner(scope, "employee"));
     }

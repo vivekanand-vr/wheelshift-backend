@@ -177,6 +177,14 @@ tasks/recent inspections, notifications) already count only the requesting emplo
 employees without scopes see company-wide figures. Because results differ per employee, dashboards are cached per
 employee and cleared whenever scopes, roles, permissions or ACLs change (see Caching).
 
+## How the Figures Are Computed
+
+`DashboardQueries` (`service/dashboard`) computes every figure in the database: counts, sums and averages are
+aggregate queries (per-month figures one `GROUP BY` query), and lists (recent sales, aging stock, featured vehicles,
+recent movements, top sellers) are bounded pages. The scope is applied inside those queries as a `Specification`, so a
+dashboard needs the same number of SQL statements whether the company has ten sales or a million
+(`DashboardJpaTest` checks this; `DashboardIT` runs the queries on MySQL). No widget loads a whole table.
+
 ## Response Structure
 
 All dashboards return role-specific data objects (see `dto/response/dashboard/*.java`). Common patterns:

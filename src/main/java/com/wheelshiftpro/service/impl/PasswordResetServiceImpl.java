@@ -154,13 +154,20 @@ public class PasswordResetServiceImpl implements PasswordResetService {
      * request takes the same time whether or not the email exists (no timing hint).
      */
     private void sendAfterCommit(String to, String subject, String body) {
-        Runnable send = () -> mailExecutor.execute(() -> {
+        Runnable mail = () -> {
             try {
                 mailService.send(to, subject, body);
             } catch (RuntimeException e) {
                 log.error("Could not send '{}' email: {}", subject, e.getMessage());
             }
-        });
+        };
+        Runnable send = () -> {
+            try {
+                mailExecutor.execute(mail);
+            } catch (java.util.concurrent.RejectedExecutionException e) {
+                mail.run(); // executor full: a reset/invitation email must not be dropped
+            }
+        };
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override

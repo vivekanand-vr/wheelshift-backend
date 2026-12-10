@@ -64,4 +64,45 @@ public interface NotificationJobRepository extends JpaRepository<NotificationJob
             @Param("recipientId") Long recipientId,
             @Param("channel") NotificationChannel channel,
             @Param("readAt") LocalDateTime readAt);
+
+    // ── Delivery failures and re-publishing (issues 037 / 039) ──────────────────
+
+    long countByRecipientTypeAndRecipientId(RecipientType recipientType, Long recipientId);
+
+    /**
+     * Records a failed delivery attempt in its own transaction: PENDING → FAILED, {@code retries + 1},
+     * {@code last_error}. Jobs no longer PENDING (already sent, rescheduled) are left alone.
+     */
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional(
+            propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    @Query("UPDATE NotificationJob j SET j.status = com.wheelshiftpro.enums.notifications.NotificationStatus.FAILED, "
+            + "j.retries = COALESCE(j.retries, 0) + 1, j.lastError = :error, j.updatedAt = :now "
+            + "WHERE j.id = :id AND j.status = com.wheelshiftpro.enums.notifications.NotificationStatus.PENDING")
+    int recordFailure(@Param("id") Long id, @Param("error") String error, @Param("now") LocalDateTime now);
+
+    /** FAILED jobs that may be tried again: fewer than {@code maxRetries} attempts. */
+    @Query("SELECT j FROM NotificationJob j WHERE j.status = com.wheelshiftpro.enums.notifications.NotificationStatus.FAILED "
+            + "AND COALESCE(j.retries, 0) < :maxRetries ORDER BY j.updatedAt")
+    List<NotificationJob> findRetryableFailures(@Param("maxRetries") int maxRetries, Pageable pageable);
+
+    /** FAILED jobs that used up their attempts (to be CANCELLED). */
+    @Query("SELECT j FROM NotificationJob j WHERE j.status = com.wheelshiftpro.enums.notifications.NotificationStatus.FAILED "
+            + "AND COALESCE(j.retries, 0) >= :maxRetries")
+    List<NotificationJob> findExhaustedFailures(@Param("maxRetries") int maxRetries, Pageable pageable);
+
+    /**
+     * PENDING jobs that are due but have not been delivered since {@code before}: their first publish or last
+     * re-publish was lost (Kafka down, process killed with sends queued) or the consumer is not keeping up.
+     */
+    @Query("SELECT j FROM NotificationJob j WHERE j.status = com.wheelshiftpro.enums.notifications.NotificationStatus.PENDING "
+            + "AND COALESCE(j.lastAttemptAt, j.createdAt) < :before "
+            + "AND (j.scheduledFor IS NULL OR j.scheduledFor <= :now) ORDER BY j.createdAt")
+    List<NotificationJob> findStuckPending(@Param("before") LocalDateTime before, @Param("now") LocalDateTime now,
+                                           Pageable pageable);
+
+    /** PENDING jobs created before {@code before} (the "stuck pending" metric). */
+    @Query("SELECT COUNT(j) FROM NotificationJob j WHERE j.status = com.wheelshiftpro.enums.notifications.NotificationStatus.PENDING "
+            + "AND j.createdAt < :before AND (j.scheduledFor IS NULL OR j.scheduledFor <= :before)")
+    long countPendingCreatedBefore(@Param("before") LocalDateTime before);
 }

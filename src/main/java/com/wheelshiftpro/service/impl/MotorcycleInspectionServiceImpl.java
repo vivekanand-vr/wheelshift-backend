@@ -291,7 +291,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
     }
 
     /** Inspections follow the inspected vehicle's storage location. */
-    static Specification<MotorcycleInspection> scopeSpec(ScopeContext scope) {
+    public static Specification<MotorcycleInspection> scopeSpec(ScopeContext scope) {
         return ScopeSpecifications.vehicleLocation(scope, null, "motorcycle");
     }
 

@@ -174,18 +174,19 @@ class NotificationKafkaConsumerTest {
     }
 
     @Test
-    @DisplayName("a delivery failure propagates (retry, then dead letter) and is not acknowledged")
-    void failure_propagates() {
+    @DisplayName("a delivery failure records FAILED (retries, last_error) and acknowledges (issue 039)")
+    void failureRecorded() {
         doThrow(new IllegalStateException("redis down")).when(redis).convertAndSend(anyString(), anyString());
 
-        assertThatThrownBy(() -> consume(message())).isInstanceOf(IllegalStateException.class);
+        consume(message());
 
-        verify(ack, never()).acknowledge();
-        assertThat(job.getStatus()).isEqualTo(NotificationStatus.PENDING);
+        verify(jobs).recordFailure(eq(5L), org.mockito.ArgumentMatchers.contains("redis down"), any());
+        verify(ack).acknowledge();
+        verify(jobs, never()).save(any());
     }
 
     @Test
-    @DisplayName("a job that cannot be found propagates too")
+    @DisplayName("a job that cannot be found propagates (container retry, then dead letter)")
     void missingJob_propagates() {
         when(jobs.findById(5L)).thenReturn(Optional.empty());
 
