@@ -65,6 +65,7 @@ public class EmployeeServiceImpl implements EmployeeService {
     private final PasswordEncoder passwordEncoder;
     private final AuditService auditService;
     private final DataScopeFilter dataScopeFilter;
+    private final com.wheelshiftpro.service.PasswordResetService passwordResetService;
 
     @Override
     public EmployeeResponse createEmployee(EmployeeRequest request) {
@@ -75,15 +76,18 @@ public class EmployeeServiceImpl implements EmployeeService {
         }
 
         Employee employee = employeeMapper.toEntity(request);
-        
-        // Hash the password before saving
-        if (request.getPassword() != null && !request.getPassword().isEmpty()) {
-            String hashedPassword = passwordEncoder.encode(request.getPassword());
-            employee.setPasswordHash(hashedPassword);
-            log.debug("Password hashed for new employee");
-        }
-        
+
+        // A given password is hashed; without one the employee is invited to set their own (issue 025). Until
+        // then the stored hash is of a random secret nobody knows, so the account cannot be logged into.
+        boolean invite = request.getPassword() == null || request.getPassword().isEmpty();
+        employee.setPasswordHash(passwordEncoder.encode(invite
+                ? java.util.UUID.randomUUID() + "-" + java.util.UUID.randomUUID()
+                : request.getPassword()));
+
         Employee saved = employeeRepository.save(employee);
+        if (invite) {
+            passwordResetService.sendInvitation(saved);
+        }
 
         auditService.log(AuditCategory.EMPLOYEE, saved.getId(), "CREATE",
                 AuditLevel.CRITICAL, resolveCurrentEmployee(), "Email: " + saved.getEmail());
@@ -105,17 +109,17 @@ public class EmployeeServiceImpl implements EmployeeService {
             throw new DuplicateResourceException("Employee", "email", request.getEmail());
         }
 
-        EmployeeStatus previousStatus = employee.getStatus();
-        employeeMapper.updateEntityFromRequest(request, employee);
-
-        // Hash the password if it's being updated; a new password ends the employee's existing sessions
+        // The password and the status have their own endpoints (checks, audit, token revocation)
         if (request.getPassword() != null && !request.getPassword().isEmpty()) {
-            employee.setPasswordHash(passwordEncoder.encode(request.getPassword()));
-            employee.revokeTokens();
-            log.debug("Password updated and hashed for employee ID: {}; existing tokens revoked", id);
-        } else if (isDeactivation(previousStatus, employee.getStatus())) {
-            employee.revokeTokens();
+            throw new BusinessException("The password cannot be changed here; use PUT /employees/{id}/password",
+                    "PASSWORD_NOT_EDITABLE");
         }
+        if (request.getStatus() != null && request.getStatus() != employee.getStatus()) {
+            throw new BusinessException("The status cannot be changed here; use PUT /employees/{id}/status",
+                    "STATUS_NOT_EDITABLE");
+        }
+
+        employeeMapper.updateEntityFromRequest(request, employee);
 
         Employee updated = employeeRepository.save(employee);
 
@@ -187,24 +191,25 @@ public class EmployeeServiceImpl implements EmployeeService {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<EmployeeResponse> searchEmployees(String name, String role, EmployeeStatus status, 
+    public PageResponse<EmployeeResponse> searchEmployees(String name, RoleType role, EmployeeStatus status,
                                                           int page, int size) {
-        log.debug("Searching employees");
+        log.debug("Searching employees - name: {}, role: {}, status: {}", name, role, status);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
-        Page<Employee> employeesPage = inScope(p -> employeeRepository.searchEmployees(name, p), pageable);
+        String q = name != null && !name.isBlank() ? name.trim() : null;
+        Page<Employee> employeesPage = inScope(p -> employeeRepository.lookup(q, status, role, p), pageable);
 
         return buildPageResponse(employeesPage);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<EmployeeResponse> getEmployeesByRole(String role, int page, int size) {
+    public PageResponse<EmployeeResponse> getEmployeesByRole(RoleType role, int page, int size) {
         log.debug("Fetching employees by role: {}", role);
 
+        // The RBAC role (not the free-text position), paged and counted in the database
         Pageable pageable = PageRequests.of(page, size, Sort.by("name"));
-        List<Employee> employeesList = inScope(employeeRepository.findByPosition(role));
-        Page<Employee> employeesPage = new PageImpl<>(employeesList, pageable, employeesList.size());
+        Page<Employee> employeesPage = inScope(p -> employeeRepository.lookup(null, null, role, p), pageable);
 
         return buildPageResponse(employeesPage);
     }
@@ -262,6 +267,31 @@ public class EmployeeServiceImpl implements EmployeeService {
                 "From " + previous + " to " + status);
         log.info("Updated employee ID: {} status to: {}", id, status);
         return employeeMapper.toResponse(updated);
+    }
+
+    @Override
+    public void resetPassword(Long id, String newPassword) {
+        log.debug("Resetting password of employee ID: {}", id);
+
+        Employee employee = employeeRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", id));
+        assertInScope(employee);
+        CurrentEmployee.get().ifPresent(actor -> {
+            if (actor.getId().equals(id)) {
+                throw new BusinessException("Change your own password with PUT /auth/me/password",
+                        "SELF_PASSWORD_RESET_FORBIDDEN");
+            }
+        });
+        assertMayManageAccount(employee);
+
+        employee.setPasswordHash(passwordEncoder.encode(newPassword));
+        // A reset ends every existing session of the employee
+        employee.revokeTokens();
+        employeeRepository.save(employee);
+
+        auditService.log(AuditCategory.EMPLOYEE, id, "PASSWORD_RESET", AuditLevel.CRITICAL,
+                resolveCurrentEmployee(), "Password reset by an administrator; existing sessions revoked");
+        log.info("Password of employee ID: {} reset; tokens revoked", id);
     }
 
     /** True when an account moves from ACTIVE to INACTIVE or SUSPENDED. */
@@ -417,9 +447,4 @@ public class EmployeeServiceImpl implements EmployeeService {
         return new PageImpl<>(all.subList(from, to), pageable, all.size());
     }
 
-    private List<Employee> inScope(List<Employee> employees) {
-        return dataScopeFilter.departmentRestriction()
-                .map(scope -> employees.stream().filter(e -> visible(scope, e)).toList())
-                .orElse(employees);
-    }
 }

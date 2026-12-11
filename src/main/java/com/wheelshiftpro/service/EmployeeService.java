@@ -74,7 +74,7 @@ public interface EmployeeService {
      * @param size the page size
      * @return paginated search results
      */
-    PageResponse<EmployeeResponse> searchEmployees(String name, String role, EmployeeStatus status, int page, int size);
+    PageResponse<EmployeeResponse> searchEmployees(String name, com.wheelshiftpro.enums.rbac.RoleType role, EmployeeStatus status, int page, int size);
 
     /**
      * Retrieves employees by role.
@@ -84,7 +84,7 @@ public interface EmployeeService {
      * @param size the page size
      * @return paginated employees with the specified role
      */
-    PageResponse<EmployeeResponse> getEmployeesByRole(String role, int page, int size);
+    PageResponse<EmployeeResponse> getEmployeesByRole(com.wheelshiftpro.enums.rbac.RoleType role, int page, int size);
 
     /**
      * Retrieves active employees only.
@@ -140,4 +140,11 @@ public interface EmployeeService {
      * @return the Employee entity, or empty if not found
      */
     Optional<Employee> findByEmail(String email);
+
+    /**
+     * Sets a new password for another employee (administrator reset). Revokes the employee's tokens and writes a
+     * CRITICAL {@code PASSWORD_RESET} audit entry. Employees change their own password with
+     * {@code PUT /auth/me/password} (409 {@code SELF_PASSWORD_RESET_FORBIDDEN} here).
+     */
+    void resetPassword(Long id, String newPassword);
 }

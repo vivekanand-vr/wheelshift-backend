@@ -119,7 +119,9 @@ public interface TaskService {
     PageResponse<TaskResponse> getOverdueTasks(int page, int size);
 
     /**
-     * Updates task status.
+     * Updates task status following BL 13.2: task managers ({@code tasks:assign}) may move a task to any status,
+     * the assignee only {@code TODO → IN_PROGRESS → REVIEW}; anyone else gets 403
+     * {@code TASK_TRANSITION_NOT_ALLOWED}.
      *
      * @param id the task ID
      * @param status the new status
@@ -137,6 +139,14 @@ public interface TaskService {
      * @throws com.wheelshiftpro.exception.ResourceNotFoundException if task or employee not found
      */
     TaskResponse assignTask(Long taskId, Long employeeId);
+
+    /**
+     * Removes the task's assignee (the general update keeps the assignee when {@code assigneeId} is omitted).
+     *
+     * @param taskId the task ID
+     * @return the updated task response
+     */
+    TaskResponse unassignTask(Long taskId);
 
     /**
      * Retrieves task statistics including counts by status and priority.

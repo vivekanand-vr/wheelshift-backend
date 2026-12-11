@@ -13,7 +13,7 @@ import java.util.List;
 /**
  * MapStruct mapper for Event entity and DTOs.
  */
-@Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, imports = { FileUrlBuilder.class })
+@Mapper(uses = FileIdMappings.class, componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, imports = { FileUrlBuilder.class })
 public interface EventMapper {
 
     /**
@@ -66,7 +66,7 @@ public interface EventMapper {
     @Mapping(target = "id", ignore = true)
     @Mapping(source = "carId", target = "car.id")
     @Mapping(source = "motorcycleId", target = "motorcycle.id")
-    @Mapping(target = "attachmentFileIds", expression = "java(FileUrlBuilder.joinList(request.getAttachmentFileIds()))")
+    @Mapping(target = "attachmentFileIds", source = "attachmentFileIds", qualifiedByName = "joinFileIds")
     @Mapping(target = "client", ignore = true)
     @Mapping(target = "attendees", ignore = true)
     void updateEntityFromRequest(EventRequest request, @MappingTarget Event event);

@@ -47,6 +47,9 @@ public interface FinancialTransactionRepository extends JpaRepository<FinancialT
             + "AND ft.transactionDate >= :since")
     boolean existsPostSaleActivityForMotorcycle(@Param("motorcycleId") Long motorcycleId, @Param("since") LocalDateTime since);
 
+    /** The ledger rows linked to a sale (its SALE row). */
+    List<FinancialTransaction> findBySaleId(Long saleId);
+
     /**
      * Find transactions by motorcycle and type.
      */

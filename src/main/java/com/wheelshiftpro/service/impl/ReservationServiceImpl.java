@@ -1,5 +1,9 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.enums.notifications.NotificationEventType;
+import com.wheelshiftpro.enums.rbac.RoleType;
+import com.wheelshiftpro.service.notifications.ActiveRecipients;
+import com.wheelshiftpro.service.notifications.NotificationEventHelper;
 import com.wheelshiftpro.enums.MotorcycleStatus;
 import com.wheelshiftpro.repository.MotorcycleRepository;
 import com.wheelshiftpro.dto.request.ReservationRequest;
@@ -68,6 +72,7 @@ public class ReservationServiceImpl implements ReservationService {
     private final AuditService auditService;
     private final SaleService saleService;
     private final DataScopeFilter dataScopeFilter;
+    private final NotificationEventHelper notificationEventHelper;
 
     @Override
     public ReservationResponse createReservation(ReservationRequest request) {
@@ -153,6 +158,7 @@ public class ReservationServiceImpl implements ReservationService {
 
         auditService.log(AuditCategory.RESERVATION, saved.getId(), "CREATE", AuditLevel.REGULAR,
                 resolveCurrentEmployee(), vehicleLabel + ", Client: " + client.getName());
+        notifyStoreManagers(saved, NotificationEventType.RESERVATION_CREATED, vehicleLabel);
 
         log.info("Created reservation with ID: {}", saved.getId());
         return reservationMapper.toResponse(saved);
@@ -166,7 +172,15 @@ public class ReservationServiceImpl implements ReservationService {
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation", "id", id));
         assertReservationInScope(reservation);
 
+        assertNoWorkflowFieldChange(reservation, request);
+        validateUpdatedDates(reservation, request);
+
+        // status and depositPaid are ignored by the mapper: they change only through their own endpoints
+        LocalDateTime previousExpiry = reservation.getExpiryDate();
         reservationMapper.updateEntityFromRequest(request, reservation);
+        if (!java.util.Objects.equals(previousExpiry, reservation.getExpiryDate())) {
+            reservation.setExpiryReminderSentAt(null); // the new expiry gets its own reminder
+        }
         Reservation updated = reservationRepository.save(reservation);
 
         auditService.log(AuditCategory.RESERVATION, id, "UPDATE", AuditLevel.REGULAR,
@@ -174,6 +188,50 @@ public class ReservationServiceImpl implements ReservationService {
 
         log.info("Updated reservation ID: {}", id);
         return reservationMapper.toResponse(updated);
+    }
+
+    /**
+     * 409 {@code STATUS_NOT_EDITABLE} when the general edit tries to change the status or the deposit flag. Those
+     * have side effects (vehicle release, sale conversion, audit) and change only through {@code /cancel},
+     * {@code /convert-to-sale}, the expiry job and {@code /deposit-status}. Echoing the current values is allowed,
+     * so clients that send the whole record back keep working.
+     */
+    private static void assertNoWorkflowFieldChange(Reservation reservation, ReservationRequest request) {
+        if (request.getStatus() != null && request.getStatus() != reservation.getStatus()) {
+            throw new BusinessException("The reservation status cannot be edited; use the cancel or "
+                    + "convert-to-sale endpoints instead", "STATUS_NOT_EDITABLE");
+        }
+        if (request.getDepositPaid() != null && !request.getDepositPaid().equals(reservation.getDepositPaid())) {
+            throw new BusinessException("The deposit status cannot be edited here; use PUT /reservations/{id}/deposit-status",
+                    "STATUS_NOT_EDITABLE");
+        }
+    }
+
+    /**
+     * A changed expiry date must be in the future and after the reservation date, and only an active reservation
+     * may have its dates moved (a cancelled, expired or fulfilled one is history).
+     */
+    private static void validateUpdatedDates(Reservation reservation, ReservationRequest request) {
+        LocalDateTime newExpiry = request.getExpiryDate();
+        LocalDateTime newReservationDate = request.getReservationDate();
+        boolean expiryChanged = newExpiry != null && !newExpiry.equals(reservation.getExpiryDate());
+        boolean reservationDateChanged = newReservationDate != null
+                && !newReservationDate.equals(reservation.getReservationDate());
+        if (!expiryChanged && !reservationDateChanged) {
+            return;
+        }
+        if (!reservation.getStatus().isActive()) {
+            throw new BusinessException("Only a pending or confirmed reservation can have its dates changed",
+                    "INVALID_RESERVATION_STATUS");
+        }
+        LocalDateTime expiry = newExpiry != null ? newExpiry : reservation.getExpiryDate();
+        LocalDateTime reservedAt = newReservationDate != null ? newReservationDate : reservation.getReservationDate();
+        if (expiryChanged && !expiry.isAfter(LocalDateTime.now())) {
+            throw new BusinessException("Expiry date must be in the future", "INVALID_EXPIRY_DATE");
+        }
+        if (expiry != null && reservedAt != null && !expiry.isAfter(reservedAt)) {
+            throw new BusinessException("Expiry date must be after the reservation date", "INVALID_EXPIRY_DATE");
+        }
     }
 
     @Override
@@ -197,26 +255,6 @@ public class ReservationServiceImpl implements ReservationService {
         Page<Reservation> reservationsPage = page(ScopeSpecifications.all(), pageable, () -> reservationRepository.findAll(pageable));
 
         return buildPageResponse(reservationsPage);
-    }
-
-    public void deleteReservation(Long id) {
-        log.debug("Deleting reservation ID: {}", id);
-
-        Reservation reservation = reservationRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Reservation", "id", id));
-        assertReservationInScope(reservation);
-
-        assertNotFulfilled(reservation);
-        // Revert vehicle status if reservation is active
-        if (reservation.getStatus().isActive()) {
-            releaseVehicle(reservation);
-        }
-
-        auditService.log(AuditCategory.RESERVATION, id, "DELETE", AuditLevel.HIGH,
-                resolveCurrentEmployee(), "Reservation deleted");
-
-        reservationRepository.delete(reservation);
-        log.info("Deleted reservation ID: {}", id);
     }
 
     @Override
@@ -258,38 +296,6 @@ public class ReservationServiceImpl implements ReservationService {
         return buildPageResponse(reservationsPage);
     }
 
-    @Override
-    public ReservationResponse updateReservationStatus(Long id, ReservationStatus status) {
-        log.debug("Updating reservation ID: {} status to: {}", id, status);
-
-        Reservation reservation = reservationRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Reservation", "id", id));
-        assertReservationInScope(reservation);
-
-        ReservationStatus previousStatus = reservation.getStatus();
-        assertNotFulfilled(reservation);
-        if (status == ReservationStatus.FULFILLED) {
-            throw new BusinessException("A reservation is fulfilled only by converting it to a sale",
-                    "INVALID_RESERVATION_STATUS");
-        }
-        reservation.setStatus(status);
-
-        // Revert vehicle status if cancelled or expired
-        if (status == ReservationStatus.CANCELLED || status == ReservationStatus.EXPIRED) {
-            if (previousStatus.isActive()) {
-                releaseVehicle(reservation);
-            }
-        }
-
-        Reservation updated = reservationRepository.save(reservation);
-
-        auditService.log(AuditCategory.RESERVATION, id, "STATUS_CHANGE", AuditLevel.HIGH,
-                resolveCurrentEmployee(), "From " + previousStatus + " to " + status);
-
-        log.info("Updated reservation ID: {} status to: {}", id, status);
-        return reservationMapper.toResponse(updated);
-    }
-
     @Transactional(readOnly = true)
     public PageResponse<ReservationResponse> getExpiringReservations(int daysUntilExpiry, int page, int size) {
         log.debug("Fetching reservations expiring in {} days", daysUntilExpiry);
@@ -324,8 +330,10 @@ public class ReservationServiceImpl implements ReservationService {
             throw new BusinessException("Deposit must be paid before converting to sale", "DEPOSIT_NOT_PAID");
         }
 
-        if (!employeeRepository.existsById(employeeId)) {
-            throw new ResourceNotFoundException("Employee", "id", employeeId);
+        Employee seller = employeeRepository.findById(employeeId)
+                .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", employeeId));
+        if (seller.getStatus() != com.wheelshiftpro.enums.EmployeeStatus.ACTIVE) {
+            throw new BusinessException("Sales can only be recorded for an active employee", "EMPLOYEE_NOT_ACTIVE");
         }
 
         // Determine vehicle details
@@ -392,6 +400,7 @@ public class ReservationServiceImpl implements ReservationService {
 
         auditService.log(AuditCategory.RESERVATION, reservationId, "STATUS_CHANGE", AuditLevel.HIGH,
                 resolveCurrentEmployee(), "Reservation cancelled");
+        notifyStoreManagers(updated, NotificationEventType.RESERVATION_CANCELLED, vehicleLabel(updated));
 
         log.info("Cancelled reservation ID: {}", reservationId);
         return reservationMapper.toResponse(updated);
@@ -414,9 +423,51 @@ public class ReservationServiceImpl implements ReservationService {
 
             auditService.log(AuditCategory.RESERVATION, reservation.getId(), "STATUS_CHANGE", AuditLevel.HIGH,
                     null, "Reservation expired (automated)");
+            notifyStoreManagers(reservation, NotificationEventType.RESERVATION_EXPIRED, vehicleLabel(reservation));
         }
 
         log.info("Expired {} reservations", expiredReservations.size());
+    }
+
+    @Override
+    public void sendExpiryReminders() {
+        LocalDateTime now = LocalDateTime.now();
+        List<Reservation> due = reservationRepository.findDueForExpiryReminder(now, now.plusHours(24));
+        for (Reservation reservation : due) {
+            reservation.setExpiryReminderSentAt(now);
+            reservationRepository.save(reservation);
+            long hours = Math.max(0, java.time.Duration.between(now, reservation.getExpiryDate()).toHours());
+            notifyStoreManagers(reservation, NotificationEventType.RESERVATION_EXPIRING, vehicleLabel(reservation),
+                    java.util.Map.of("hoursRemaining", hours));
+        }
+        if (!due.isEmpty()) {
+            log.info("Sent expiry reminders for {} reservation(s)", due.size());
+        }
+    }
+
+    /** BL 10.x side effects: reservation events go to the active store managers, after commit. */
+    private void notifyStoreManagers(Reservation reservation, NotificationEventType type, String vehicleLabel) {
+        notifyStoreManagers(reservation, type, vehicleLabel, java.util.Map.of());
+    }
+
+    private void notifyStoreManagers(Reservation reservation, NotificationEventType type, String vehicleLabel,
+                                     java.util.Map<String, Object> extra) {
+        java.util.Map<String, Object> data = new java.util.HashMap<>(extra);
+        data.put("reservationId", reservation.getId());
+        data.put("carModel", vehicleLabel);
+        data.put("clientName", reservation.getClient() != null ? reservation.getClient().getName() : "");
+        data.put("pickupDate", reservation.getReservationDate() != null ? reservation.getReservationDate().toString() : "");
+        data.put("expiryDate", reservation.getExpiryDate() != null ? reservation.getExpiryDate().toString() : "");
+        notificationEventHelper.notifyAfterCommit(
+                ActiveRecipients.idsWithRoles(employeeRepository, RoleType.STORE_MANAGER),
+                type, "Reservation", reservation.getId(), data);
+    }
+
+    private static String vehicleLabel(Reservation reservation) {
+        if (reservation.getMotorcycle() != null) {
+            return "Motorcycle ID: " + reservation.getMotorcycle().getId();
+        }
+        return reservation.getCar() != null ? "Car ID: " + reservation.getCar().getId() : "";
     }
 
     @Override
@@ -438,8 +489,8 @@ public class ReservationServiceImpl implements ReservationService {
     }
 
     /**
-     * 409 {@code RESERVATION_FULFILLED} when a sale has consumed the reservation: cancelling, deleting or
-     * re-statusing it would undo part of a sale.
+     * 409 {@code RESERVATION_FULFILLED} when a sale has consumed the reservation: cancelling it would undo part of
+     * a sale.
      */
     private static void assertNotFulfilled(Reservation reservation) {
         if (reservation.getStatus() == ReservationStatus.FULFILLED) {
@@ -492,7 +543,7 @@ public class ReservationServiceImpl implements ReservationService {
     // ---- data scope ----
 
     /** Reservations follow the vehicle's location, and the client under ASSIGNMENT / DEPARTMENT scope. */
-    static Specification<Reservation> scopeSpec(ScopeContext scope) {
+    public static Specification<Reservation> scopeSpec(ScopeContext scope) {
         return ScopeSpecifications.<Reservation>vehicleLocation(scope, "car", "motorcycle")
                 .and(ScopeSpecifications.clientRelation(scope, root -> root.get("client").get("id")));
     }

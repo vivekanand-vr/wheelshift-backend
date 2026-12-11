@@ -11,7 +11,7 @@ import java.util.List;
 /**
  * MapStruct mapper for CarInspection entity and DTOs.
  */
-@Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, imports = { FileUrlBuilder.class })
+@Mapper(uses = FileIdMappings.class, componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, imports = { FileUrlBuilder.class })
 public interface CarInspectionMapper {
 
     /**
@@ -19,6 +19,7 @@ public interface CarInspectionMapper {
      */
     @Mapping(source = "car.id", target = "carId")
     @Mapping(source = "car.vinNumber", target = "carVin")
+    @Mapping(source = "inspector.id", target = "inspectorId")
     @Mapping(target = "inspectionImageIds", expression = "java(FileUrlBuilder.splitToList(carInspection.getInspectionImageIds()))")
     @Mapping(target = "inspectionImageUrls", expression = "java(FileUrlBuilder.buildFileUrls(carInspection.getInspectionImageIds()))")
     @Mapping(target = "inspectionReportFileUrl", expression = "java(FileUrlBuilder.buildFileUrl(carInspection.getInspectionReportFileId()))")
@@ -28,6 +29,7 @@ public interface CarInspectionMapper {
      * Converts CarInspectionRequest DTO to CarInspection entity.
      */
     @Mapping(target = "id", ignore = true)
+    @Mapping(target = "inspector", ignore = true)
     @Mapping(source = "carId", target = "car.id")
     @Mapping(target = "inspectionImageIds", expression = "java(FileUrlBuilder.joinList(request.getInspectionImageIds()))")
     CarInspection toEntity(CarInspectionRequest request);
@@ -43,7 +45,8 @@ public interface CarInspectionMapper {
      */
     @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     @Mapping(target = "id", ignore = true)
+    @Mapping(target = "inspector", ignore = true)
     @Mapping(source = "carId", target = "car.id")
-    @Mapping(target = "inspectionImageIds", expression = "java(FileUrlBuilder.joinList(request.getInspectionImageIds()))")
+    @Mapping(target = "inspectionImageIds", source = "inspectionImageIds", qualifiedByName = "joinFileIds")
     void updateEntityFromRequest(CarInspectionRequest request, @MappingTarget CarInspection carInspection);
 }

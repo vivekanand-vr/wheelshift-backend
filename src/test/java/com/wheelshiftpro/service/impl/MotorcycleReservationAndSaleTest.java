@@ -88,6 +88,7 @@ class MotorcycleReservationAndSaleTest {
         @Mock SaleService saleService;
 
         @Mock com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
+        @Mock com.wheelshiftpro.service.notifications.NotificationEventHelper notificationEventHelper;
         @InjectMocks ReservationServiceImpl service;
 
         private ReservationRequest request() {
@@ -233,6 +234,7 @@ class MotorcycleReservationAndSaleTest {
         @Mock ClientService clientService;
         @Mock AuditService auditService;
         @Mock com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
+        @Mock com.wheelshiftpro.service.notifications.NotificationEventHelper notificationEventHelper;
         @InjectMocks SaleServiceImpl service;
 
         private SaleRequest request() {
@@ -282,8 +284,8 @@ class MotorcycleReservationAndSaleTest {
             assertThat(active.getStatus()).isEqualTo(ReservationStatus.FULFILLED);
             // the sold motorcycle frees its slot (the V19 triggers this used to rely on were dropped in V20)
             assertThat(yard.getCurrentMotorcycleCount()).isEqualTo(2);
-            verify(storageLocationRepository).save(yard);
-            verify(clientService).incrementPurchaseCount(1L);
+            verify(storageLocationRepository).releaseMotorcycleSlot(any());
+            verify(clientService).incrementPurchaseCount(org.mockito.ArgumentMatchers.eq(1L), any(java.time.LocalDate.class));
 
             ArgumentCaptor<FinancialTransaction> tx = ArgumentCaptor.forClass(FinancialTransaction.class);
             verify(financialTransactionRepository).save(tx.capture());

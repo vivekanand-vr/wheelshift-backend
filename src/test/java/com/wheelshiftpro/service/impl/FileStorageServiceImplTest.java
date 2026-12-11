@@ -64,12 +64,19 @@ class FileStorageServiceImplTest {
     @Mock
     private AuditService auditService;
 
+    @Mock
+    private com.wheelshiftpro.service.FileAccessLogger fileAccessLogger;
+
+    @Mock
+    private com.wheelshiftpro.repository.FileAccessLogRepository fileAccessLogRepository;
+
     @InjectMocks
     private FileStorageServiceImpl fileStorageService;
 
     @BeforeEach
     void setUp() {
-        ReflectionTestUtils.setField(fileStorageService, "baseStoragePath", tempDir.toString());
+        ReflectionTestUtils.setField(fileStorageService, "storageBackend",
+                new com.wheelshiftpro.service.storage.LocalFileStorageBackend(tempDir.toString()));
         ReflectionTestUtils.setField(fileStorageService, "baseUrl", "/api/v1/files");
     }
 
@@ -121,6 +128,7 @@ class FileStorageServiceImplTest {
             verify(fileMetadataRepository).save(any(FileMetadata.class));
             verify(auditService).log(eq(AuditCategory.SYSTEM), eq(100L), eq("UPLOAD"),
                     eq(AuditLevel.REGULAR), any(), any());
+            verify(fileAccessLogger).record(any(), eq(com.wheelshiftpro.enums.FileAccessType.UPLOAD), eq(false));
         }
 
         @Test
@@ -272,6 +280,7 @@ class FileStorageServiceImplTest {
             setUpAuthenticatedEmployee(50L);
 
             fileStorageService.softDeleteFile(fileId);
+            verify(fileAccessLogger).record(fileId, com.wheelshiftpro.enums.FileAccessType.DELETE, false);
 
             assertThat(fileMetadata.getStatus()).isEqualTo(FileStatus.DELETED);
             verify(fileMetadataRepository).save(fileMetadata);
@@ -658,6 +667,31 @@ class FileStorageServiceImplTest {
             assertThatThrownBy(() -> fileStorageService.validateFile(file, FileType.IMAGE))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("MIME type");
+        }
+    }
+
+    @Nested
+    @DisplayName("file access log (issue 030)")
+    class AccessLog {
+
+        @Test
+        @DisplayName("serving a file records VIEW inline and DOWNLOAD as attachment, with the signed flag")
+        void recordAccess() {
+            fileStorageService.recordAccess("f1", false, false);
+            fileStorageService.recordAccess("f1", true, true);
+
+            verify(fileAccessLogger).record("f1", com.wheelshiftpro.enums.FileAccessType.VIEW, false);
+            verify(fileAccessLogger).record("f1", com.wheelshiftpro.enums.FileAccessType.DOWNLOAD, true);
+        }
+
+        @Test
+        @DisplayName("the log of an unknown file is 404")
+        void unknownFile() {
+            when(fileMetadataRepository.existsByFileId("nope")).thenReturn(false);
+
+            assertThatThrownBy(() -> fileStorageService.getAccessLog("nope",
+                    org.springframework.data.domain.PageRequest.of(0, 20)))
+                    .isInstanceOf(com.wheelshiftpro.exception.ResourceNotFoundException.class);
         }
     }
 }

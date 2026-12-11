@@ -17,7 +17,12 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
-import org.springframework.core.io.UrlResource;
+import com.wheelshiftpro.service.storage.FileStorageBackend;
+import com.wheelshiftpro.service.FileAccessLogger;
+import com.wheelshiftpro.repository.FileAccessLogRepository;
+import com.wheelshiftpro.dto.response.FileAccessLogResponse;
+import com.wheelshiftpro.enums.FileAccessType;
+import java.io.InputStream;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -34,11 +39,6 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.net.MalformedURLException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -56,25 +56,12 @@ public class FileStorageServiceImpl implements FileStorageService {
     private final FileMetadataMapper fileMetadataMapper;
     private final EmployeeRepository employeeRepository;
     private final AuditService auditService;
-
-    @Value("${file.storage.base-path:uploads}")
-    private String baseStoragePath;
+    private final FileStorageBackend storageBackend;
+    private final FileAccessLogger fileAccessLogger;
+    private final FileAccessLogRepository fileAccessLogRepository;
 
     @Value("${file.storage.base-url:/api/v1/files}")
     private String baseUrl;
-
-    /**
-     * Initialize storage directory on service startup.
-     */
-    private Path getStorageLocation() {
-        Path location = Paths.get(baseStoragePath).toAbsolutePath().normalize();
-        try {
-            Files.createDirectories(location);
-        } catch (IOException e) {
-            throw new FileStorageException("Could not create storage directory", e);
-        }
-        return location;
-    }
 
     @Override
     public FileMetadataResponse uploadFile(MultipartFile file, FileUploadRequest request) {
@@ -97,29 +84,19 @@ public class FileStorageServiceImpl implements FileStorageService {
         String fileId = UUID.randomUUID().toString();
         String storedFilename = generateStoredFilename(fileId, fileExtension);
 
-        // Determine storage path (segregated by file type)
-        Path typeDirectory = getStorageLocation().resolve(fileType.getStoragePath());
-        try {
-            Files.createDirectories(typeDirectory);
-        } catch (IOException e) {
-            throw new FileStorageException("Could not create directory for file type: " + fileType, e);
-        }
+        // Storage key = relative path, segregated by file type (a path on disk, an object key in S3)
+        String relativePath = fileType.getStoragePath() + "/" + storedFilename;
+        String contentType = FileContentTypes.contentTypeFor(fileExtension);
 
-        Path targetLocation = typeDirectory.resolve(storedFilename);
-
-        try {
-            // Copy file to storage location
-            Files.copy(file.getInputStream(), targetLocation, StandardCopyOption.REPLACE_EXISTING);
-            log.info("File stored successfully at: {}", targetLocation);
+        try (InputStream content = file.getInputStream()) {
+            storageBackend.store(relativePath, content, file.getSize(), contentType);
+            log.info("File stored successfully ({}): {}", storageBackend.type(), relativePath);
         } catch (IOException e) {
             throw new FileStorageException("Could not store file: " + originalFilename, e);
         }
 
         // Build public URL
         String publicUrl = buildPublicUrl(fileId);
-
-        // Create relative storage path for database
-        String relativePath = fileType.getStoragePath() + "/" + storedFilename;
 
         // Create file metadata
         FileMetadata fileMetadata = FileMetadata.builder()
@@ -128,7 +105,7 @@ public class FileStorageServiceImpl implements FileStorageService {
                 .storedFilename(storedFilename)
                 .fileType(fileType)
                 // Server-chosen type: the client's Content-Type header is not trusted
-                .mimeType(FileContentTypes.contentTypeFor(fileExtension))
+                .mimeType(contentType)
                 .fileSize(file.getSize())
                 .fileExtension(fileExtension)
                 .storagePath(relativePath)
@@ -145,6 +122,7 @@ public class FileStorageServiceImpl implements FileStorageService {
 
         auditService.log(AuditCategory.SYSTEM, saved.getId(), "UPLOAD", AuditLevel.REGULAR,
                 resolveCurrentEmployee(), "File: " + fileId + " (" + fileType + ", " + file.getSize() + " bytes)");
+        fileAccessLogger.record(fileId, FileAccessType.UPLOAD, false);
 
         return fileMetadataMapper.toResponse(saved);
     }
@@ -203,19 +181,7 @@ public class FileStorageServiceImpl implements FileStorageService {
         FileMetadata fileMetadata = fileMetadataRepository.findByFileIdAndStatus(fileId, FileStatus.ACTIVE)
                 .orElseThrow(() -> new ResourceNotFoundException("File", "fileId", fileId));
 
-        try {
-            Path filePath = getStorageLocation().resolve(fileMetadata.getStoragePath()).normalize();
-            Resource resource = new UrlResource(filePath.toUri());
-            
-            if (resource.exists() && resource.isReadable()) {
-                log.debug("File resource found and readable: {}", filePath);
-                return resource;
-            } else {
-                throw new FileStorageException("File not found or not readable: " + fileMetadata.getOriginalFilename());
-            }
-        } catch (MalformedURLException e) {
-            throw new FileStorageException("File not found: " + fileMetadata.getOriginalFilename(), e);
-        }
+        return storageBackend.load(fileMetadata.getStoragePath());
     }
 
     @Override
@@ -275,6 +241,7 @@ public class FileStorageServiceImpl implements FileStorageService {
 
         auditService.log(AuditCategory.SYSTEM, fileMetadata.getId(), "SOFT_DELETE", AuditLevel.HIGH,
                 resolveCurrentEmployee(), "File soft-deleted: " + fileId);
+        fileAccessLogger.record(fileId, FileAccessType.DELETE, false);
 
         log.info("File soft deleted successfully: {}", fileId);
     }
@@ -286,15 +253,9 @@ public class FileStorageServiceImpl implements FileStorageService {
         FileMetadata fileMetadata = fileMetadataRepository.findByFileId(fileId)
                 .orElseThrow(() -> new ResourceNotFoundException("File", "fileId", fileId));
         
-        // Delete physical file
-        try {
-            Path filePath = getStorageLocation().resolve(fileMetadata.getStoragePath()).normalize();
-            Files.deleteIfExists(filePath);
-            log.info("Physical file deleted: {}", filePath);
-        } catch (IOException e) {
-            log.error("Failed to delete physical file: {}", fileMetadata.getStoragePath(), e);
-            throw new FileStorageException("Could not delete file from storage", e);
-        }
+        // Delete the stored bytes (local disk or S3)
+        storageBackend.delete(fileMetadata.getStoragePath());
+        log.info("Stored file deleted ({}): {}", storageBackend.type(), fileMetadata.getStoragePath());
         
         // Delete from database
         auditService.log(AuditCategory.SYSTEM, fileMetadata.getId(), "HARD_DELETE", AuditLevel.HIGH,
@@ -302,6 +263,29 @@ public class FileStorageServiceImpl implements FileStorageService {
 
         fileMetadataRepository.delete(fileMetadata);
         log.info("File hard deleted successfully: {}", fileId);
+    }
+
+    @Override
+    public void recordAccess(String fileId, boolean download, boolean signed) {
+        fileAccessLogger.record(fileId, download ? FileAccessType.DOWNLOAD : FileAccessType.VIEW, signed);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<FileAccessLogResponse> getAccessLog(String fileId, Pageable pageable) {
+        if (!fileMetadataRepository.existsByFileId(fileId)) {
+            throw new ResourceNotFoundException("File", "fileId", fileId);
+        }
+        return fileAccessLogRepository.findByFileIdOrderByAccessedAtDesc(fileId, pageable)
+                .map(entry -> FileAccessLogResponse.builder()
+                        .id(entry.getId())
+                        .fileId(entry.getFileId())
+                        .accessType(entry.getAccessType())
+                        .accessedBy(entry.getAccessedBy())
+                        .ipAddress(entry.getIpAddress())
+                        .userAgent(entry.getUserAgent())
+                        .accessedAt(entry.getAccessedAt())
+                        .build());
     }
 
     @Override

@@ -7,7 +7,7 @@ Event-driven notification system that keeps employees and clients informed about
 | Channel | Status | Description |
 |---------|--------|-------------|
 | **IN_APP** | ✅ Active | Browser notifications delivered to the frontend in real-time |
-| **EMAIL** | 📋 Planned | Email delivery via SMTP |
+| **EMAIL** | ✅ Implemented | SMTP via `spring.mail.*` (log-only when `SPRING_MAIL_HOST` is unset); off by default — a recipient opts in with an enabled `EMAIL` preference (for the event type or `ALL`) |
 
 > **Kafka scope.** This module is the only user of Apache Kafka in the codebase: `KafkaConfig`, `NotificationKafkaProducer` and `NotificationKafkaConsumer` are the only Kafka classes, and the two `notification.jobs.*` topics are the only topics. Every other cross-module side effect (sale → vehicle status, ledger row, reservation, client stats, dashboard cache) runs synchronously in the calling service.
 
@@ -21,8 +21,8 @@ Three delivery rule systems control when and how notifications are sent:
 |------|--------|----------------|-------------|
 | **Opt-out** | ✅ Implemented | Job creation | Users can disable specific event types or channels via `NotificationPreference.enabled=false` |
 | **Severity threshold** | ✅ Implemented | Job creation | Filter out low-priority events via `NotificationPreference.severityThreshold` (INFO/WARN/CRITICAL) |
-| **Quiet hours** | ✅ Implemented | Consumer | Jobs arriving during quiet hours (e.g., 22:00-08:00) are rescheduled to the end of the quiet period |
-| **Digest batching** | ✅ Implemented | Scheduler | Jobs with `frequency=DIGEST` are batched hourly and sent as a single summary notification |
+| **Quiet hours** | ✅ Implemented | Consumer | Jobs arriving during quiet hours (e.g., 22:00-08:00) are rescheduled to the end of the quiet period. Evaluated in the preference's `timeZone` (IANA id), else `notification.default-time-zone`; the exact event-type preference is used, else the `ALL` one |
+| **Digest batching** | ✅ Implemented | Scheduler | Jobs with `frequency=DIGEST` are created `SCHEDULED`, never published at creation, and batched hourly into a single summary notification |
 
 ### How It Works
 
@@ -33,14 +33,19 @@ Three delivery rule systems control when and how notifications are sent:
 // 2. Skip job creation if preference.enabled = false
 // 3. Skip if event.severity < preference.severityThreshold
 // 4. Set scheduledFor + status=SCHEDULED if frequency=DIGEST
+// 5. After the transaction commits, publish only the PENDING jobs to Kafka
 ```
 
 **Quiet Hours (Phase 2 — Consumer):**
 ```java
 // NotificationKafkaConsumer.consumeInApp()
-// 1. Check if current time is within recipient's quiet hours
-// 2. If yes: reschedule job to quiet hours end + save with status=SCHEDULED
-// 3. If no: publish to Redis Pub/Sub for SSE delivery
+// 0. A NOTIFICATION_DIGEST message is delivered as it is (its jobs were marked by the digest run)
+// 1. Skip (ack) a job that is not PENDING or whose scheduledFor is in the future
+// 2. Check quiet hours in the recipient's zone (exact event-type preference, else ALL)
+// 3. If quiet: reschedule job to quiet hours end + save with status=SCHEDULED
+// 4. If not: publish to Redis Pub/Sub for SSE delivery, mark SENT, ack
+// A delivery failure marks the job FAILED (retries + 1, lastError) and acks: NotificationRepublishScheduler retries it
+// A missing job or unreadable message propagates: the container retries, then dead-letters the record
 ```
 
 **Digest Batching (Phase 3 — Scheduler):**
@@ -92,10 +97,12 @@ How Apache Kafka and Redis work together to deliver notifications reliably acros
 
 | Setting | Value |
 |---------|-------|
-| Topics | `notification.jobs.inapp`, `notification.jobs.email` (3 partitions each; the email topic has no consumer yet) |
+| Topics | `notification.jobs.inapp`, `notification.jobs.email` (3 partitions each), plus `.DLT` dead-letter topics for both |
+| Email consumer | `EmailNotificationConsumer`: sends PENDING EMAIL jobs; a mail failure marks the job `FAILED` (`retries` / `lastError`) for the republisher; a recipient without an address is `CANCELLED` at once; subject/body come from the channel's template, else the `IN_APP` one |
 | Producer | idempotent, `acks=all`, `retries=3`, key = `recipientId` |
 | Consumer | group `notification-inapp-consumer-group`, concurrency 2, `AckMode.MANUAL_IMMEDIATE` |
-| Broker (docker-compose) | single KRaft node, replication factor 1, auto-create topics on |
+| Broker (docker-compose) | single KRaft node (`apache/kafka:4.1.2`), replication factor 1, auto-create off (topics declared by the app). Production: RF 3, `min.insync.replicas` 2, SASL_SSL, see [`deployment/KAFKA.md`](../../deployment/KAFKA.md) |
+| Retries | `notification.delivery.max-attempts` (4: first send + 3 retries), `backoff-seconds` (60, doubled per retry, max 1 h), `stuck-after-seconds` (300), `republish-interval-ms` (60000); digest send wait `notification.digest.send-timeout-seconds` (30) |
 | Redis channel | `notification:{RECIPIENT_TYPE}:{recipientId}`, listener pattern `notification:*:*` |
 
 ### Why This Design?
@@ -123,7 +130,7 @@ How Apache Kafka and Redis work together to deliver notifications reliably acros
 
 ![Delivery guarantees sequence](../../images/notification-message-sequence.png)
 
-*The offset is committed only after the Redis publish and the `SENT` update. Note what this does and does not guarantee: a crash or restart before the ack makes Kafka redeliver the record, but an exception that the consumer catches (for example `Job not found` when the consumer runs before the producer's transaction commits) only skips the ack. The consumer then moves on, and the next successful ack on that partition commits past the failed record, so it is effectively dropped. There is no retry topic or dead-letter topic yet.*
+*Jobs are published only after the transaction that created them commits, so the consumer always finds the job row. The offset is committed only after the job was handled (delivered and `SENT`, rescheduled, or skipped as not due). A failure is not swallowed. A failed send (broker down, full executor) or a failed delivery marks the job `FAILED`; `NotificationRepublishScheduler` re-sends it with back-off and cancels it after `notification.delivery.max-attempts`, and it also re-sends `PENDING` jobs that were never delivered. A message that cannot be handled at all (job missing, unreadable payload) is retried by the container's `DefaultErrorHandler` (`notification.kafka.retry.attempts`, default 4, `notification.kafka.retry.interval-ms` apart) and then published to its `.DLT` topic with the exception in the headers.*
 
 ---
 
@@ -147,8 +154,9 @@ All event types are defined in the `NotificationEventType` enum. The enum name i
 | | `INQUIRY_ASSIGNED` | `inquiry_assigned` | Inquiry assigned to employee |
 | | `INQUIRY_UPDATED` | `inquiry_updated` | Inquiry status changed |
 | **Reservations** | `RESERVATION_CREATED` | `reservation_created` | New reservation made |
-| | `RESERVATION_EXPIRING` | `reservation_expiring` | Reservation about to expire |
+| | `RESERVATION_EXPIRING` | `reservation_expiring` | Reservation expires within 24 h (sent once) |
 | | `RESERVATION_CANCELLED` | `reservation_cancelled` | Reservation cancelled |
+| | `RESERVATION_EXPIRED` | `reservation_expired` | Reservation expired; vehicle available again |
 | **Sales** | `SALE_COMPLETED` | `sale_completed` | Sale transaction completed |
 | | `SALE_PENDING` | `sale_pending` | Sale pending approval |
 | **Inspections** | `INSPECTION_DUE` | `inspection_due` | Vehicle inspection due |
@@ -157,14 +165,32 @@ All event types are defined in the `NotificationEventType` enum. The enum name i
 | **Tasks** | `TASK_ASSIGNED` | `task_assigned` | Task assigned to employee |
 | | `TASK_DUE` | `task_due` | Task due soon |
 | | `TASK_OVERDUE` | `task_overdue` | Task is overdue |
+| | `TASK_IN_REVIEW` | `task_in_review` | Task moved to REVIEW |
 | | `TASK_COMPLETED` | `task_completed` | Task completed |
 | **Payments** | `PAYMENT_RECEIVED` | `payment_received` | Payment received |
 | | `PAYMENT_OVERDUE` | `payment_overdue` | Payment overdue |
 | **Storage** | `LOCATION_NEAR_CAPACITY` | `location_near_capacity` | Storage location near capacity |
-| **Calendar** | `EVENT_REMINDER` | `event_reminder` | Calendar event reminder (currently sent to SM/AD/SA, not attendees) |
+| **Calendar** | `EVENT_REMINDER` | `event_reminder` | Calendar event reminder, to the event's active attendees (managers when it has none) |
 | **RBAC** | `DATA_SCOPE_CHANGED` | `data_scope_changed` | Employee data scope changed |
 | **Digest** | `NOTIFICATION_DIGEST` | `notification_digest` | Hourly digest summary |
 | **Wildcard** | `ALL` | — | Matches any event type in preferences |
+
+### Emitted by the business workflows
+
+Business services notify **after their transaction commits**, each notification in its own transaction, and never
+the employee who made the change (`NotificationEventHelper.notifyAfterCommit`): a notification failure never rolls
+back the business operation. Recipients are ACTIVE employees only.
+
+| Event | Emitted when | Recipients |
+|---|---|---|
+| `INQUIRY_ASSIGNED` | inquiry created with an assignee, assigned, or reassigned on edit | the assignee |
+| `TASK_ASSIGNED` | task created with / assigned to an employee | the assignee |
+| `TASK_IN_REVIEW` / `TASK_COMPLETED` | task moved to REVIEW / DONE | assignee and creator / creator |
+| `RESERVATION_CREATED` / `RESERVATION_CANCELLED` / `RESERVATION_EXPIRED` | reservation created / cancelled / expired | store managers |
+| `RESERVATION_EXPIRING` | 24 h before expiry, once per reservation | store managers |
+| `SALE_COMPLETED` | sale recorded (also via convert-to-sale) | finance employees and the seller |
+| `INSPECTION_FAILED` | car or motorcycle inspection recorded (or edited) as failed | store managers |
+| `TASK_OVERDUE`, `EVENT_REMINDER`, `LOCATION_NEAR_CAPACITY` | schedulers | see BL 13.3, 14.2, 6.4 |
 
 ### Adding Custom Events
 
@@ -455,12 +481,14 @@ PUT /api/v1/notifications/preferences/me          # upsert one (eventType + chan
   "frequency":         "IMMEDIATE",
   "quietHoursStart":   "22:00",
   "quietHoursEnd":     "08:00",
+  "timeZone":          "Asia/Kolkata",
   "severityThreshold": "INFO"
 }
 ```
 
 `MyNotificationPreferenceRequest`: `eventType` and `channel` are required; `enabled` defaults to `true`,
-`frequency` to `IMMEDIATE`, `severityThreshold` to `INFO`.
+`frequency` to `IMMEDIATE`, `severityThreshold` to `INFO`. `timeZone` is the IANA zone of the quiet hours
+(422 `INVALID_TIME_ZONE` for an unknown id); omitted = `notification.default-time-zone`.
 
 **Generic (admin tooling)** — non-admins may only target their own principal (`EMPLOYEE/<own id>`), otherwise 403.
 Returns **200** (it is an upsert):
@@ -624,7 +652,7 @@ enum DeliveryStatus { SENT, DELIVERED, BOUNCED, FAILED }
 
 ![NotificationJob status flow](../../images/notification-status-flow.png)
 
-*`PENDING` → `SENT` when the consumer hands the job to Redis; quiet hours and `DIGEST` park it in `SCHEDULED` until the hourly digest. `FAILED` and `CANCELLED` exist in the enum but nothing sets them yet, and `retries` is never incremented.*
+*`PENDING` → `SENT` when the consumer hands the job to Redis (or the mail is sent); quiet hours and `DIGEST` park it in `SCHEDULED` until the hourly digest, which marks jobs `SENT` only once Kafka acknowledged the summary. A failed send or delivery makes the job `FAILED` (`retries` + 1, `lastError`); `NotificationRepublishScheduler` puts it back to `PENDING` and re-sends it after a back-off, and marks it `CANCELLED` after `notification.delivery.max-attempts`. `PENDING` jobs not delivered within `stuck-after-seconds` are re-sent too. `FAILED` and `CANCELLED` jobs stay in the inbox list and the unread count; `/stats` counts them separately.*
 
 **Read state is separate from delivery state.** `status` / `sentAt` say whether a job was delivered (set by the consumer and the digest job). `readAt` says whether the recipient read it: unread = `readAt IS NULL`, set only by `PUT /{id}/read` and `PUT /me/read-all` (which marks every unread job of the channel, whatever its delivery status). `NotificationJobResponse` carries `sentAt`, `readAt` and `read`. Migration V31 added `read_at` and treated every job delivered before it as read.
 

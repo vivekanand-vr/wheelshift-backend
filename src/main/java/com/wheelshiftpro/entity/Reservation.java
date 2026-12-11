@@ -27,6 +27,14 @@ public class Reservation extends BaseEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    /**
+     * Optimistic lock: two requests that change the same row at the same time (e.g. selling or reserving the
+     * same vehicle) cannot both commit; the later one gets 409 {@code CONCURRENT_MODIFICATION}.
+     */
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
+
     // Many over time: only one may be active (PENDING/CONFIRMED), enforced in ReservationServiceImpl.
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "car_id", foreignKey = @ForeignKey(name = "fk_reservation_car"))
@@ -70,6 +78,10 @@ public class Reservation extends BaseEntity {
 
     @Column(name = "notes", columnDefinition = "TEXT")
     private String notes;
+
+    /** When the "expires within 24 h" reminder went out (V39); cleared when the expiry date changes. */
+    @Column(name = "expiry_reminder_sent_at")
+    private LocalDateTime expiryReminderSentAt;
 
     @Column(name = "reservation_document_ids", columnDefinition = "TEXT")
     private String reservationDocumentIds;

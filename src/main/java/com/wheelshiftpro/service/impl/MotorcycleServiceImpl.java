@@ -1,6 +1,7 @@
 package com.wheelshiftpro.service.impl;
 
 import com.wheelshiftpro.service.StorageLocationOccupancy;
+import com.wheelshiftpro.service.VehicleStatusRules;
 import com.wheelshiftpro.enums.VehicleType;
 
 import java.util.Optional;
@@ -71,6 +72,7 @@ public class MotorcycleServiceImpl implements MotorcycleService {
         log.debug("Creating motorcycle with VIN: {}", request.getVinNumber());
 
         dataScopeFilter.assertLocationAllowed(request.getStorageLocationId(), null, null);
+        VehicleStatusRules.validateInitialMotorcycleStatus(request.getStatus());
 
         if (motorcycleRepository.existsByVinNumber(request.getVinNumber())) {
             throw new DuplicateResourceException("Motorcycle", "VIN", request.getVinNumber());
@@ -97,6 +99,9 @@ public class MotorcycleServiceImpl implements MotorcycleService {
         Motorcycle motorcycle = motorcycleMapper.toEntity(request);
         motorcycle.setMotorcycleModel(motorcycleModel);
         motorcycle.setStorageLocation(location);
+        if (motorcycle.getStatus() == null) {
+            motorcycle.setStatus(MotorcycleStatus.AVAILABLE);
+        }
 
         // Take the slot first (409 LOCATION_FULL), so a full location never gets the motorcycle
         if (StorageLocationOccupancy.occupiesSlot(motorcycle.getStatus())) {
@@ -275,6 +280,13 @@ public class MotorcycleServiceImpl implements MotorcycleService {
 
         assertMotorcycleInScope(motorcycle);
 
+        // A status in the body follows the same rules as PUT /motorcycles/{id}/status (the mapper ignores it)
+        MotorcycleStatus previousStatus = motorcycle.getStatus();
+        boolean statusChange = request.getStatus() != null && request.getStatus() != previousStatus;
+        if (statusChange) {
+            VehicleStatusRules.validateManualMotorcycleChange(previousStatus, request.getStatus());
+        }
+
         // Guard VIN uniqueness when it is being changed
         if (request.getVinNumber() != null && !request.getVinNumber().equals(motorcycle.getVinNumber()) &&
                 motorcycleRepository.existsByVinNumber(request.getVinNumber())) {
@@ -306,7 +318,14 @@ public class MotorcycleServiceImpl implements MotorcycleService {
         }
 
         motorcycleMapper.updateEntityFromRequest(request, motorcycle);
+        if (statusChange) {
+            applyStatusChange(motorcycle, request.getStatus());
+        }
         Motorcycle updated = motorcycleRepository.save(motorcycle);
+        if (statusChange) {
+            auditService.log(AuditCategory.MOTORCYCLE, id, "STATUS_CHANGE", AuditLevel.HIGH,
+                    resolveCurrentEmployee(), "From " + previousStatus + " to " + request.getStatus());
+        }
 
         log.info("Updated motorcycle ID: {}", id);
         auditService.log(AuditCategory.MOTORCYCLE, updated.getId(), "UPDATE", AuditLevel.REGULAR,
@@ -326,25 +345,28 @@ public class MotorcycleServiceImpl implements MotorcycleService {
 
         MotorcycleStatus previousStatus = motorcycle.getStatus();
 
-        // Validate status transitions
-        validateStatusTransition(previousStatus, status);
+        // RESERVED and SOLD only through the reservation and sale workflows
+        VehicleStatusRules.validateManualMotorcycleChange(previousStatus, status);
 
-        // EXPORTED leaves stock (frees the slot); back from EXPORTED takes a slot again
-        boolean wasInStock = StorageLocationOccupancy.occupiesSlot(previousStatus);
-        boolean inStock = StorageLocationOccupancy.occupiesSlot(status);
-        if (wasInStock && !inStock) {
-            StorageLocationOccupancy.release(storageLocationRepository, motorcycle.getStorageLocation(), VehicleType.MOTORCYCLE);
-        } else if (!wasInStock && inStock) {
-            StorageLocationOccupancy.occupy(storageLocationRepository, motorcycle.getStorageLocation(), VehicleType.MOTORCYCLE);
-        }
-
-        motorcycle.setStatus(status);
+        applyStatusChange(motorcycle, status);
         Motorcycle updated = motorcycleRepository.save(motorcycle);
 
         log.info("Updated motorcycle ID: {} status to: {}", id, status);
         auditService.log(AuditCategory.MOTORCYCLE, id, "STATUS_CHANGE", AuditLevel.HIGH,
                 resolveCurrentEmployee(), "From " + previousStatus + " to " + status);
         return motorcycleMapper.toResponse(updated);
+    }
+
+    /** Sets a validated manual status. EXPORTED leaves stock (frees the slot); back from EXPORTED takes a slot again. */
+    private void applyStatusChange(Motorcycle motorcycle, MotorcycleStatus status) {
+        boolean wasInStock = StorageLocationOccupancy.occupiesSlot(motorcycle.getStatus());
+        boolean inStock = StorageLocationOccupancy.occupiesSlot(status);
+        if (wasInStock && !inStock) {
+            StorageLocationOccupancy.release(storageLocationRepository, motorcycle.getStorageLocation(), VehicleType.MOTORCYCLE);
+        } else if (!wasInStock && inStock) {
+            StorageLocationOccupancy.occupy(storageLocationRepository, motorcycle.getStorageLocation(), VehicleType.MOTORCYCLE);
+        }
+        motorcycle.setStatus(status);
     }
 
     @Override
@@ -496,26 +518,6 @@ public class MotorcycleServiceImpl implements MotorcycleService {
     @Transactional(readOnly = true)
     public boolean existsByRegistration(String registrationNumber) {
         return motorcycleRepository.existsByRegistrationNumber(registrationNumber);
-    }
-
-    private void validateStatusTransition(MotorcycleStatus currentStatus, MotorcycleStatus newStatus) {
-        if (currentStatus == MotorcycleStatus.SOLD) {
-            throw new BusinessException("Cannot change status of a sold motorcycle", "INVALID_STATUS_TRANSITION");
-        }
-
-        if (newStatus == MotorcycleStatus.SOLD) {
-            throw new BusinessException(
-                    "Status cannot be set to SOLD directly; create a sale transaction instead",
-                    "INVALID_STATUS_TRANSITION");
-        }
-
-        if (currentStatus == MotorcycleStatus.MAINTENANCE && newStatus == MotorcycleStatus.RESERVED) {
-            throw new BusinessException("Cannot reserve motorcycle in maintenance", "INVALID_STATUS_TRANSITION");
-        }
-
-        if (currentStatus == MotorcycleStatus.RESERVED && newStatus == MotorcycleStatus.AVAILABLE) {
-            log.info("Reverting reservation status to available for motorcycle");
-        }
     }
 
     /** Returns the Employee proxy for the currently authenticated user, or null for system actions. */

@@ -1,5 +1,7 @@
 package com.wheelshiftpro.entity;
 
+import java.time.LocalDateTime;
+import com.wheelshiftpro.enums.CapacityAlertLevel;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -53,15 +55,28 @@ public class StorageLocation extends BaseEntity {
     @Column(name = "total_capacity", nullable = false)
     private Integer totalCapacity;
 
+    /**
+     * Maintained only by {@code StorageLocationOccupancy} through atomic SQL ({@code updatable = false}): an entity
+     * save never writes a count, so concurrent moves and sales cannot overwrite each other's changes.
+     */
     @Min(value = 0, message = "Current car count cannot be negative")
-    @Column(name = "current_car_count", nullable = false)
+    @Column(name = "current_car_count", nullable = false, updatable = false)
     @Builder.Default
     private Integer currentCarCount = 0;
 
     @Min(value = 0, message = "Current motorcycle count cannot be negative")
-    @Column(name = "current_motorcycle_count", nullable = false)
+    @Column(name = "current_motorcycle_count", nullable = false, updatable = false)
     @Builder.Default
     private Integer currentMotorcycleCount = 0;
+
+    /** The capacity level the managers were last alerted for; NULL once the location drops below 80 %. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "last_capacity_alert_level", length = 20)
+    private CapacityAlertLevel lastCapacityAlertLevel;
+
+    /** When that alert was sent. */
+    @Column(name = "last_capacity_alert_at")
+    private LocalDateTime lastCapacityAlertAt;
 
     public Integer getCurrentVehicleCount() {
         return currentCarCount + currentMotorcycleCount;

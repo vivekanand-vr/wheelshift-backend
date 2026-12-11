@@ -36,12 +36,25 @@
 		<mapstruct.version>1.5.5.Final</mapstruct.version>
 		<lombok-mapstruct-binding.version>0.2.0</lombok-mapstruct-binding.version>
 		<springdoc.version>2.7.0</springdoc.version>
-		<testcontainers.version>1.19.7</testcontainers.version>
-		<resilience4j.version>2.2.0</resilience4j.version>
+		<!-- 1.21+ speaks the Docker Engine API of Docker 29; 1.19 cannot connect to it -->
+		<testcontainers.version>1.21.4</testcontainers.version>
 		<shedlock.version>5.13.0</shedlock.version>
 		<archunit.version>1.3.0</archunit.version>
 		<logstash-encoder.version>7.4</logstash-encoder.version>
 	</properties>
+	<dependencyManagement>
+		<dependencies>
+			<!-- AWS SDK v2 (S3 file storage, file.storage.type=s3) -->
+			<dependency>
+				<groupId>software.amazon.awssdk</groupId>
+				<artifactId>bom</artifactId>
+				<version>2.60.2</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
+
 	<dependencies>
 		<!-- Spring Boot Starters -->
 		<dependency>
@@ -106,7 +119,8 @@
 			<version>${springdoc.version}</version>
 		</dependency>
 
-		<!-- Thymeleaf for HTML error pages -->
+		<!-- Thymeleaf: renders templates/error/*.html for browser (text/html) requests to /error.
+		     Kept on purpose (issue 035); API clients get JSON from GlobalExceptionHandler. -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-thymeleaf</artifactId>
@@ -138,10 +152,6 @@
 		</dependency>
 
 		<!-- Apache Commons -->
-		<dependency>
-			<groupId>org.apache.commons</groupId>
-			<artifactId>commons-lang3</artifactId>
-		</dependency>
 
 		<!-- ================================================================
 		     ACTUATOR & MONITORING
@@ -166,16 +176,6 @@
 			<groupId>net.logstash.logback</groupId>
 			<artifactId>logstash-logback-encoder</artifactId>
 			<version>${logstash-encoder.version}</version>
-		</dependency>
-
-		<!-- ================================================================
-		     RESILIENCE
-		     ================================================================ -->
-		<!-- Resilience4j — circuit breaker, retry, rate limiter -->
-		<dependency>
-			<groupId>io.github.resilience4j</groupId>
-			<artifactId>resilience4j-spring-boot3</artifactId>
-			<version>${resilience4j.version}</version>
 		</dependency>
 
 		<!-- ================================================================
@@ -228,7 +228,8 @@
 		<!-- ================================================================
 		     INTEGRATION TESTING
 		     ================================================================ -->
-		<!-- Testcontainers — real MySQL and Redis in integration tests -->
+		<!-- Testcontainers — real MySQL and Redis in the integration tests (*IT.java, run by Failsafe in
+		     `mvn verify`; skipped when no Docker is available) -->
 		<dependency>
 			<groupId>org.testcontainers</groupId>
 			<artifactId>testcontainers</artifactId>
@@ -257,11 +258,15 @@
 		</dependency>
 
 		<!-- REST Assured — fluent HTTP integration testing -->
+		<!-- S3 / S3-compatible file storage (issue 024) -->
 		<dependency>
-			<groupId>io.rest-assured</groupId>
-			<artifactId>rest-assured</artifactId>
-			<version>5.4.0</version>
-			<scope>test</scope>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>s3</artifactId>
+		</dependency>
+		<!-- Email notifications, password reset and invitations (issue 025) -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-mail</artifactId>
 		</dependency>
 	</dependencies>
 
@@ -319,7 +324,23 @@
 				</configuration>
 			</plugin>
 
-			<!-- JaCoCo — code coverage reports -->
+			<!-- Failsafe — integration tests (*IT.java) in integration-test/verify, against Testcontainers
+			     MySQL + Redis. `mvn test` runs only the unit tests; `mvn verify` runs both. -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-failsafe-plugin</artifactId>
+				<executions>
+					<execution>
+						<goals>
+							<goal>integration-test</goal>
+							<goal>verify</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+
+			<!-- JaCoCo — code coverage reports: target/site/jacoco (unit), target/site/jacoco-it (integration),
+			     target/site/jacoco-merged (both) -->
 			<plugin>
 				<groupId>org.jacoco</groupId>
 				<artifactId>jacoco-maven-plugin</artifactId>
@@ -334,6 +355,41 @@
 						<goals><goal>report</goal></goals>
 					</execution>
 					<execution>
+						<id>prepare-agent-integration</id>
+						<goals><goal>prepare-agent-integration</goal></goals>
+					</execution>
+					<execution>
+						<id>report-integration</id>
+						<phase>post-integration-test</phase>
+						<goals><goal>report-integration</goal></goals>
+					</execution>
+					<execution>
+						<id>merge</id>
+						<phase>post-integration-test</phase>
+						<goals><goal>merge</goal></goals>
+						<configuration>
+							<fileSets>
+								<fileSet>
+									<directory>${project.build.directory}</directory>
+									<includes>
+										<include>jacoco.exec</include>
+										<include>jacoco-it.exec</include>
+									</includes>
+								</fileSet>
+							</fileSets>
+							<destFile>${project.build.directory}/jacoco-merged.exec</destFile>
+						</configuration>
+					</execution>
+					<execution>
+						<id>report-merged</id>
+						<phase>post-integration-test</phase>
+						<goals><goal>report</goal></goals>
+						<configuration>
+							<dataFile>${project.build.directory}/jacoco-merged.exec</dataFile>
+							<outputDirectory>${project.reporting.outputDirectory}/jacoco-merged</outputDirectory>
+						</configuration>
+					</execution>
+					<execution>
 						<id>check</id>
 						<goals><goal>check</goal></goals>
 						<configuration>
@@ -343,7 +399,8 @@
 									<limits>
 										<limit>
 											<!-- Baseline: raise this as unit tests are added.
-											     Current suite is integration/arch tests only. -->
+											     Checked on the unit-test data (jacoco.exec); the merged unit + integration
+											     report is target/site/jacoco-merged. -->
 											<counter>LINE</counter>
 											<value>COVEREDRATIO</value>
 											<minimum>0.05</minimum>

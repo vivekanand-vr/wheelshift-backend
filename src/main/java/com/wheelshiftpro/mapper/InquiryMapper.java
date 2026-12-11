@@ -11,7 +11,7 @@ import java.util.List;
 /**
  * MapStruct mapper for Inquiry entity and DTOs.
  */
-@Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE, imports = { FileUrlBuilder.class })
+@Mapper(uses = FileIdMappings.class, componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE, imports = { FileUrlBuilder.class })
 public interface InquiryMapper {
 
     @Mapping(target = "carId", source = "car.id")
@@ -44,6 +44,6 @@ public interface InquiryMapper {
     @Mapping(target = "motorcycle", ignore = true)
     @Mapping(target = "client", ignore = true)
     @Mapping(target = "assignedEmployee", ignore = true)
-    @Mapping(target = "attachmentFileIds", expression = "java(FileUrlBuilder.joinList(request.getAttachmentFileIds()))")
+    @Mapping(target = "attachmentFileIds", source = "attachmentFileIds", qualifiedByName = "joinFileIds")
     void updateEntityFromRequest(InquiryRequest request, @MappingTarget Inquiry entity);
 }

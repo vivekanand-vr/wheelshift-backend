@@ -36,6 +36,14 @@ public class AdminDashboardResponse {
         private Long totalCars;
         private Long availableCars;
         private Long reservedCars;
+        /** Motorcycle counterparts and car + motorcycle totals (issue 028; the *Cars fields stay cars only). */
+        private Long totalMotorcycles;
+        private Long availableMotorcycles;
+        private Long reservedMotorcycles;
+        private Long totalVehicles;
+        private Long availableVehicles;
+        private Long reservedVehicles;
+        /** All sales this month, cars and motorcycles. */
         private Long soldCarsThisMonth;
         private Long activeInquiries;
         private Long activeReservations;
@@ -80,9 +88,17 @@ public class AdminDashboardResponse {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class InventoryHealth {
+        /** Cars by status. */
         private Map<String, Long> byStatus;
+        /** Motorcycles by status (their statuses are a superset of the car ones). */
+        private Map<String, Long> motorcyclesByStatus;
+        /** Vehicles in stock (not sold/exported) per type: CAR, MOTORCYCLE. */
+        private Map<String, Long> byType;
+        /** Selling-price value of AVAILABLE cars and motorcycles. */
         private BigDecimal totalValue;
+        /** Average days in inventory of AVAILABLE cars and motorcycles. */
         private Double avgAge;
+        /** Oldest AVAILABLE vehicles of both types (vehicleType says which). */
         private List<AgingInventoryItem> agingInventory;
     }
 
@@ -94,6 +110,10 @@ public class AdminDashboardResponse {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class AgingInventoryItem {
+        /** CAR or MOTORCYCLE. */
+        private String vehicleType;
+        private Long vehicleId;
+        /** Set for cars only (kept for existing clients); use vehicleId. */
         private Long carId;
         private String vinNumber;
         private String make;

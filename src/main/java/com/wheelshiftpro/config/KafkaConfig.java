@@ -2,6 +2,7 @@ package com.wheelshiftpro.config;
 
 import com.wheelshiftpro.messaging.NotificationJobMessage;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;
@@ -14,6 +15,9 @@ import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.*;
 import org.springframework.kafka.listener.ContainerProperties;
+import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
+import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.util.backoff.FixedBackOff;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
 
 import java.util.HashMap;
@@ -26,6 +30,7 @@ import java.util.Map;
  * Topics:
  *   notification.jobs.inapp  — IN_APP jobs
  *   notification.jobs.email  — EMAIL jobs (ready when email is implemented)
+ *   notification.jobs.inapp.DLT — IN_APP records that still failed after the retries (inspect / replay by hand)
  */
 @Configuration
 @EnableKafka
@@ -36,34 +41,97 @@ public class KafkaConfig {
     public static final String TOPIC_EMAIL  = "notification.jobs.email";
     public static final String GROUP_INAPP  = "notification-inapp-consumer-group";
     public static final String GROUP_EMAIL  = "notification-email-consumer-group";
+    public static final String DLT_SUFFIX   = ".DLT";
+    public static final String TOPIC_INAPP_DLT = TOPIC_INAPP + DLT_SUFFIX;
+    public static final String TOPIC_EMAIL_DLT = TOPIC_EMAIL + DLT_SUFFIX;
 
     @Value("${spring.kafka.bootstrap-servers:localhost:9092}")
     private String bootstrapServers;
 
+    /** Delivery attempts after the first failure before a record is dead-lettered. */
+    @Value("${notification.kafka.retry.attempts:4}")
+    private long retryAttempts;
+
+    /** Pause between those attempts. */
+    @Value("${notification.kafka.retry.interval-ms:2000}")
+    private long retryIntervalMs;
+
+    /** Partitions per notification topic. */
+    @Value("${wheelshift.kafka.topic.partitions:3}")
+    private int topicPartitions;
+
+    /** Replication factor of the topics this app creates: 1 for the dev broker, 3 in prod (issue 038). */
+    @Value("${wheelshift.kafka.topic.replicas:1}")
+    private int topicReplicas;
+
+    /** {@code min.insync.replicas} for the topics; 0 = broker default (dev). Prod: 2. */
+    @Value("${wheelshift.kafka.topic.min-insync-replicas:0}")
+    private int topicMinInsyncReplicas;
+
+    /** Start the listener containers with the context (integration tests switch this off). */
+    @Value("${wheelshift.kafka.listeners.auto-startup:true}")
+    private boolean listenersAutoStartup;
+
+    private final org.springframework.core.env.Environment environment;
+
+    public KafkaConfig(org.springframework.core.env.Environment environment) {
+        this.environment = environment;
+    }
+
     // ── Topics ───────────────────────────────────────────────────────────────
+
+    private NewTopic topic(String name) {
+        TopicBuilder builder = TopicBuilder.name(name).partitions(topicPartitions).replicas(topicReplicas);
+        if (topicMinInsyncReplicas > 0) {
+            builder.config("min.insync.replicas", String.valueOf(topicMinInsyncReplicas));
+        }
+        return builder.build();
+    }
+
+    /**
+     * Client settings shared by the producer and consumer: {@code spring.kafka.security.protocol} and every raw
+     * {@code spring.kafka.properties.*} entry (SASL mechanism and JAAS config, SSL trust store, …). The factories
+     * here are built by hand, so without this the {@code spring.kafka.*} security settings would not apply.
+     */
+    Map<String, Object> commonClientProperties() {
+        Map<String, Object> config = new HashMap<>();
+        config.put("bootstrap.servers", bootstrapServers);
+        org.springframework.boot.context.properties.bind.Binder.get(environment)
+                .bind("spring.kafka.properties",
+                        org.springframework.boot.context.properties.bind.Bindable.mapOf(String.class, String.class))
+                .ifBound(config::putAll);
+        String protocol = environment.getProperty("spring.kafka.security.protocol");
+        if (protocol != null && !protocol.isBlank()) {
+            config.put("security.protocol", protocol);
+        }
+        return config;
+    }
 
     @Bean
     public NewTopic inappTopic() {
-        return TopicBuilder.name(TOPIC_INAPP)
-                .partitions(3)
-                .replicas(1)
-                .build();
+        return topic(TOPIC_INAPP);
+    }
+
+    @Bean
+    public NewTopic inappDeadLetterTopic() {
+        return topic(TOPIC_INAPP_DLT);
+    }
+
+    @Bean
+    public NewTopic emailDeadLetterTopic() {
+        return topic(TOPIC_EMAIL_DLT);
     }
 
     @Bean
     public NewTopic emailTopic() {
-        return TopicBuilder.name(TOPIC_EMAIL)
-                .partitions(3)
-                .replicas(1)
-                .build();
+        return topic(TOPIC_EMAIL);
     }
 
     // ── Producer ─────────────────────────────────────────────────────────────
 
     @Bean
     public ProducerFactory<String, NotificationJobMessage> notificationProducerFactory() {
-        Map<String, Object> config = new HashMap<>();
-        config.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+        Map<String, Object> config = commonClientProperties();
         config.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
         config.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG,
                 "org.springframework.kafka.support.serializer.JsonSerializer");
@@ -83,8 +151,7 @@ public class KafkaConfig {
 
     @Bean
     public ConsumerFactory<String, NotificationJobMessage> notificationConsumerFactory() {
-        Map<String, Object> config = new HashMap<>();
-        config.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+        Map<String, Object> config = commonClientProperties();
         config.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         config.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ErrorHandlingDeserializer.class);
         config.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ErrorHandlingDeserializer.class);
@@ -106,7 +173,22 @@ public class KafkaConfig {
         factory.setConsumerFactory(notificationConsumerFactory());
         // Manual acknowledgement — we ack only after successful Redis publish
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL_IMMEDIATE);
+        // A listener failure is retried, then dead-lettered; the offset moves on only after that
+        factory.setCommonErrorHandler(notificationErrorHandler());
         factory.setConcurrency(2);
+        factory.setAutoStartup(listenersAutoStartup);
         return factory;
+    }
+
+    /**
+     * Failed records are retried {@code notification.kafka.retry.attempts} times, {@code retry.interval-ms} apart
+     * (the container seeks back, so later records of the partition wait), then published to
+     * {@code <topic>.DLT} with the failure in the headers and committed. Nothing is skipped silently.
+     */
+    @Bean
+    public DefaultErrorHandler notificationErrorHandler() {
+        DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(notificationKafkaTemplate(),
+                (record, ex) -> new TopicPartition(record.topic() + DLT_SUFFIX, record.partition()));
+        return new DefaultErrorHandler(recoverer, new FixedBackOff(retryIntervalMs, retryAttempts));
     }
 }

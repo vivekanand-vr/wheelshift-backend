@@ -90,30 +90,6 @@ public interface CarRepository extends JpaRepository<Car, Long>, JpaSpecificatio
     Page<Car> findByBodyType(@Param("bodyType") String bodyType, Pageable pageable);
 
     /**
-     * Complex search with multiple filters.
-     */
-    @Query("SELECT c FROM Car c WHERE " +
-           "(:status IS NULL OR c.status = :status) AND " +
-           "(:locationId IS NULL OR c.storageLocation.id = :locationId) AND " +
-           "(:make IS NULL OR c.carModel.make LIKE %:make%) AND " +
-           "(:model IS NULL OR c.carModel.model LIKE %:model%) AND " +
-           "(:minYear IS NULL OR c.year >= :minYear) AND " +
-           "(:maxYear IS NULL OR c.year <= :maxYear) AND " +
-           "(:minPrice IS NULL OR c.sellingPrice >= :minPrice) AND " +
-           "(:maxPrice IS NULL OR c.sellingPrice <= :maxPrice)")
-    Page<Car> searchCars(
-            @Param("status") CarStatus status,
-            @Param("locationId") Long locationId,
-            @Param("make") String make,
-            @Param("model") String model,
-            @Param("minYear") Integer minYear,
-            @Param("maxYear") Integer maxYear,
-            @Param("minPrice") BigDecimal minPrice,
-            @Param("maxPrice") BigDecimal maxPrice,
-            Pageable pageable
-    );
-
-    /**
      * Count cars by status.
      */
     long countByStatus(CarStatus status);

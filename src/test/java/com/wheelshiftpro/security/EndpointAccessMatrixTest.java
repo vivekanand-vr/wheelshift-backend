@@ -66,7 +66,11 @@ class EndpointAccessMatrixTest {
     private static final Set<String> PUBLIC = Set.of(
             "AuthController#login", "AuthController#getCurrentUser", "AuthController#changePassword",
             "AuthController#updateProfile", "AuthController#validateSession", "AuthController#logout",
-            "AuthController#logoutAll", "FileStorageController#downloadFileWithSignature");
+            "AuthController#logoutAll", "FileStorageController#downloadFileWithSignature",
+            "AuthController#forgotPassword", "AuthController#resetPassword");
+
+    /** Public endpoints added after the baseline (issue 025: anonymous by design, rate-limited, reveal nothing). */
+    private static final Set<String> ADDED_PUBLIC = Set.of("AuthController#forgotPassword", "AuthController#resetPassword");
 
     /** {@code isAuthenticated()} on purpose: the employee's own data (ownership checked in code) or reference data. */
     private static final Set<String> SELF_SERVICE = Set.of(
@@ -96,7 +100,13 @@ class EndpointAccessMatrixTest {
 
     /** Not in the baseline: new endpoints and the roles expected to reach them. */
     private static final Map<String, Set<RoleType>> ADDED = Map.of(
-            "PermissionController#getRolePermissionMatrix", EnumSet.of(RoleType.SUPER_ADMIN, RoleType.ADMIN));
+            "PermissionController#getRolePermissionMatrix", EnumSet.of(RoleType.SUPER_ADMIN, RoleType.ADMIN),
+            // issue 017: admin password reset, same roles as PUT /employees/{id}/status
+            "EmployeeController#resetEmployeePassword", EnumSet.of(RoleType.SUPER_ADMIN, RoleType.ADMIN),
+            // issue 012: explicit unassign, same roles as PUT /tasks/{id}/assign
+            "TaskController#unassignTask", EnumSet.of(RoleType.SUPER_ADMIN, RoleType.ADMIN, RoleType.STORE_MANAGER),
+            // issue 030: file access log, same roles as GET /files/statistics (files:admin)
+            "FileStorageController#getFileAccessLog", EnumSet.of(RoleType.SUPER_ADMIN, RoleType.ADMIN));
 
     /**
      * Endpoints whose role set intentionally differs from the baseline. Empty: the move to permissions kept
@@ -228,7 +238,9 @@ class EndpointAccessMatrixTest {
         Set<String> unannotated = endpoints.entrySet().stream().filter(e -> expressionOf(e.getValue()) == null)
                 .map(Map.Entry::getKey).collect(Collectors.toCollection(TreeSet::new));
         assertThat(unannotated).containsExactlyInAnyOrderElementsOf(PUBLIC);
-        PUBLIC.forEach(p -> assertThat(baseline.get(p)).as(p).isEqualTo("PUBLIC"));
+        PUBLIC.stream().filter(p -> !ADDED_PUBLIC.contains(p))
+                .forEach(p -> assertThat(baseline.get(p)).as(p).isEqualTo("PUBLIC"));
+        ADDED_PUBLIC.forEach(p -> assertThat(baseline).as(p).doesNotContainKey(p));
     }
 
     @Test

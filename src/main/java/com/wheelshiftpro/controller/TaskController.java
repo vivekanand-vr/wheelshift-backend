@@ -160,7 +160,8 @@ public class TaskController {
     }
 
     @PutMapping("/{id}/status")
-    @Operation(summary = "Update task status", description = "Updates the status of a task")
+    @Operation(summary = "Update task status", description = "Updates the status of a task. Task managers (tasks:assign) "
+            + "may set any status; the assignee may only move TODO → IN_PROGRESS → REVIEW (BL 13.2). Otherwise 403 TASK_TRANSITION_NOT_ALLOWED.")
     @PreAuthorize("hasAuthority('" + Perm.TASKS_WRITE + "')")
     public ResponseEntity<ApiResponse<Void>> updateTaskStatus(
             @Parameter(description = "Task ID") @PathVariable Long id,
@@ -181,6 +182,15 @@ public class TaskController {
         taskService.assignTask(id,
                 ActionParams.require(body, AssignEmployeeRequest::getEmployeeId, employeeId, "employeeId"));
         return ResponseEntity.ok(ApiResponse.<Void>success("Task assigned successfully", null));
+    }
+
+    @DeleteMapping("/{id}/assignee")
+    @Operation(summary = "Unassign task", description = "Removes the task's assignee")
+    @PreAuthorize("hasAuthority('" + Perm.TASKS_ASSIGN + "')")
+    public ResponseEntity<ApiResponse<Void>> unassignTask(
+            @Parameter(description = "Task ID") @PathVariable Long id) {
+        taskService.unassignTask(id);
+        return ResponseEntity.ok(ApiResponse.<Void>success("Task unassigned successfully", null));
     }
 
     @GetMapping("/statistics")

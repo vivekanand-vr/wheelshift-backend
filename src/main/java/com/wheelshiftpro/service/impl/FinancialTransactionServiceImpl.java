@@ -370,7 +370,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
     // ---- data scope ----
 
     /** Ledger rows follow their vehicle's location; rows tied to no vehicle are not location-bound. */
-    static Specification<FinancialTransaction> scopeSpec(ScopeContext scope) {
+    public static Specification<FinancialTransaction> scopeSpec(ScopeContext scope) {
         return ScopeSpecifications.vehicleLocation(scope, "car", "motorcycle");
     }
 

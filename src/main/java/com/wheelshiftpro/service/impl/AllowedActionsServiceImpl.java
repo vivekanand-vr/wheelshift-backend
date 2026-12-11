@@ -18,6 +18,8 @@ import com.wheelshiftpro.security.CurrentEmployee;
 import com.wheelshiftpro.security.EmployeeUserDetails;
 import com.wheelshiftpro.security.Perm;
 import com.wheelshiftpro.service.AllowedActionsService;
+import com.wheelshiftpro.service.TaskTransitions;
+import com.wheelshiftpro.service.VehicleStatusRules;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,12 +42,9 @@ import java.util.stream.Collectors;
 @Transactional(readOnly = true)
 public class AllowedActionsServiceImpl implements AllowedActionsService {
 
-    /** Manual car status changes (BL: RESERVED/SOLD only via reservation and sale workflows). */
-    private static final Set<CarStatus> MANUAL_CAR_STATUSES = EnumSet.of(CarStatus.AVAILABLE, CarStatus.MAINTENANCE);
-
-    /** Manual motorcycle status changes (RESERVED/SOLD only via workflows). */
-    private static final Set<MotorcycleStatus> MANUAL_MOTORCYCLE_STATUSES =
-            EnumSet.complementOf(EnumSet.of(MotorcycleStatus.RESERVED, MotorcycleStatus.SOLD));
+    /** Manual vehicle status changes: the same sets the services enforce (RESERVED/SOLD only via workflows). */
+    private static final Set<CarStatus> MANUAL_CAR_STATUSES = VehicleStatusRules.MANUAL_CAR_STATUSES;
+    private static final Set<MotorcycleStatus> MANUAL_MOTORCYCLE_STATUSES = VehicleStatusRules.MANUAL_MOTORCYCLE_STATUSES;
 
     /** BL 9.3 — mirrors InquiryServiceImpl#validateInquiryStatusTransition. */
     private static final Map<InquiryStatus, Set<InquiryStatus>> INQUIRY_TRANSITIONS = Map.of(
@@ -53,13 +52,6 @@ public class AllowedActionsServiceImpl implements AllowedActionsService {
             InquiryStatus.IN_PROGRESS, EnumSet.of(InquiryStatus.RESPONDED, InquiryStatus.CLOSED),
             InquiryStatus.RESPONDED, EnumSet.of(InquiryStatus.CLOSED),
             InquiryStatus.CLOSED, EnumSet.noneOf(InquiryStatus.class));
-
-    /** BL 13.2 — transitions an assignee (non-manager) may make on their own task. */
-    private static final Map<TaskStatus, Set<TaskStatus>> ASSIGNEE_TASK_TRANSITIONS = Map.of(
-            TaskStatus.TODO, EnumSet.of(TaskStatus.IN_PROGRESS),
-            TaskStatus.IN_PROGRESS, EnumSet.of(TaskStatus.REVIEW),
-            TaskStatus.REVIEW, EnumSet.noneOf(TaskStatus.class),
-            TaskStatus.DONE, EnumSet.noneOf(TaskStatus.class));
 
     private final CarRepository carRepository;
     private final MotorcycleRepository motorcycleRepository;
@@ -222,10 +214,7 @@ public class AllowedActionsServiceImpl implements AllowedActionsService {
             actions.add(EDIT);
         }
         if (status != null && perms.contains(Perm.TASKS_WRITE)) {
-            Set<TaskStatus> targets = manager
-                    ? EnumSet.complementOf(EnumSet.of(status))                    // BL 13.2: managers may move to any status
-                    : assignee ? ASSIGNEE_TASK_TRANSITIONS.getOrDefault(status, Set.of())
-                               : Set.of();
+            Set<TaskStatus> targets = TaskTransitions.allowedTargets(status, manager, assignee); // BL 13.2
             targets.stream().sorted()
                     .forEach(target -> actions.add(AllowedActionsService.changeStatus(target)));
         }

@@ -17,6 +17,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.security.core.AuthenticationException;
@@ -206,6 +207,30 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Two requests changed the same record at the same time (optimistic lock on {@code @Version}); the later one
+     * is rolled back. The client may reload and retry.
+     */
+    @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
+    public ResponseEntity<ErrorResponse> handleOptimisticLockingFailure(
+            ObjectOptimisticLockingFailureException ex,
+            HttpServletRequest request) {
+
+        log.warn("Concurrent modification of {}: {}", ex.getPersistentClassName(), ex.getMessage());
+
+        ErrorResponse errorResponse = ErrorResponse.builder()
+                .type("about:blank")
+                .title("Concurrent Modification")
+                .status(HttpStatus.CONFLICT.value())
+                .detail("The record was changed by another request at the same time. Reload it and try again.")
+                .instance(request.getRequestURI())
+                .code("CONCURRENT_MODIFICATION")
+                .timestamp(LocalDateTime.now())
+                .build();
+
+        return new ResponseEntity<>(errorResponse, HttpStatus.CONFLICT);
+    }
+
+    /**
      * Handle data integrity violations (foreign key, unique constraints, etc.)
      */
     @ExceptionHandler(DataIntegrityViolationException.class)
@@ -220,7 +245,17 @@ public class GlobalExceptionHandler {
         
         // Try to provide more specific error message
         if (ex.getMessage() != null) {
-            if (ex.getMessage().contains("foreign key")) {
+            // Business uniqueness enforced by the database as a last line against concurrent requests (V34)
+            if (ex.getMessage().contains("uk_sale_motorcycle")) {
+                detail = "Motorcycle is already sold";
+                code = "MOTORCYCLE_ALREADY_SOLD";
+            } else if (ex.getMessage().contains("uk_sale_car")) {
+                detail = "Car is already sold";
+                code = "CAR_ALREADY_SOLD";
+            } else if (ex.getMessage().contains("uk_reservation_active_vehicle")) {
+                detail = "The vehicle already has an active reservation";
+                code = "RESERVATION_EXISTS";
+            } else if (ex.getMessage().contains("foreign key")) {
                 detail = "The referenced resource does not exist or cannot be deleted due to existing references.";
                 code = "FOREIGN_KEY_VIOLATION";
             } else if (ex.getMessage().contains("unique")) {

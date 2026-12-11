@@ -6,14 +6,13 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.AsyncConfigurer;
 import org.springframework.scheduling.annotation.EnableAsync;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy;
 
 /**
- * Async and scheduling configuration.
+ * Async configuration (the scheduled jobs are switched on in {@link SchedulingConfig}).
  *
  * <p>This class is REQUIRED for {@code @Async} annotations to work. Without
  * {@code @EnableAsync}, all async method calls block the calling thread.
@@ -33,14 +32,14 @@ import java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy;
  */
 @Configuration
 @EnableAsync
-@EnableScheduling
 @Slf4j
 public class AsyncConfig implements AsyncConfigurer {
 
     /**
      * Executor for notification dispatch — fast, high-concurrency, fire-and-forget.
-     * Uses CallerRunsPolicy so the calling thread handles the task if the queue is full,
-     * preventing notification drops.
+     * A full queue <b>rejects</b> the task instead of running it on the caller (issue 037): a Kafka outage must
+     * never block request threads. A rejected notification send leaves its job PENDING, and
+     * {@code NotificationRepublishScheduler} sends it later; callers that cannot lose a task (emails) run it inline.
      */
     @Bean(name = "notificationExecutor")
     public Executor notificationExecutor() {
@@ -49,7 +48,7 @@ public class AsyncConfig implements AsyncConfigurer {
         executor.setMaxPoolSize(10);
         executor.setQueueCapacity(500);
         executor.setThreadNamePrefix("notification-");
-        executor.setRejectedExecutionHandler(new CallerRunsPolicy());
+        executor.setRejectedExecutionHandler(new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(30);
         executor.initialize();

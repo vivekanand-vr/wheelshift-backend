@@ -35,6 +35,11 @@ public class CarInspection extends BaseEntity {
     @Column(name = "inspection_date", nullable = false)
     private LocalDate inspectionDate;
 
+    /** The employee who recorded the inspection (V38); NULL for older rows that could not be matched. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "inspector_id", foreignKey = @ForeignKey(name = "fk_car_inspection_inspector"))
+    private Employee inspector;
+
     @Size(max = 64, message = "Inspector name must not exceed 64 characters")
     @Column(name = "inspector_name", length = 64)
     private String inspectorName;

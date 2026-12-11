@@ -1,0 +1,22 @@
+digraph DashboardQueries {
+  graph [label="How a dashboard is computed (issue 032)", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.5, ranksep=0.7, bgcolor=white, rankdir=LR];
+  node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=12, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.25,0.12"];
+  edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
+
+  req   [label="GET /dashboard/{role}\nor /dashboard/me", shape=note, fillcolor="#dbeafe"];
+  cache [label="Redis dashboard cache\nkey = employeeId, TTL 5 min", shape=cylinder, fillcolor="#fee2e2"];
+  svc   [label="DashboardServiceImpl\nbuilds the widgets\n(no entity lists, no loops over tables)", fillcolor="#dcfce7"];
+  scope [label="DataScopeFilter\n→ ScopeContext\n(location · owner · department)", fillcolor="#fef3c7"];
+  q     [label="DashboardQueries\nCriteria API + ScopeSpecifications", fillcolor="#ffedd5"];
+
+  agg   [label="Aggregates\nCOUNT · SUM · AVG\nGROUP BY month / status / location\n(one query each)", shape=box, fillcolor="#e0e7ff"];
+  page  [label="Bounded pages\nrecent sales · aging stock · featured\nrecent movements · top sellers\n(LIMIT 5–10)", shape=box, fillcolor="#e0e7ff"];
+  db    [label="MySQL", shape=cylinder, fillcolor="#fee2e2"];
+
+  req -> cache; cache -> svc [label=" miss"];
+  svc -> scope [label=" who is asking"]; svc -> q; scope -> q [label=" restriction"];
+  q -> agg; q -> page; agg -> db; page -> db;
+
+  note [shape=note, fillcolor="#fff7ed", color="#c2410c", fontsize=10, label="The number of SQL statements per dashboard is fixed:\nthe same with ten sales or a million (DashboardJpaTest\nasserts it; DashboardIT runs the queries on MySQL).\nAny write clears the cache (DashboardCacheEvictionAspect)."];
+  q -> note [style=invis];
+}

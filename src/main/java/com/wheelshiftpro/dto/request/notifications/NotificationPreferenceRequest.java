@@ -40,6 +40,10 @@ public class NotificationPreferenceRequest {
     private LocalTime quietHoursStart;
     
     private LocalTime quietHoursEnd;
+
+    /** IANA time zone of the quiet hours, e.g. {@code Asia/Kolkata}; omitted = the company default. */
+    @jakarta.validation.constraints.Size(max = 64, message = "Time zone must not exceed 64 characters")
+    private String timeZone;
     
     @Builder.Default
     private NotificationSeverity severityThreshold = NotificationSeverity.INFO;

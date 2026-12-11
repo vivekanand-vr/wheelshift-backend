@@ -82,7 +82,7 @@ services:
 
   # ── Apache Kafka (KRaft mode — no Zookeeper) ────────────────────────────
   kafka:
-    image: apache/kafka:latest
+    image: apache/kafka:4.1.2   # pinned (issue 038); matches kafka-clients 4.1
     container_name: wheelshift-kafka
     restart: always
     ports:
@@ -102,7 +102,7 @@ services:
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       # Topic defaults
-      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"   # topics are declared by the app (NewTopic beans)
       KAFKA_NUM_PARTITIONS: 3
       KAFKA_DEFAULT_REPLICATION_FACTOR: 1
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1

@@ -1,5 +1,9 @@
 package com.wheelshiftpro.service.impl;
 
+import java.util.List;
+
+import com.wheelshiftpro.service.VehicleStatusRules;
+
 import com.wheelshiftpro.service.rbac.DataScopeFilter;
 import com.wheelshiftpro.dto.request.MotorcycleRequest;
 import com.wheelshiftpro.dto.response.MotorcycleResponse;
@@ -59,6 +63,13 @@ class MotorcycleServiceImplTest {
 
     @InjectMocks
     MotorcycleServiceImpl motorcycleService;
+
+    /** The atomic slot updates succeed unless a test says otherwise (the in-memory capacity check still applies). */
+    @org.junit.jupiter.api.BeforeEach
+    void atomicSlotUpdatesSucceed() {
+        org.mockito.Mockito.lenient().when(storageLocationRepository.occupyCarSlot(org.mockito.ArgumentMatchers.any())).thenReturn(1);
+        org.mockito.Mockito.lenient().when(storageLocationRepository.occupyMotorcycleSlot(org.mockito.ArgumentMatchers.any())).thenReturn(1);
+    }
 
     // ── helpers ─────────────────────────────────────────────────────────────
 
@@ -125,7 +136,7 @@ class MotorcycleServiceImplTest {
             motorcycleService.createMotorcycle(request);
 
             assertThat(location.getCurrentMotorcycleCount()).isEqualTo(1);
-            verify(storageLocationRepository).save(location);
+            verify(storageLocationRepository).occupyMotorcycleSlot(any());
         }
 
         @Test
@@ -336,7 +347,8 @@ class MotorcycleServiceImplTest {
                         .isInstanceOf(BusinessException.class)
                         .hasFieldOrPropertyWithValue("errorCode", "INVALID_VEHICLE_STATUS");
             }
-            verify(storageLocationRepository, never()).save(any());
+            verify(storageLocationRepository, never()).occupyMotorcycleSlot(any());
+            verify(storageLocationRepository, never()).releaseMotorcycleSlot(any());
         }
 
         @Test
@@ -419,10 +431,10 @@ class MotorcycleServiceImplTest {
         }
     }
 
-    // ── updateMotorcycleStatus ────────────────────────────────────────────────
+    // ── manual status changes (issue 013) ────────────────────────────────────
 
     @Nested
-    @DisplayName("updateMotorcycleStatus - status transition rules")
+    @DisplayName("updateMotorcycleStatus - manual transitions match VehicleStatusRules / allowedActions")
     class UpdateMotorcycleStatus {
 
         private Motorcycle moto(MotorcycleStatus status) {
@@ -430,85 +442,73 @@ class MotorcycleServiceImplTest {
         }
 
         @Test
-        @DisplayName("AVAILABLE → RESERVED should succeed")
-        void availableToReserved() {
-            Motorcycle m = moto(MotorcycleStatus.AVAILABLE);
+        @DisplayName("→ RESERVED/SOLD and RESERVED/SOLD → * give 409; every other change is allowed")
+        void transitionMatrix() {
+            for (MotorcycleStatus from : MotorcycleStatus.values()) {
+                for (MotorcycleStatus to : MotorcycleStatus.values()) {
+                    if (from == to) {
+                        continue;
+                    }
+                    Motorcycle m = moto(from);
+                    when(motorcycleRepository.findById(1L)).thenReturn(Optional.of(m));
+                    boolean allowed = VehicleStatusRules.MANUAL_MOTORCYCLE_STATUSES.contains(from)
+                            && VehicleStatusRules.MANUAL_MOTORCYCLE_STATUSES.contains(to);
+                    if (allowed) {
+                        when(motorcycleRepository.save(any())).thenReturn(m);
+                        motorcycleService.updateMotorcycleStatus(1L, to);
+                        assertThat(m.getStatus()).as(from + " -> " + to).isEqualTo(to);
+                    } else {
+                        assertThatThrownBy(() -> motorcycleService.updateMotorcycleStatus(1L, to))
+                                .as(from + " -> " + to)
+                                .isInstanceOf(BusinessException.class)
+                                .hasFieldOrPropertyWithValue("errorCode", "INVALID_STATUS_TRANSITION");
+                        assertThat(m.getStatus()).isEqualTo(from);
+                    }
+                }
+            }
+            assertThat(VehicleStatusRules.MANUAL_MOTORCYCLE_STATUSES)
+                    .doesNotContain(MotorcycleStatus.RESERVED, MotorcycleStatus.SOLD);
+        }
+
+        @Test
+        @DisplayName("PUT /motorcycles/{id} cannot release a reserved motorcycle through the status field")
+        void generalUpdate_cannotRelease() {
+            Motorcycle m = moto(MotorcycleStatus.RESERVED);
             when(motorcycleRepository.findById(1L)).thenReturn(Optional.of(m));
-            when(motorcycleRepository.save(any())).thenReturn(m);
-            when(motorcycleMapper.toResponse(any())).thenReturn(new MotorcycleResponse());
 
-            motorcycleService.updateMotorcycleStatus(1L, MotorcycleStatus.RESERVED);
-
+            assertThatThrownBy(() -> motorcycleService.updateMotorcycle(1L,
+                    MotorcycleRequest.builder().status(MotorcycleStatus.AVAILABLE).build()))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "INVALID_STATUS_TRANSITION");
             assertThat(m.getStatus()).isEqualTo(MotorcycleStatus.RESERVED);
         }
 
         @Test
-        @DisplayName("AVAILABLE → MAINTENANCE should succeed")
-        void availableToMaintenance() {
+        @DisplayName("PUT /motorcycles/{id} with EXPORTED frees the location slot like the status endpoint")
+        void generalUpdate_exportedReleasesSlot() {
+            StorageLocation loc = locationWithCapacity(5, 0, 1);
             Motorcycle m = moto(MotorcycleStatus.AVAILABLE);
+            m.setStorageLocation(loc);
             when(motorcycleRepository.findById(1L)).thenReturn(Optional.of(m));
             when(motorcycleRepository.save(any())).thenReturn(m);
-            when(motorcycleMapper.toResponse(any())).thenReturn(new MotorcycleResponse());
 
-            motorcycleService.updateMotorcycleStatus(1L, MotorcycleStatus.MAINTENANCE);
+            motorcycleService.updateMotorcycle(1L, MotorcycleRequest.builder().status(MotorcycleStatus.EXPORTED).build());
 
-            assertThat(m.getStatus()).isEqualTo(MotorcycleStatus.MAINTENANCE);
+            assertThat(m.getStatus()).isEqualTo(MotorcycleStatus.EXPORTED);
+            assertThat(loc.getCurrentMotorcycleCount()).isZero();
         }
 
         @Test
-        @DisplayName("RESERVED → AVAILABLE should succeed (reservation cancelled)")
-        void reservedToAvailable() {
-            Motorcycle m = moto(MotorcycleStatus.RESERVED);
-            when(motorcycleRepository.findById(1L)).thenReturn(Optional.of(m));
-            when(motorcycleRepository.save(any())).thenReturn(m);
-            when(motorcycleMapper.toResponse(any())).thenReturn(new MotorcycleResponse());
-
-            motorcycleService.updateMotorcycleStatus(1L, MotorcycleStatus.AVAILABLE);
-
-            assertThat(m.getStatus()).isEqualTo(MotorcycleStatus.AVAILABLE);
-        }
-
-        @Test
-        @DisplayName("SOLD → any status should throw BusinessException")
-        void soldToAnyStatusBlocked() {
-            Motorcycle m = moto(MotorcycleStatus.SOLD);
-            when(motorcycleRepository.findById(1L)).thenReturn(Optional.of(m));
-
-            assertThatThrownBy(() -> motorcycleService.updateMotorcycleStatus(1L, MotorcycleStatus.AVAILABLE))
-                    .isInstanceOf(BusinessException.class);
-        }
-
-        @Test
-        @DisplayName("ANY → SOLD direct transition should be blocked")
-        void anyToSoldIsBlocked() {
-            Motorcycle m = moto(MotorcycleStatus.AVAILABLE);
-            when(motorcycleRepository.findById(1L)).thenReturn(Optional.of(m));
-
-            assertThatThrownBy(() -> motorcycleService.updateMotorcycleStatus(1L, MotorcycleStatus.SOLD))
-                    .isInstanceOf(BusinessException.class)
-                    .hasMessageContaining("sale transaction");
-        }
-
-        @Test
-        @DisplayName("RESERVED → SOLD direct transition should be blocked")
-        void reservedToSoldIsBlocked() {
-            Motorcycle m = moto(MotorcycleStatus.RESERVED);
-            when(motorcycleRepository.findById(1L)).thenReturn(Optional.of(m));
-
-            assertThatThrownBy(() -> motorcycleService.updateMotorcycleStatus(1L, MotorcycleStatus.SOLD))
-                    .isInstanceOf(BusinessException.class)
-                    .hasMessageContaining("sale transaction");
-        }
-
-        @Test
-        @DisplayName("MAINTENANCE → RESERVED should throw BusinessException")
-        void maintenanceToReservedIsBlocked() {
-            Motorcycle m = moto(MotorcycleStatus.MAINTENANCE);
-            when(motorcycleRepository.findById(1L)).thenReturn(Optional.of(m));
-
-            assertThatThrownBy(() -> motorcycleService.updateMotorcycleStatus(1L, MotorcycleStatus.RESERVED))
-                    .isInstanceOf(BusinessException.class)
-                    .hasMessageContaining("maintenance");
+        @DisplayName("a motorcycle cannot be created as RESERVED or SOLD")
+        void create_workflowStatusRefused() {
+            for (MotorcycleStatus status : List.of(MotorcycleStatus.RESERVED, MotorcycleStatus.SOLD)) {
+                MotorcycleRequest request = requestForVin("AAAAAAAAAAAAAAAAA", 1L);
+                request.setStatus(status);
+                assertThatThrownBy(() -> motorcycleService.createMotorcycle(request))
+                        .isInstanceOf(BusinessException.class)
+                        .hasFieldOrPropertyWithValue("errorCode", "INVALID_STATUS_TRANSITION");
+            }
+            verify(motorcycleRepository, never()).save(any());
         }
     }
 }

@@ -201,13 +201,21 @@ public class ClientServiceImpl implements ClientService {
 
     @Override
     public void incrementPurchaseCount(Long clientId) {
+        incrementPurchaseCount(clientId, LocalDate.now());
+    }
+
+    @Override
+    public void incrementPurchaseCount(Long clientId, LocalDate purchaseDate) {
         log.debug("Incrementing purchase count for client ID: {}", clientId);
 
         Client client = clientRepository.findById(clientId)
                 .orElseThrow(() -> new ResourceNotFoundException("Client", "id", clientId));
 
         client.setTotalPurchases(client.getTotalPurchases() + 1);
-        client.setLastPurchase(LocalDate.now());
+        LocalDate date = purchaseDate != null ? purchaseDate : LocalDate.now();
+        if (client.getLastPurchase() == null || date.isAfter(client.getLastPurchase())) {
+            client.setLastPurchase(date);
+        }
         clientRepository.save(client);
 
         log.info("Incremented purchase count for client ID: {}", clientId);

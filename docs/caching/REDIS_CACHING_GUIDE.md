@@ -1,7 +1,7 @@
 # Redis Caching Implementation Guide
 
 **Version:** 1.1  
-**Last Updated:** December 5, 2026  
+**Last Updated:** December 10, 2026  
 **Author:** WheelShift Pro Development Team
 
 ---
@@ -38,17 +38,17 @@ Redis caching in WheelShift Pro provides:
 
 | Area | Status | Where |
 |------|--------|-------|
-| `@EnableCaching` + `RedisCacheManager` with 26 named regions and per-region TTLs | ✅ Implemented | `config/RedisConfig.java` |
+| `@EnableCaching` + `RedisCacheManager` with 9 named regions and per-region TTLs | ✅ Implemented | `config/RedisConfig.java` |
 | `@Cacheable` on the 5 role dashboards (`adminDashboard`, `salesDashboard`, `inspectorDashboard`, `financeDashboard`, `storeManagerDashboard`, key = `#employeeId`) | ✅ Implemented | `service/impl/DashboardServiceImpl.java` |
-| `@Cacheable` / `@CacheEvict` / `@CachePut` / `@Caching` anywhere else (cars, clients, sales, RBAC, …) | ⏳ Not yet wired — regions are configured but nothing reads or writes them | — |
-| `CacheInvalidationService` helpers (`invalidateCarCaches()`, `invalidateEmployeeDashboards()`, …) | ✅ Exist, ⏳ unused except `invalidateDashboards()` (called by the aspect below) and `RoleServiceImpl`, which evicts an `employeePermissions` region that is never populated | `service/CacheInvalidationService.java` |
+| `@Cacheable` + `@CacheEvict` on the model catalogues and RBAC reference data (`carModels`, `motorcycleModels`, `roles`, `permissions`) | ✅ Implemented (issue 031) | `CarModelServiceImpl`, `MotorcycleModelServiceImpl`, `RoleServiceImpl`, `PermissionServiceImpl` |
+| `CacheInvalidationService` helpers (`invalidateCarCaches()`, `invalidateEmployeeDashboards()`, …) | ✅ Exist; `invalidateDashboards()` is called by the aspect below, the resource-level helpers target regions that no longer exist and are unused | `service/CacheInvalidationService.java` |
 | Dashboard invalidation on writes | ✅ Implemented — `DashboardCacheEvictionAspect` clears the five dashboard caches after any successful write-style service method (`create*`, `update*`, `delete*`, `move*`, `assign*`, `cancel*`, `convert*`, `expire*`, `mark*`, `increment*`, `add*`, `remove*`) of the business, notification and RBAC (`service.impl.rbac` — scope, role, permission, ACL changes) services, after the transaction commits; the 5-min TTL is only the fallback | `config/DashboardCacheEvictionAspect.java` |
 
 Notes:
 - `GET /api/v1/dashboard/me` (`getCurrentUserDashboard`) calls the role dashboard methods through the Spring proxy (an `@Lazy` self reference) instead of `this`, so it avoids the self-invocation pitfall (see [Troubleshooting → Issue 1](#issue-1-cache-not-working)) and uses the same cache as the role-specific endpoints.
 - The aspect swallows cache errors (they are logged) so a Redis outage never fails a business write.
 - Caching is disabled in tests (`spring.cache.type=none` in `application-test.properties`); in dev it can be disabled by uncommenting the same line in `application-dev.properties`.
-- The `@Cacheable`/`@CacheEvict` examples on `CarServiceImpl`, `SaleService` etc. later in this guide are **illustrative patterns** for when those regions get wired, not descriptions of current code.
+- The `@Cacheable`/`@CacheEvict` examples on `CarServiceImpl`, `SaleService` etc. later in this guide are **illustrative patterns**, not descriptions of current code; those regions were removed (see the table below).
 
 ### Architecture
 
@@ -130,38 +130,23 @@ redis-cli ping
 
 ### Cache Configuration
 
-Each cache region has a specific Time-To-Live (TTL) based on data volatility (source: `RedisConfig.cacheManager`). The **Status** column shows whether any code currently populates the region:
+Each cache region has a specific Time-To-Live (TTL) based on data volatility (source: `RedisConfig.cacheManager`). Every configured region is populated:
 
-| Cache Name | TTL | Use Case | Status |
-|------------|-----|----------|--------|
-| `adminDashboard` | 5 min | Admin dashboard data | ✅ `@Cacheable` |
-| `salesDashboard` | 5 min | Sales dashboard data | ✅ `@Cacheable` |
-| `inspectorDashboard` | 5 min | Inspector dashboard data | ✅ `@Cacheable` |
-| `financeDashboard` | 5 min | Finance dashboard data | ✅ `@Cacheable` |
-| `storeManagerDashboard` | 5 min | Store manager dashboard | ✅ `@Cacheable` |
-| `cars` | 15 min | Car list queries | ⏳ configured only |
-| `carDetails` | 15 min | Individual car details | ⏳ configured only |
-| `carModels` | 1 hour | Car model catalog (rarely changes) | ⏳ configured only |
-| `carStatistics` | 10 min | Car statistics and aggregates | ⏳ configured only |
-| `clients` | 30 min | Client profiles | ⏳ configured only |
-| `employees` | 30 min | Employee profiles | ⏳ configured only |
-| `sales` | 10 min | Sales records | ⏳ configured only |
-| `financialTransactions` | 10 min | Financial data | ⏳ configured only |
-| `revenueMetrics` | 5 min | Revenue calculations | ⏳ configured only |
-| `inquiries` | 10 min | Customer inquiries | ⏳ configured only |
-| `reservations` | 10 min | Vehicle reservations | ⏳ configured only |
-| `storageLocations` | 30 min | Storage facilities | ⏳ configured only |
-| `locationCapacity` | 5 min | Real-time capacity data | ⏳ configured only |
-| `tasks` | 10 min | Task management | ⏳ configured only |
-| `events` | 15 min | Calendar events | ⏳ configured only |
-| `inspections` | 15 min | Inspection records | ⏳ configured only |
-| `roles` | 2 hours | RBAC roles (rarely change) | ⏳ configured only |
-| `permissions` | 2 hours | RBAC permissions | ⏳ configured only |
-| `employeeRoles` | 30 min | Employee role assignments | ⏳ configured only |
-| `notifications` | 5 min | Notification records | ⏳ configured only |
-| `notificationTemplates` | 1 hour | Notification templates | ⏳ configured only |
+| Cache Name | TTL | Use Case | Keys | Evicted by |
+|------------|-----|----------|------|------------|
+| `adminDashboard` | 5 min | Admin dashboard data | `employeeId` | `DashboardCacheEvictionAspect` (any business or RBAC write) |
+| `salesDashboard` | 5 min | Sales dashboard data | `employeeId` | same |
+| `inspectorDashboard` | 5 min | Inspector dashboard data | `employeeId` | same |
+| `financeDashboard` | 5 min | Finance dashboard data | `employeeId` | same |
+| `storeManagerDashboard` | 5 min | Store manager dashboard | `employeeId` | same |
+| `carModels` | 1 hour | Car model catalogue (`CarModelServiceImpl`) | `id:{id}`, `all:{page}:{size}`, `search:…`, `makes`, `models:{make}`, `variants:{make}:{model}` | `@CacheEvict(allEntries)` on create / update / delete |
+| `motorcycleModels` | 1 hour | Motorcycle model catalogue (`MotorcycleModelServiceImpl`) | `id:{id}`, `all:…`, `search:…`, `makes`, `models:{make}`, `active` | `@CacheEvict(allEntries)` on create / update / delete |
+| `roles` | 2 hours | RBAC role definitions (`RoleServiceImpl`) | `id:{id}`, `name:{name}`, `all` | — (defined by migrations; change only with a deploy) |
+| `permissions` | 2 hours | Permission catalogue (`PermissionServiceImpl`) | `all`, `role:{roleId}` | — (defined in code; change only with a deploy) |
 
-Any other cache name (e.g. `employeePermissions`, evicted by `RoleServiceImpl`) falls back to the 30-minute default.
+Only data that is the same for every caller is cached: no region holds scoped, per-caller results except the dashboards, which are keyed by employee. The other regions of the original design (`cars`, `clients`, `sales`, …) were removed (issue 031); their lists are scoped per caller and change constantly. `/meta/*` and the role/permission matrix are in-memory constants and need no cache. Any other cache name falls back to the 30-minute default. Cached methods return mutable `ArrayList`s: the JSON serializer stores the concrete type, and immutable `List.of(...)` types cannot be read back.
+
+> After a deploy that changes role definitions or the permission catalogue, the `roles` / `permissions` entries can be up to 2 hours old. Authorization itself never reads these caches (it uses the in-code matrix); to refresh the admin screens at once, clear the two regions (`CacheInvalidationService.clearCache("roles")` / `clearCache("permissions")`, or delete the `roles::*` / `permissions::*` Redis keys).
 
 ### Cached Responses and Signed File URLs
 
@@ -201,7 +186,7 @@ public AdminDashboardResponse getAdminDashboard(Long employeeId) { ... }
 // likewise salesDashboard, inspectorDashboard, financeDashboard, storeManagerDashboard
 ```
 
-The remaining examples in this section show how to cache other services when that work is picked up (⏳ not yet wired).
+The remaining examples in this section are illustrations only: per-resource regions such as `cars` or `sales` were removed (issue 031) because their results are scoped per caller.
 
 ### Basic Usage
 
@@ -265,7 +250,7 @@ public List<SaleDTO> getSalesByYear(int year) { ... }
 
 ## Cache Invalidation
 
-> **Status:** No service uses `@CacheEvict`, `@CachePut` or `@Caching`. The one wired invalidation is for dashboards: `DashboardCacheEvictionAspect` (`@AfterReturning`, post-commit) calls `CacheInvalidationService.invalidateDashboards()` after every successful write-style method of the `*ServiceImpl` classes (including `service.impl.rbac`, since dashboards are data-scoped per employee), so dashboards are fresh after writes and the 5-minute TTL is only the fallback. Apart from that, only `RoleServiceImpl` calls `CacheInvalidationService` (role permission changes → `evictCache("employeePermissions", employeeId)`). The per-resource patterns below are the intended approach for the other regions (⏳ not yet wired).
+> **Status:** `@CacheEvict(allEntries = true)` is used by the model catalogue services (`carModels`, `motorcycleModels`); nothing uses `@CachePut` or `@Caching`. The dashboard invalidation: `DashboardCacheEvictionAspect` (`@AfterReturning`, post-commit) calls `CacheInvalidationService.invalidateDashboards()` after every successful write-style method of the `*ServiceImpl` classes (including `service.impl.rbac`, since dashboards are data-scoped per employee), so dashboards are fresh after writes and the 5-minute TTL is only the fallback. Nothing else calls `CacheInvalidationService`. The per-resource patterns below are illustrations; those regions were removed (issue 031).
 
 ### Using @CacheEvict
 
@@ -955,5 +940,6 @@ redis-cli PSUBSCRIBE 'notification:*:*'
 
 **Version History:**
 - v1.0 (Jan 2026) - Initial documentation
+- v1.3 (Dec 10, 2026) - Model catalogue and RBAC reference caching (`carModels`, `motorcycleModels`, `roles`, `permissions`); unused regions removed; caching-flow diagram updated
 - v1.2 (Dec 5, 2026) - Aspect-based dashboard eviction after writes, `/dashboard/me` now uses the cache
 - v1.1 (Dec 2026) - Implementation status (only dashboards cached), real config properties, signed file URL interaction, non-cache Redis uses (SSE tickets, Pub/Sub, ShedLock), caching-flow diagram

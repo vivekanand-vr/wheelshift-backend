@@ -81,16 +81,6 @@ public interface ReservationService {
     PageResponse<ReservationResponse> getActiveReservations(int page, int size);
 
     /**
-     * Updates reservation status.
-     *
-     * @param id the reservation ID
-     * @param status new status
-     * @return updated reservation response
-     * @throws com.wheelshiftpro.exception.ResourceNotFoundException if reservation not found
-     */
-    ReservationResponse updateReservationStatus(Long id, ReservationStatus status);
-
-    /**
      * Updates deposit payment status.
      *
      * @param id the reservation ID
@@ -127,4 +117,10 @@ public interface ReservationService {
      * Scheduled job method.
      */
     void expireReservations();
+
+    /**
+     * Sends {@code RESERVATION_EXPIRING} to the active store managers once per active reservation that expires
+     * within the next 24 hours (marked with {@code expiry_reminder_sent_at}).
+     */
+    void sendExpiryReminders();
 }

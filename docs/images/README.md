@@ -18,11 +18,13 @@ PNG diagrams used across the docs. Each is rendered from a Graphviz source in [`
 | `notification-delivery.png` | Event → Kafka → rules → Redis → SSE | notifications, frontend plan |
 | `notification-entities.png` | The five notification tables, their two FKs and two lookups | notifications |
 | `notification-processing.png` | Class-by-class path from a service call to the browser | notifications |
-| `notification-kafka-redis.png` | Partitions, consumer group and Redis fan-out across instances | notifications |
+| `notification-kafka-redis.png` | Partitions, consumer group and Redis fan-out across instances (dev vs production broker) | notifications |
 | `notification-message-sequence.png` | When the Kafka offset is committed, and what is not retried | notifications |
-| `notification-status-flow.png` | `NotificationJob` status transitions as implemented | notifications |
+| `notification-status-flow.png` | `NotificationJob` status transitions, including failure, retry and cancellation | notifications |
 | `signed-file-url.png` | Upload and signed-URL access | file-handling, frontend plan |
-| `caching-flow.png` | Redis caching and other Redis uses | caching |
+| `caching-flow.png` | Dashboard and catalogue caching, write-time eviction, other Redis uses | caching |
+| `dashboard-queries.png` | How a dashboard is computed: cache → scoped aggregate queries and bounded pages | dashboard |
+| `testing-layers.png` | Unit, H2, Testcontainers integration tests and CI | README, CONTRIBUTING |
 | `erd-core.png` | Core tables and foreign keys | README, DATABASE_DESIGN |
 | `ai-integration.png` | AI service calls and graceful fallback | AI_SERVICE_OVERVIEW |
 | `frontend-build-order.png` | Frontend module dependencies | frontend plan |

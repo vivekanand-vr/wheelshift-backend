@@ -6,15 +6,15 @@
 
 ## Implementation Status (read first)
 
-> The scenarios in this document are the **target design**. As of December 2026 only **dashboard invalidation** is wired (via an aspect, see below); the per-resource calls shown in the example services (`CarServiceImpl`, `SaleServiceImpl`, `ClientServiceImpl`, …) are ⏳ **not yet wired**:
+> The scenarios in this document are the **original target design**. As of December 2026 the dashboards, the model catalogues and the RBAC reference data are cached (regions: [`REDIS_CACHING_GUIDE.md`](./REDIS_CACHING_GUIDE.md#cache-regions--ttl)); the per-resource regions in the example services (`CarServiceImpl`, `SaleServiceImpl`, `ClientServiceImpl`, …) were removed:
 >
-> - The only populated caches are the 5 dashboard regions (`@Cacheable` in `DashboardServiceImpl`, key `employeeId`, TTL 5 min).
+> - Populated caches: the 5 dashboard regions (`@Cacheable` in `DashboardServiceImpl`, key `employeeId`, TTL 5 min); `carModels` / `motorcycleModels` (1 h, `@CacheEvict(allEntries = true)` on every model create, update and delete); `roles` / `permissions` (2 h, reference data that changes only with a deploy).
 > - **Dashboards are invalidated on writes** by `config/DashboardCacheEvictionAspect`: after any successful public write-style method (`create*`, `update*`, `delete*`, `move*`, `assign*`, `cancel*`, `convert*`, `expire*`, `mark*`, `increment*`, `add*`, `remove*`) of `service.impl.*ServiceImpl`, `service.impl.notifications.*ServiceImpl` and `service.impl.rbac.*ServiceImpl` (data-scope, role, permission and ACL changes alter what a scoped dashboard may show), it calls `CacheInvalidationService.invalidateDashboards()`, clearing `adminDashboard`, `salesDashboard`, `inspectorDashboard`, `financeDashboard` and `storeManagerDashboard`. It runs after the transaction commits; cache errors are logged and never fail the write. `GET /dashboard/me` goes through the Spring proxy, so it uses the same cache.
-> - No service uses `@CacheEvict`, `@CachePut` or `@Caching`.
-> - Besides `invalidateDashboards()` (called by the aspect), the only production caller of `CacheInvalidationService` is `RoleServiceImpl`, which calls `evictCache("employeePermissions", employeeId)` for every employee holding a role whose permissions changed. No `@Cacheable` populates `employeePermissions`, so this is currently a no-op placeholder.
-> - The 5-minute TTL is therefore only the fallback for dashboards. Every other helper in `CacheInvalidationService` (`invalidateCarCaches()`, `invalidateSaleCaches()`, `invalidateEmployeeDashboards()`, …) is still unused, and the non-dashboard regions are still not cached.
+> - `@CacheEvict` is used only by the model catalogue services; nothing uses `@CachePut` or `@Caching`.
+> - Besides `invalidateDashboards()` (called by the aspect), nothing in production calls `CacheInvalidationService`.
+> - The 5-minute TTL is therefore only the fallback for dashboards. The resource-level helpers in `CacheInvalidationService` (`invalidateCarCaches()`, `invalidateSaleCaches()`, …) name regions that no longer exist.
 >
-> When you add `@Cacheable` to a non-dashboard region, add the matching invalidation from the scenarios below in the same change.
+> When you add `@Cacheable` to a new region, register it in `RedisConfig` and add the matching invalidation in the same change. Cache only data that is the same for every caller (or key it by the caller).
 
 ![Cache-aside read path and write invalidation](../images/caching-flow.png)
 
@@ -43,7 +43,7 @@ Is the change critical (financial, sales)?
 
 ## Common Scenarios
 
-> Illustrative code (⏳ not yet wired). Method names are simplified; real action endpoints now take JSON request DTOs (e.g. status changes via `PUT /cars/{id}/status {"status": …}`).
+> Illustrative code (these per-resource regions were removed, issue 031). Method names are simplified; real action endpoints now take JSON request DTOs (e.g. status changes via `PUT /cars/{id}/status {"status": …}`).
 
 ### 1. Car Operations
 

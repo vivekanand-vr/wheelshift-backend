@@ -1,5 +1,9 @@
 package com.wheelshiftpro.service.impl;
 
+import java.util.List;
+
+import com.wheelshiftpro.service.VehicleStatusRules;
+
 import com.wheelshiftpro.service.rbac.DataScopeFilter;
 import com.wheelshiftpro.dto.request.CarRequest;
 import com.wheelshiftpro.dto.response.CarResponse;
@@ -60,6 +64,13 @@ class CarServiceImplTest {
 
     @InjectMocks
     CarServiceImpl carService;
+
+    /** The atomic slot updates succeed unless a test says otherwise (the in-memory capacity check still applies). */
+    @org.junit.jupiter.api.BeforeEach
+    void atomicSlotUpdatesSucceed() {
+        org.mockito.Mockito.lenient().when(storageLocationRepository.occupyCarSlot(org.mockito.ArgumentMatchers.any())).thenReturn(1);
+        org.mockito.Mockito.lenient().when(storageLocationRepository.occupyMotorcycleSlot(org.mockito.ArgumentMatchers.any())).thenReturn(1);
+    }
 
     // ── helpers ─────────────────────────────────────────────────────────────
 
@@ -126,7 +137,8 @@ class CarServiceImplTest {
             carService.createCar(request);
 
             assertThat(location.getCurrentCarCount()).isEqualTo(1);
-            verify(storageLocationRepository).save(location);
+            verify(storageLocationRepository).occupyCarSlot(any());
+            verify(storageLocationRepository, never()).save(any()); // counts are written by atomic SQL only
         }
 
         @Test
@@ -356,7 +368,8 @@ class CarServiceImplTest {
             assertThatThrownBy(() -> carService.moveCarToLocation(1L, 2L))
                     .isInstanceOf(BusinessException.class)
                     .hasFieldOrPropertyWithValue("errorCode", "INVALID_VEHICLE_STATUS");
-            verify(storageLocationRepository, never()).save(any());
+            verify(storageLocationRepository, never()).occupyCarSlot(any());
+            verify(storageLocationRepository, never()).releaseCarSlot(any());
             verify(carMovementRepository, never()).save(any());
         }
 
@@ -373,7 +386,8 @@ class CarServiceImplTest {
             carService.moveCarToLocation(1L, 1L);
 
             assertThat(fullLoc.getCurrentCarCount()).isEqualTo(1);
-            verify(storageLocationRepository, never()).save(any());
+            verify(storageLocationRepository, never()).occupyCarSlot(any());
+            verify(storageLocationRepository, never()).releaseCarSlot(any());
             verify(carMovementRepository, never()).save(any());
         }
 
@@ -441,10 +455,10 @@ class CarServiceImplTest {
         }
     }
 
-    // ── updateCarStatus ───────────────────────────────────────────────────────
+    // ── manual status changes (issue 013) ────────────────────────────────────
 
     @Nested
-    @DisplayName("updateCarStatus - status transition rules")
+    @DisplayName("updateCarStatus - manual transitions match VehicleStatusRules / allowedActions")
     class UpdateCarStatus {
 
         private Car carWithStatus(CarStatus status) {
@@ -454,85 +468,138 @@ class CarServiceImplTest {
         }
 
         @Test
-        @DisplayName("AVAILABLE → RESERVED should succeed")
-        void availableToReserved() {
-            Car car = carWithStatus(CarStatus.AVAILABLE);
-            when(carRepository.findById(1L)).thenReturn(Optional.of(car));
-            when(carRepository.save(any())).thenReturn(car);
-            when(carMapper.toResponse(any())).thenReturn(new CarResponse());
-
-            carService.updateCarStatus(1L, CarStatus.RESERVED);
-
-            assertThat(car.getStatus()).isEqualTo(CarStatus.RESERVED);
+        @DisplayName("only AVAILABLE ⇄ MAINTENANCE is allowed; → RESERVED/SOLD and RESERVED/SOLD → * give 409")
+        void transitionMatrix() {
+            for (CarStatus from : CarStatus.values()) {
+                for (CarStatus to : CarStatus.values()) {
+                    if (from == to) {
+                        continue;
+                    }
+                    Car car = carWithStatus(from);
+                    when(carRepository.findById(1L)).thenReturn(Optional.of(car));
+                    boolean allowed = VehicleStatusRules.MANUAL_CAR_STATUSES.contains(from)
+                            && VehicleStatusRules.MANUAL_CAR_STATUSES.contains(to);
+                    if (allowed) {
+                        when(carRepository.save(any())).thenReturn(car);
+                        carService.updateCarStatus(1L, to);
+                        assertThat(car.getStatus()).as(from + " -> " + to).isEqualTo(to);
+                    } else {
+                        assertThatThrownBy(() -> carService.updateCarStatus(1L, to))
+                                .as(from + " -> " + to)
+                                .isInstanceOf(BusinessException.class)
+                                .hasFieldOrPropertyWithValue("errorCode", "INVALID_STATUS_TRANSITION");
+                        assertThat(car.getStatus()).isEqualTo(from);
+                    }
+                }
+            }
+            assertThat(VehicleStatusRules.MANUAL_CAR_STATUSES)
+                    .containsExactlyInAnyOrder(CarStatus.AVAILABLE, CarStatus.MAINTENANCE);
         }
 
         @Test
-        @DisplayName("AVAILABLE → MAINTENANCE should succeed")
-        void availableToMaintenance() {
-            Car car = carWithStatus(CarStatus.AVAILABLE);
-            when(carRepository.findById(1L)).thenReturn(Optional.of(car));
-            when(carRepository.save(any())).thenReturn(car);
-            when(carMapper.toResponse(any())).thenReturn(new CarResponse());
-
-            carService.updateCarStatus(1L, CarStatus.MAINTENANCE);
-
-            assertThat(car.getStatus()).isEqualTo(CarStatus.MAINTENANCE);
-        }
-
-        @Test
-        @DisplayName("RESERVED → AVAILABLE should succeed (reservation cancelled)")
-        void reservedToAvailable() {
-            Car car = carWithStatus(CarStatus.RESERVED);
-            when(carRepository.findById(1L)).thenReturn(Optional.of(car));
-            when(carRepository.save(any())).thenReturn(car);
-            when(carMapper.toResponse(any())).thenReturn(new CarResponse());
-
-            carService.updateCarStatus(1L, CarStatus.AVAILABLE);
-
-            assertThat(car.getStatus()).isEqualTo(CarStatus.AVAILABLE);
-        }
-
-        @Test
-        @DisplayName("SOLD → any status should throw BusinessException")
-        void soldToAnyStatus() {
-            Car car = carWithStatus(CarStatus.SOLD);
-            when(carRepository.findById(1L)).thenReturn(Optional.of(car));
+        @DisplayName("RESERVED → AVAILABLE points to the reservation endpoints")
+        void reservedToAvailable_pointsToReservations() {
+            when(carRepository.findById(1L)).thenReturn(Optional.of(carWithStatus(CarStatus.RESERVED)));
 
             assertThatThrownBy(() -> carService.updateCarStatus(1L, CarStatus.AVAILABLE))
-                    .isInstanceOf(BusinessException.class);
+                    .isInstanceOf(BusinessException.class)
+                    .hasMessageContaining("cancel the reservation");
         }
 
         @Test
-        @DisplayName("ANY → SOLD direct transition should be blocked")
-        void anyToSoldIsBlocked() {
+        @DisplayName("PUT /cars/{id} cannot set RESERVED through the status field")
+        void generalUpdate_cannotReserve() {
             Car car = carWithStatus(CarStatus.AVAILABLE);
             when(carRepository.findById(1L)).thenReturn(Optional.of(car));
 
-            assertThatThrownBy(() -> carService.updateCarStatus(1L, CarStatus.SOLD))
+            assertThatThrownBy(() -> carService.updateCar(1L, CarRequest.builder().status(CarStatus.RESERVED).build()))
                     .isInstanceOf(BusinessException.class)
-                    .hasMessageContaining("sale transaction");
+                    .hasFieldOrPropertyWithValue("errorCode", "INVALID_STATUS_TRANSITION");
+            verify(carRepository, never()).save(any());
         }
 
         @Test
-        @DisplayName("RESERVED → SOLD direct transition should be blocked")
-        void reservedToSoldIsBlocked() {
-            Car car = carWithStatus(CarStatus.RESERVED);
+        @DisplayName("PUT /cars/{id} may move AVAILABLE → MAINTENANCE and audits it")
+        void generalUpdate_manualStatusApplied() {
+            Car car = carWithStatus(CarStatus.AVAILABLE);
             when(carRepository.findById(1L)).thenReturn(Optional.of(car));
+            when(carRepository.save(any())).thenReturn(car);
 
-            assertThatThrownBy(() -> carService.updateCarStatus(1L, CarStatus.SOLD))
-                    .isInstanceOf(BusinessException.class)
-                    .hasMessageContaining("sale transaction");
+            carService.updateCar(1L, CarRequest.builder().status(CarStatus.MAINTENANCE).build());
+
+            assertThat(car.getStatus()).isEqualTo(CarStatus.MAINTENANCE);
+            verify(auditService).log(any(), eq(1L), eq("STATUS_CHANGE"), any(), any(), any());
         }
 
         @Test
-        @DisplayName("MAINTENANCE → RESERVED should throw BusinessException")
-        void maintenanceToReservedIsBlocked() {
-            Car car = carWithStatus(CarStatus.MAINTENANCE);
-            when(carRepository.findById(1L)).thenReturn(Optional.of(car));
+        @DisplayName("a car cannot be created as RESERVED or SOLD")
+        void create_workflowStatusRefused() {
+            for (CarStatus status : List.of(CarStatus.RESERVED, CarStatus.SOLD)) {
+                CarRequest request = requestForVin("AAAAAAAAAAAAAAAAA", 1L);
+                request.setStatus(status);
+                assertThatThrownBy(() -> carService.createCar(request))
+                        .isInstanceOf(BusinessException.class)
+                        .hasFieldOrPropertyWithValue("errorCode", "INVALID_STATUS_TRANSITION");
+            }
+            verify(carRepository, never()).save(any());
+        }
+    }
 
-            assertThatThrownBy(() -> carService.updateCarStatus(1L, CarStatus.RESERVED))
-                    .isInstanceOf(BusinessException.class)
-                    .hasMessageContaining("maintenance");
+    // ── search (issue 022) ───────────────────────────────────────────────────
+
+    @Nested
+    @DisplayName("searchCars - VIN filter")
+    class SearchCars {
+
+        @SuppressWarnings("unchecked")
+        private org.springframework.data.jpa.domain.Specification<Car> capturedSpec() {
+            ArgumentCaptor<org.springframework.data.jpa.domain.Specification<Car>> captor =
+                    ArgumentCaptor.forClass(org.springframework.data.jpa.domain.Specification.class);
+            verify(carRepository).findAll(captor.capture(), any(org.springframework.data.domain.Pageable.class));
+            return captor.getValue();
+        }
+
+        @org.junit.jupiter.api.BeforeEach
+        void emptyPage() {
+            when(carRepository.findAll(any(org.springframework.data.jpa.domain.Specification.class),
+                    any(org.springframework.data.domain.Pageable.class)))
+                    .thenReturn(org.springframework.data.domain.Page.empty());
+        }
+
+        @Test
+        @DisplayName("unscoped: vin is a case-insensitive partial match, combined with the other filters")
+        void unscoped() {
+            when(dataScopeFilter.locationRestriction()).thenReturn(Optional.empty());
+
+            carService.searchCars("AbC12", CarStatus.AVAILABLE, null, "Toyota", null, null, null, null, null, 0, 20);
+
+            var probe = com.wheelshiftpro.testsupport.SpecProbe.run(capturedSpec(), Car.class);
+            assertThat(probe.paths).contains("vinNumber", "status", "carModel.make");
+            assertThat(probe.likePatterns).contains("%abc12%", "%toyota%");
+        }
+
+        @Test
+        @DisplayName("scoped: the vin filter is kept and the location scope is added")
+        void scoped() {
+            when(dataScopeFilter.locationRestriction()).thenReturn(Optional.of(
+                    new com.wheelshiftpro.service.rbac.LocationScope(java.util.Set.of(3L), java.util.Set.of())));
+
+            carService.searchCars("XYZ", null, null, null, null, null, null, null, null, 0, 20);
+
+            var probe = com.wheelshiftpro.testsupport.SpecProbe.run(capturedSpec(), Car.class);
+            assertThat(probe.paths).contains("vinNumber", "storageLocation");
+            assertThat(probe.likePatterns).containsExactly("%xyz%");
+        }
+
+        @Test
+        @DisplayName("a blank vin is ignored")
+        void blankVin() {
+            when(dataScopeFilter.locationRestriction()).thenReturn(Optional.empty());
+
+            carService.searchCars("  ", null, null, null, null, null, null, null, null, 0, 20);
+
+            assertThat(com.wheelshiftpro.testsupport.SpecProbe.run(capturedSpec(), Car.class).paths)
+                    .doesNotContain("vinNumber");
         }
     }
 }

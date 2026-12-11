@@ -40,6 +40,16 @@ public class FinancialTransaction extends BaseEntity {
     @JoinColumn(name = "motorcycle_id", foreignKey = @ForeignKey(name = "fk_transaction_motorcycle"))
     private Motorcycle motorcycle;
 
+    /** The sale this row records (SALE rows written by the sale workflow); kept in sync when the sale changes. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "sale_id", foreignKey = @ForeignKey(name = "fk_ft_sale"))
+    private Sale sale;
+
+    /** How the money moved; SALE rows copy it from their sale. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "payment_method", length = 20)
+    private com.wheelshiftpro.enums.PaymentMethod paymentMethod;
+
     @Column(name = "transaction_file_ids", columnDefinition = "TEXT")
     private String transactionFileIds;
 

@@ -60,19 +60,6 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long>, JpaSp
     List<Employee> findByDepartment(String department);
 
     /**
-     * Find employees by position.
-     */
-    List<Employee> findByPosition(String position);
-
-    /**
-     * Search employees by name or email.
-     */
-    @Query("SELECT e FROM Employee e WHERE " +
-           "LOWER(e.name) LIKE LOWER(CONCAT('%', :searchTerm, '%')) OR " +
-           "LOWER(e.email) LIKE LOWER(CONCAT('%', :searchTerm, '%'))")
-    Page<Employee> searchEmployees(@Param("searchTerm") String searchTerm, Pageable pageable);
-
-    /**
      * Search employees by pattern (regex-like) on name, email, position, or department.
      */
     @Query("SELECT e FROM Employee e WHERE " +
@@ -97,6 +84,10 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long>, JpaSp
      * Find all employees that have the specified role.
      */
     List<Employee> findByRoles_Name(com.wheelshiftpro.enums.rbac.RoleType roleName);
+
+    /** Employees holding {@code roleName} with the given status (schedulers notify ACTIVE employees only). */
+    List<Employee> findByRoles_NameAndStatus(com.wheelshiftpro.enums.rbac.RoleType roleName,
+                                             com.wheelshiftpro.enums.EmployeeStatus status);
 
     /**
      * Picker lookup: optional case-insensitive match on name/email, optional status and role filters.

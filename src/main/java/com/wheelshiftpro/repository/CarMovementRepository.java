@@ -12,7 +12,8 @@ import java.time.LocalDateTime;
  * Repository interface for CarMovement entity.
  */
 @Repository
-public interface CarMovementRepository extends JpaRepository<CarMovement, Long> {
+public interface CarMovementRepository extends JpaRepository<CarMovement, Long>,
+        org.springframework.data.jpa.repository.JpaSpecificationExecutor<CarMovement> {
 
     /**
      * Find all movements for a car.

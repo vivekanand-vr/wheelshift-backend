@@ -400,8 +400,9 @@ All dashboards support date-range filtering and are cached for fast load times. 
 
 A caching layer powered by Redis keeps the platform fast as data grows.
 
-- Dashboards are cached (`@Cacheable`) with per-region TTLs; further cache regions are configured for inventory and reference data
-- Dashboards are automatically refreshed after any write (the 5-minute TTL is only a fallback); the other configured regions are not yet populated
+- Dashboards (per employee, 5 min), the car/motorcycle model catalogues (1 h) and the role/permission reference data (2 h) are cached in Redis
+- Dashboards are automatically refreshed after any write (the 5-minute TTL is only a fallback); the model catalogues are cleared on every model change
+- Dashboard figures are computed by database aggregates, so they stay fast as the data grows
 - Significantly faster page loads for read-heavy views
 - Supports Redis Cluster for high-availability deployments
 
@@ -490,7 +491,7 @@ The backend is a single Spring Boot application. Requests pass through the secur
 
 ## 8. Database Overview
 
-The database has **30+ tables** managed through Flyway versioned migrations (V1–V27).
+The database has **30+ tables** managed through Flyway versioned migrations (V1–V42).
 
 | Group | Tables |
 |-------|--------|

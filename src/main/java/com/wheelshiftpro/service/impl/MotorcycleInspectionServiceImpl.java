@@ -48,6 +48,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
     private final EmployeeRepository employeeRepository;
     private final AuditService auditService;
     private final DataScopeFilter dataScopeFilter;
+    private final com.wheelshiftpro.service.notifications.NotificationEventHelper notificationEventHelper;
 
     @Override
     public MotorcycleInspectionResponse createInspection(MotorcycleInspectionRequest request) {
@@ -76,6 +77,9 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
         auditService.log(AuditCategory.INSPECTION, saved.getId(), "CREATE",
                 AuditLevel.REGULAR, resolveCurrentEmployee(),
                 "Motorcycle ID: " + request.getMotorcycleId() + ", Date: " + saved.getInspectionDate());
+        if (Boolean.FALSE.equals(saved.getPassed())) {
+            notifyFailed(saved.getId(), request.getMotorcycleId());
+        }
         log.info("Created motorcycle inspection with ID: {}", saved.getId());
         return motorcycleInspectionMapper.toResponse(saved);
     }
@@ -96,11 +100,15 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
             throw new ResourceNotFoundException("Employee", "id", request.getInspectorId());
         }
 
+        boolean wasFailed = Boolean.FALSE.equals(inspection.getPassed());
         motorcycleInspectionMapper.updateEntityFromRequest(request, inspection);
         if (request.getInspectorId() != null) {
             inspection.setInspector(employeeRepository.getReferenceById(request.getInspectorId()));
         }
         MotorcycleInspection updated = motorcycleInspectionRepository.save(inspection);
+        if (!wasFailed && Boolean.FALSE.equals(updated.getPassed())) {
+            notifyFailed(updated.getId(), updated.getMotorcycle() != null ? updated.getMotorcycle().getId() : null);
+        }
 
         auditService.log(AuditCategory.INSPECTION, id, "UPDATE",
                 AuditLevel.REGULAR, resolveCurrentEmployee(), "Motorcycle inspection updated");
@@ -230,6 +238,19 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
         return list((r, q, cb) -> cb.equal(r.get("overallCondition"), condition), page, size);
     }
 
+    /** {@code INSPECTION_FAILED} to the active store managers, after commit. */
+    private void notifyFailed(Long inspectionId, Long motorcycleId) {
+        java.util.Map<String, Object> data = new java.util.HashMap<>();
+        data.put("inspectionId", inspectionId);
+        data.put("vehicleType", "Motorcycle");
+        data.put("vehicleId", motorcycleId);
+        notificationEventHelper.notifyAfterCommit(
+                com.wheelshiftpro.service.notifications.ActiveRecipients.idsWithRoles(employeeRepository,
+                        com.wheelshiftpro.enums.rbac.RoleType.STORE_MANAGER),
+                com.wheelshiftpro.enums.notifications.NotificationEventType.INSPECTION_FAILED,
+                "MotorcycleInspection", inspectionId, data);
+    }
+
     private Employee resolveCurrentEmployee() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth != null && auth.getPrincipal() instanceof EmployeeUserDetails u) {
@@ -270,7 +291,7 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
     }
 
     /** Inspections follow the inspected vehicle's storage location. */
-    static Specification<MotorcycleInspection> scopeSpec(ScopeContext scope) {
+    public static Specification<MotorcycleInspection> scopeSpec(ScopeContext scope) {
         return ScopeSpecifications.vehicleLocation(scope, null, "motorcycle");
     }
 

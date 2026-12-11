@@ -1,5 +1,5 @@
 digraph CachingFlow {
-  graph [label="Redis usage — cached dashboards, write-time eviction, and other Redis roles", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.5, ranksep=0.55, bgcolor=white];
+  graph [label="Redis usage — cached dashboards and catalogues, write-time eviction, and other Redis roles", labelloc=t, fontsize=20, fontname="Segoe UI", pad=0.4, nodesep=0.5, ranksep=0.55, bgcolor=white];
   node  [shape=box, style="rounded,filled", fontname="Segoe UI", fontsize=12, color="#475569", fillcolor="#f1f5f9", penwidth=1.3, margin="0.22,0.1"];
   edge  [fontname="Segoe UI", fontsize=10, color="#475569", fontcolor="#334155", arrowsize=0.8];
 
@@ -22,6 +22,11 @@ digraph CachingFlow {
   commit -> aspect;
   aspect -> redis [label=" clear the 5 dashboard caches"];
 
+  cat   [label="Model catalogues (CarModelServiceImpl, MotorcycleModelServiceImpl)\n@Cacheable carModels / motorcycleModels, TTL 1 h\n@CacheEvict(allEntries) on every model write", fillcolor="#dbeafe"];
+  rbac  [label="RBAC reference data (RoleServiceImpl, PermissionServiceImpl)\n@Cacheable roles / permissions, TTL 2 h\n(change only with a deploy)", fillcolor="#dbeafe"];
+  cat -> redis [label=" get / put / evict"];
+  rbac -> redis [label=" get / put"];
+
   subgraph cluster_other {
     label="Other Redis roles"; fontname="Segoe UI"; fontsize=12; style="rounded,dashed"; color="#94a3b8";
     o1 [label="ShedLock\nscheduler locks", fillcolor=white];
@@ -32,5 +37,5 @@ digraph CachingFlow {
   redis -> o2 [style=dotted, arrowhead=none];
   redis -> o3 [style=dotted, arrowhead=none];
 
-  note [shape=note, fillcolor="#fff7ed", color="#c2410c", fontsize=10, label="Other configured cache regions (cars, clients, …) are not used yet.\nSigned file URLs inside cached payloads stay valid ≥ 2 h,\nlonger than any cache TTL (≤ 1 h)."];
+  note [shape=note, fillcolor="#fff7ed", color="#c2410c", fontsize=10, label="Only caller-independent data is cached (plus dashboards, keyed by employee):\nscoped lists such as cars, clients or sales are not.\nSigned file URLs inside cached payloads stay valid ≥ 2 h,\nlonger than the 1 h catalogue TTL."];
 }

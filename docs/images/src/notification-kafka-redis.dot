@@ -14,7 +14,7 @@ digraph NotificationKafkaRedis {
   prod [label="NotificationKafkaProducer   (any instance)\nidempotent producer · acks=all · retries=3\nrecord key = recipientId", fillcolor="#ffedd5"];
 
   subgraph cluster_kafka {
-    label="Apache Kafka  (KRaft, single broker in docker-compose, replication factor 1)"; fontname="Segoe UI"; fontsize=12; style="rounded,filled"; fillcolor="#fff7ed"; color="#c2410c";
+    label="Apache Kafka  (docker-compose: one KRaft broker, replication 1, auto-create off  ·  production: replication 3, min ISR 2, SASL_SSL)"; fontname="Segoe UI"; fontsize=12; style="rounded,filled"; fillcolor="#fff7ed"; color="#c2410c";
     subgraph cluster_inapp {
       label="notification.jobs.inapp"; fontsize=11; style="rounded"; color="#c2410c";
       p0 [label="partition 0", shape=cylinder, fillcolor="#ffedd5"];

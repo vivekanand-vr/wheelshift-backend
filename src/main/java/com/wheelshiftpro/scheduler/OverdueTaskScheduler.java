@@ -6,6 +6,7 @@ import com.wheelshiftpro.enums.notifications.NotificationEventType;
 import com.wheelshiftpro.enums.rbac.RoleType;
 import com.wheelshiftpro.repository.EmployeeRepository;
 import com.wheelshiftpro.repository.TaskRepository;
+import com.wheelshiftpro.service.notifications.ActiveRecipients;
 import com.wheelshiftpro.service.notifications.NotificationEventHelper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -15,7 +16,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -62,8 +62,8 @@ public class OverdueTaskScheduler {
         for (Task task : overdueTasks) {
             Map<String, Object> payload = buildPayload(task);
 
-            // Notify the task assignee
-            if (task.getAssignee() != null) {
+            // Notify the task assignee (only while they are an active employee)
+            if (ActiveRecipients.isActive(task.getAssignee())) {
                 notificationEventHelper.notifyEmployeeInNewTransaction(
                         task.getAssignee().getId(),
                         NotificationEventType.TASK_OVERDUE,
@@ -103,18 +103,11 @@ public class OverdueTaskScheduler {
     }
 
     /**
-     * Collects the unique set of employees with ADMIN or SUPER_ADMIN or STORE_MANAGER
+     * Collects the unique set of ACTIVE employees with ADMIN or SUPER_ADMIN or STORE_MANAGER
      * roles (BL 13.3 — "Notify Admin/Manager").
      */
     private List<Employee> resolveManagerRecipients() {
-        List<Employee> recipients = new ArrayList<>();
-        for (RoleType role : List.of(RoleType.ADMIN, RoleType.SUPER_ADMIN, RoleType.STORE_MANAGER)) {
-            for (Employee e : employeeRepository.findByRoles_Name(role)) {
-                if (recipients.stream().noneMatch(r -> r.getId().equals(e.getId()))) {
-                    recipients.add(e);
-                }
-            }
-        }
-        return recipients;
+        return ActiveRecipients.withRoles(employeeRepository,
+                List.of(RoleType.ADMIN, RoleType.SUPER_ADMIN, RoleType.STORE_MANAGER));
     }
 }

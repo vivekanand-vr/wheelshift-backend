@@ -112,18 +112,18 @@ Never hardcode secrets in `application.properties` or any committed file. In pro
 | Language | Java 17 |
 | Build | Maven 3.9+, JaCoCo, OWASP dependency-check |
 | Database | MySQL 8.0 |
-| ORM / Schema | Spring Data JPA (Hibernate) + Flyway (V1–V27) |
+| ORM / Schema | Spring Data JPA (Hibernate) + Flyway (V1–V42) |
 | Mapping | MapStruct 1.5.5 + Lombok |
 | JSON | Jackson 3 (API) with a UTC `…Z` date-time contract |
 | Security | Spring Security 7, JWT (JJWT 0.12), method security on every endpoint |
-| Caching | Redis 7 (Spring Cache) |
+| Caching | Redis 7 (Spring Cache): dashboards, model catalogues, RBAC reference data |
 | Async messaging | Apache Kafka 4.x, KRaft mode (spring-kafka) |
 | Real-time push | Server-Sent Events (SSE) via Redis Pub/Sub fan-out |
 | Scheduling | `@Scheduled` + ShedLock (Redis distributed lock) |
 | AI integration | WheelShift AI service over WebClient (timeout + graceful fallback) |
 | Observability | Spring Actuator, Micrometer / Prometheus, `X-Request-Id` correlation |
 | API docs | SpringDoc OpenAPI 3 / Swagger UI |
-| Testing | JUnit 5, Mockito, MockMvc, ArchUnit |
+| Testing | JUnit 5, Mockito, MockMvc, ArchUnit, Testcontainers (MySQL 8, Redis), JaCoCo |
 | Logging | Logback (console + file; JSON via Logstash encoder in prod) |
 | Containers | Docker, Docker Compose |
 
@@ -257,10 +257,25 @@ Schema is managed by **Flyway**; migrations run automatically on startup.
 | V25 | Sale `car_id` nullable (motorcycle sales) |
 | V26 | Event client, attendees (`event_attendees`), location, notes |
 | V27 | Allow repeat reservations per car (drop unique `uk_reservation_car`) |
+| V28 | `employees.token_version` (token revocation) |
+| V29 | Reservation status `FULFILLED` (data fix) |
+| V30 | Recount storage-location vehicle counts |
+| V31 | `notification_jobs.read_at` (read state separate from delivery) |
+| V32 | `tasks.created_by_id` + task notification templates |
+| V33 | `financial_transactions.sale_id` (ledger row linked to its sale) |
+| V34 | Concurrency control: `version` columns, `uk_sale_motorcycle`, one active reservation per vehicle |
+| V35 | Scheduler alert tracking (event reminders, location capacity level) |
+| V36 | `notification_preferences.time_zone` |
+| V37 | `financial_transactions.payment_method` |
+| V38 | `car_inspections.inspector_id` |
+| V39 | `reservations.expiry_reminder_sent_at` + workflow templates |
+| V40 | `password_reset_tokens` (password reset, invitations) |
+| V41 | Release vehicles left `RESERVED` by expired reservations (data fix) |
+| V42 | `notification_jobs.last_attempt_at` + retry indexes |
 
 Migration files: `src/main/resources/db/migration/`. Manual rollback scripts: `src/main/resources/db/rollbacks/`.
 
-**Never modify a committed migration.** Add a new `V{n+1}__...sql` (and a rollback script) for any schema change.
+**Never modify a committed migration.** Add a new `V{n+1}__...sql` (and a rollback script — `MigrationRollbackCoverageTest` fails the build without one) for any schema change. `mvn verify` applies every migration to a fresh MySQL 8.
 
 ### Running migrations manually
 
@@ -285,14 +300,16 @@ mvn flyway:migrate -Dflyway.url=jdbc:mysql://other-host:3306/wheelshift_db
 ## Testing
 
 ```bash
-mvn clean install                       # compile → test → coverage → architecture rules
-mvn test                                # tests only (666 tests)
+mvn test                                # unit tests only (903 tests, no Docker)
+mvn verify                              # unit + integration tests (needs Docker) + coverage
 mvn install -DskipTests                 # fast iteration
 mvn test -Dtest=ArchitectureRulesTest   # architecture rules only
-mvn test jacoco:report                  # coverage report → target/site/jacoco/index.html
+# coverage: target/site/jacoco (unit) · jacoco-it (integration) · jacoco-merged (both)
 ```
 
-Unit tests use JUnit 5 and Mockito; HTTP-level behaviour uses standalone MockMvc; `ScopeSpecificationsJpaTest` runs the data-scope specifications against an in-memory H2 database. `ArchitectureRulesTest` (ArchUnit) enforces the layered architecture on every build — a failure is a build failure; fix the architecture, never skip the test.
+![Test layers and CI](docs/images/testing-layers.png)
+
+Unit tests use JUnit 5 and Mockito; HTTP-level behaviour uses standalone MockMvc; `ScopeSpecificationsJpaTest` and `DashboardJpaTest` run real queries against an in-memory H2 database. The `*IT` integration tests (`src/test/java/.../it`) start the whole application on Testcontainers MySQL 8 and Redis: all Flyway migrations plus schema validation, parallel sales and location slots, the ledger, paging, scheduler writes and dashboards. Without Docker they are skipped. CI (`.github/workflows/ci.yml`) runs `mvn verify` on every push to `master` and every pull request. `ArchitectureRulesTest` (ArchUnit) enforces the layered architecture on every build — a failure is a build failure; fix the architecture, never skip the test. See [CONTRIBUTING.md](CONTRIBUTING.md#9-testing) for writing an integration test.
 
 ### Testing with Postman
 
@@ -315,23 +332,23 @@ See [postman/README.md](postman/README.md) for import steps and the full Newman 
 | Method security on every endpoint | ✅ Complete |
 | Unified API contract (envelope, paging/sorting, JSON actions, allowedActions) | ✅ Complete |
 | Notification system (Kafka, delivery rules, SSE with ticket auth) | ✅ Complete |
-| Dashboards | ✅ Complete |
-| Redis caching (dashboards) | ✅ Complete — cleared after every write; other cache regions configured, not yet wired |
+| Dashboards | ✅ Complete — figures computed by scoped database aggregates |
+| Redis caching (dashboards, model catalogues, RBAC reference data) | ✅ Complete — dashboards cleared after every write, catalogues on model writes |
 | File storage (local + S3) with signed URLs | ✅ Complete |
 | Self-service account (password, profile) | ✅ Complete |
 | Audit logging | ✅ Complete |
 | AI recommendations & lead scoring | ✅ Complete |
-| Database migrations (V27) | ✅ Complete |
+| Database migrations (V42, rollback script for every migration from V27) | ✅ Complete |
 | Docker setup | ✅ Complete |
 | Observability (Actuator, Prometheus, X-Request-Id) | ✅ Complete |
 | Distributed scheduling (ShedLock) | ✅ Complete |
 | OpenAPI export | ✅ Script; Maven profile not yet run in CI |
-| Unit tests | 🔄 In progress (666 passing) |
+| Unit tests | ✅ 903 passing |
 | Postman collections (24 modules, Newman-ready) | ✅ See [postman/README.md](postman/README.md) |
-| Integration tests (Testcontainers) | 📋 Planned |
+| Integration tests (Testcontainers MySQL + Redis, CI) | ✅ 10 passing (`mvn verify`) |
 | End-to-end tests (REST Assured) | 📋 Planned |
 
-Known gaps (ACL grants only widen GET/PUT by id; file downloads not checked against the parent record; task transition enforcement; token revocation; VIN search filter; ledger payment-method and by-sale queries fail; inspection queue stub; create-time VIN/year/price validation) are tracked in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md#known-gaps).
+Known gaps (ACL grants only widen GET/PUT by id; file downloads not checked against the parent record) are tracked in [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md#known-gaps).
 
 ---
 

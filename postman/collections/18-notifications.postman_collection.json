@@ -431,7 +431,12 @@
                 "exec": [
                   "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
                   "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Stats: every delivery-status counter is a number (failed/cancelled added with the retry lifecycle)', function () {",
+                  "  ['totalNotifications','unreadNotifications','pendingNotifications','sentNotifications','failedNotifications','cancelledNotifications']",
+                  "    .forEach(function (k) { pm.expect(json.data[k], k).to.be.a('number'); });",
+                  "  pm.expect(json.data.totalNotifications).to.be.at.least(json.data.sentNotifications + json.data.failedNotifications + json.data.cancelledNotifications);",
+                  "});"
                 ]
               }
             }
@@ -755,7 +760,12 @@
                 "exec": [
                   "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
                   "var json = {}; try { json = pm.response.json(); } catch (e) { }",
-                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Stats: every delivery-status counter is a number (failed/cancelled added with the retry lifecycle)', function () {",
+                  "  ['totalNotifications','unreadNotifications','pendingNotifications','sentNotifications','failedNotifications','cancelledNotifications']",
+                  "    .forEach(function (k) { pm.expect(json.data[k], k).to.be.a('number'); });",
+                  "  pm.expect(json.data.totalNotifications).to.be.at.least(json.data.sentNotifications + json.data.failedNotifications + json.data.cancelledNotifications);",
+                  "});"
                 ]
               }
             }

@@ -13,7 +13,7 @@ import java.util.List;
  * MapStruct mapper for Car entity and DTOs.
  * Simplified after merging CarDetailedSpecs and CarFeature into Car entity.
  */
-@Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE, imports = {
+@Mapper(uses = FileIdMappings.class, componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE, imports = {
         FileUrlBuilder.class })
 public interface CarMapper {
 
@@ -79,14 +79,15 @@ public interface CarMapper {
     @Mapping(target = "id", ignore = true)
     @Mapping(target = "carModel", ignore = true)
     @Mapping(target = "storageLocation", ignore = true)
+    @Mapping(target = "status", ignore = true) // changed through VehicleStatusRules in the service
     @Mapping(target = "inspections", ignore = true)
     @Mapping(target = "transactions", ignore = true)
     @Mapping(target = "reservations", ignore = true)
     @Mapping(target = "sale", ignore = true)
     
     // File IDs conversion
-    @Mapping(target = "galleryImageIds", expression = "java(FileUrlBuilder.joinList(request.getGalleryImageIds()))")
-    @Mapping(target = "documentFileIds", expression = "java(FileUrlBuilder.joinList(request.getDocumentFileIds()))")
+    @Mapping(target = "galleryImageIds", source = "galleryImageIds", qualifiedByName = "joinFileIds")
+    @Mapping(target = "documentFileIds", source = "documentFileIds", qualifiedByName = "joinFileIds")
     
     // Direct mapping for detailed specs and features
     @Mapping(target = "doors", source = "doors")

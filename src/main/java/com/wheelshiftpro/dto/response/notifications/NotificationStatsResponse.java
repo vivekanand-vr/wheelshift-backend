@@ -15,5 +15,8 @@ public class NotificationStatsResponse {
     private Long unreadNotifications;
     private Long pendingNotifications;
     private Long sentNotifications;
+    /** Delivery failed; will be retried (issue 039). */
     private Long failedNotifications;
+    /** Delivery gave up after the maximum retries. */
+    private Long cancelledNotifications;
 }

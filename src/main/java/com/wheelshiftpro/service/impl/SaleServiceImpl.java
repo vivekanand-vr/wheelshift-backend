@@ -19,6 +19,7 @@ import com.wheelshiftpro.entity.StorageLocation;
 import com.wheelshiftpro.enums.AuditCategory;
 import com.wheelshiftpro.enums.AuditLevel;
 import com.wheelshiftpro.enums.CarStatus;
+import com.wheelshiftpro.enums.EmployeeStatus;
 import com.wheelshiftpro.enums.ReservationStatus;
 import com.wheelshiftpro.enums.TransactionType;
 import com.wheelshiftpro.enums.rbac.ResourceType;
@@ -76,6 +77,7 @@ public class SaleServiceImpl implements SaleService {
     private final ClientService clientService;
     private final AuditService auditService;
     private final DataScopeFilter dataScopeFilter;
+    private final com.wheelshiftpro.service.notifications.NotificationEventHelper notificationEventHelper;
 
     @Override
     public SaleResponse createSale(SaleRequest request) {
@@ -121,6 +123,10 @@ public class SaleServiceImpl implements SaleService {
 
         Employee employee = employeeRepository.findById(request.getEmployeeId())
                 .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", request.getEmployeeId()));
+        // BL 11.1: the sale is credited to a valid, active employee
+        if (employee.getStatus() != EmployeeStatus.ACTIVE) {
+            throw new BusinessException("Sales can only be recorded for an active employee", "EMPLOYEE_NOT_ACTIVE");
+        }
 
         Sale sale = saleMapper.toEntity(request);
         sale.setClient(client);
@@ -174,19 +180,26 @@ public class SaleServiceImpl implements SaleService {
             vin = car.getVinNumber();
         }
 
-        // Increment client purchase count
-        clientService.incrementPurchaseCount(request.getClientId());
+        LocalDateTime saleDate = request.getSaleDate() != null ? request.getSaleDate() : LocalDateTime.now();
+        if (sale.getSaleDate() == null) {
+            sale.setSaleDate(saleDate);
+        }
+
+        // Increment client purchase count (lastPurchase follows the sale date, not today)
+        clientService.incrementPurchaseCount(request.getClientId(), saleDate.toLocalDate());
 
         Sale saved = saleRepository.save(sale);
 
-        // Create financial transaction for the sale
+        // Create the sale's ledger row, linked to the sale so edits and deletes keep it in sync
         FinancialTransaction transaction = FinancialTransaction.builder()
+                .sale(saved)
                 .car(car)
                 .motorcycle(motorcycle)
                 .vehicleType(forMotorcycle ? VehicleType.MOTORCYCLE : VehicleType.CAR)
                 .transactionType(TransactionType.SALE)
+                .paymentMethod(saved.getPaymentMethod())
                 .amount(request.getSalePrice())
-                .transactionDate(request.getSaleDate() != null ? request.getSaleDate() : LocalDateTime.now())
+                .transactionDate(saleDate)
                 .description("Sale transaction for " + (forMotorcycle ? "motorcycle" : "car") + " VIN: " + vin)
                 .build();
         financialTransactionRepository.save(transaction);
@@ -194,6 +207,20 @@ public class SaleServiceImpl implements SaleService {
         auditService.log(AuditCategory.SALE, saved.getId(), "CREATE", AuditLevel.CRITICAL,
                 resolveCurrentEmployee(),
                 vehicleLabel + ", Price: " + request.getSalePrice() + ", Commission: " + saved.getTotalCommission());
+
+        // BL 11.1: SALE_COMPLETED to finance and to the selling employee (commission), after commit
+        java.util.List<Long> recipients = new java.util.ArrayList<>(
+                com.wheelshiftpro.service.notifications.ActiveRecipients.idsWithRoles(employeeRepository,
+                        com.wheelshiftpro.enums.rbac.RoleType.FINANCE));
+        recipients.add(employee.getId());
+        java.util.Map<String, Object> data = new java.util.HashMap<>();
+        data.put("saleId", saved.getId());
+        data.put("carModel", vehicleLabel);
+        data.put("clientName", client.getName());
+        data.put("amount", request.getSalePrice());
+        data.put("commission", saved.getTotalCommission());
+        notificationEventHelper.notifyAfterCommit(recipients,
+                com.wheelshiftpro.enums.notifications.NotificationEventType.SALE_COMPLETED, "Sale", saved.getId(), data);
 
         log.info("Created sale with ID: {}", saved.getId());
         return saleMapper.toResponse(saved);
@@ -217,18 +244,36 @@ public class SaleServiceImpl implements SaleService {
             throw new BusinessException("Cannot change motorcycle after sale is recorded", "IMMUTABLE_VEHICLE");
         }
 
+        // Same rules as createSale
+        if (request.getSalePrice() != null && request.getSalePrice().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException("Sale price must be greater than 0", "INVALID_SALE_PRICE");
+        }
+        if (request.getSaleDate() != null && request.getSaleDate().isAfter(LocalDateTime.now())) {
+            throw new BusinessException("Sale date cannot be in the future", "INVALID_SALE_DATE");
+        }
+
         BigDecimal previousPrice = sale.getSalePrice();
+        BigDecimal previousRate = sale.getCommissionRate();
+        LocalDateTime previousDate = sale.getSaleDate();
         saleMapper.updateEntityFromRequest(request, sale);
 
-        // Recalculate commission if price changed
-        if (!previousPrice.equals(sale.getSalePrice())) {
-            sale.calculateCommission();
-        }
+        // BL 11.2: price or rate may have changed; recalculating is cheap and always correct
+        sale.calculateCommission();
 
         Sale updated = saleRepository.save(sale);
 
+        // Keep the sale's SALE ledger row in step with the sale
+        syncLedgerRows(updated);
+
+        // lastPurchase follows the client's latest sale date
+        if (!java.util.Objects.equals(previousDate, updated.getSaleDate())) {
+            refreshLastPurchase(updated.getClient(), null);
+        }
+
         auditService.log(AuditCategory.SALE, id, "UPDATE", AuditLevel.HIGH,
-                resolveCurrentEmployee(), "Previous price: " + previousPrice + ", New price: " + updated.getSalePrice());
+                resolveCurrentEmployee(), "Price: " + previousPrice + " → " + updated.getSalePrice()
+                        + ", Commission rate: " + previousRate + " → " + updated.getCommissionRate()
+                        + ", Commission: " + updated.getTotalCommission());
 
         log.info("Updated sale ID: {}", id);
         return saleMapper.toResponse(updated);
@@ -279,26 +324,21 @@ public class SaleServiceImpl implements SaleService {
         boolean motorcycleSale = sale.getMotorcycle() != null;
 
         // Block if money was recorded against the vehicle after the sale (refunds, fees, ...). The sale's
-        // own SALE ledger row is removed with it; earlier history (purchase, repairs, deposit) stays.
+        // own SALE ledger row (linked by sale_id) is removed with it; earlier history (purchase, repairs,
+        // deposit) stays.
         LocalDateTime since = sale.getSaleDate() != null ? sale.getSaleDate() : LocalDateTime.MIN;
-        List<FinancialTransaction> ownSaleRows;
         if (motorcycleSale) {
-            Long motorcycleId = sale.getMotorcycle().getId();
-            if (financialTransactionRepository.existsPostSaleActivityForMotorcycle(motorcycleId, since)) {
+            if (financialTransactionRepository.existsPostSaleActivityForMotorcycle(sale.getMotorcycle().getId(), since)) {
                 throw new BusinessException(
                         "Cannot delete sale: financial transactions were recorded for this motorcycle after the sale",
                         "HAS_FINANCIAL_TRANSACTIONS");
             }
-            ownSaleRows = financialTransactionRepository.findByMotorcycleIdAndTransactionType(motorcycleId, TransactionType.SALE);
-        } else {
-            Long carId = sale.getCar().getId();
-            if (financialTransactionRepository.existsPostSaleActivityForCar(carId, since)) {
-                throw new BusinessException(
-                        "Cannot delete sale: financial transactions were recorded for this car after the sale",
-                        "HAS_FINANCIAL_TRANSACTIONS");
-            }
-            ownSaleRows = financialTransactionRepository.findByCarIdAndTransactionType(carId, TransactionType.SALE);
+        } else if (financialTransactionRepository.existsPostSaleActivityForCar(sale.getCar().getId(), since)) {
+            throw new BusinessException(
+                    "Cannot delete sale: financial transactions were recorded for this car after the sale",
+                    "HAS_FINANCIAL_TRANSACTIONS");
         }
+        List<FinancialTransaction> ownSaleRows = ledgerRowsOf(sale);
         if (!ownSaleRows.isEmpty()) {
             financialTransactionRepository.deleteAll(ownSaleRows);
         }
@@ -327,10 +367,15 @@ public class SaleServiceImpl implements SaleService {
             reservationRepository.save(reservation);
         });
 
-        // Decrement client purchase count
+        // Decrement client purchase count; lastPurchase falls back to the client's latest remaining sale
         Client client = sale.getClient();
+        boolean clientChanged = false;
         if (client.getTotalPurchases() > 0) {
             client.setTotalPurchases(client.getTotalPurchases() - 1);
+            clientChanged = true;
+        }
+        clientChanged |= applyLastPurchase(client, saleRepository.findLatestSaleDateForClient(client.getId(), id));
+        if (clientChanged) {
             clientRepository.save(client);
         }
 
@@ -339,6 +384,58 @@ public class SaleServiceImpl implements SaleService {
 
         saleRepository.delete(sale);
         log.info("Deleted sale ID: {}", id);
+    }
+
+    /**
+     * The sale's ledger rows: linked by {@code sale_id}. Rows written before the link existed (and not back-filled)
+     * are found as the vehicle's unlinked SALE rows.
+     */
+    private List<FinancialTransaction> ledgerRowsOf(Sale sale) {
+        List<FinancialTransaction> linked = financialTransactionRepository.findBySaleId(sale.getId());
+        if (!linked.isEmpty()) {
+            return linked;
+        }
+        List<FinancialTransaction> vehicleRows = sale.getMotorcycle() != null
+                ? financialTransactionRepository.findByMotorcycleIdAndTransactionType(sale.getMotorcycle().getId(), TransactionType.SALE)
+                : financialTransactionRepository.findByCarIdAndTransactionType(sale.getCar().getId(), TransactionType.SALE);
+        return vehicleRows.stream().filter(row -> row.getSale() == null).toList();
+    }
+
+    /** Copies the sale's price and date onto its SALE ledger row(s), linking legacy rows on the way. */
+    private void syncLedgerRows(Sale sale) {
+        for (FinancialTransaction row : ledgerRowsOf(sale)) {
+            if (row.getTransactionType() != TransactionType.SALE) {
+                continue;
+            }
+            row.setSale(sale);
+            row.setAmount(sale.getSalePrice());
+            row.setPaymentMethod(sale.getPaymentMethod());
+            if (sale.getSaleDate() != null) {
+                row.setTransactionDate(sale.getSaleDate());
+            }
+            financialTransactionRepository.save(row);
+        }
+    }
+
+    /** Recomputes {@code lastPurchase} from the client's sales (ignoring sale {@code excludedSaleId}). */
+    private void refreshLastPurchase(Client client, Long excludedSaleId) {
+        if (client == null) {
+            return;
+        }
+        LocalDateTime latest = saleRepository.findLatestSaleDateForClient(client.getId(),
+                excludedSaleId != null ? excludedSaleId : -1L);
+        if (applyLastPurchase(client, latest)) {
+            clientRepository.save(client);
+        }
+    }
+
+    private static boolean applyLastPurchase(Client client, LocalDateTime latestSaleDate) {
+        java.time.LocalDate value = latestSaleDate != null ? latestSaleDate.toLocalDate() : null;
+        if (java.util.Objects.equals(client.getLastPurchase(), value)) {
+            return false;
+        }
+        client.setLastPurchase(value);
+        return true;
     }
 
     @Override
@@ -414,7 +511,7 @@ public class SaleServiceImpl implements SaleService {
     // ---- data scope ----
 
     /** Sales follow the vehicle's location and the selling employee (ASSIGNMENT / DEPARTMENT). */
-    static Specification<Sale> scopeSpec(ScopeContext scope) {
+    public static Specification<Sale> scopeSpec(ScopeContext scope) {
         return ScopeSpecifications.<Sale>vehicleLocation(scope, "car", "motorcycle")
                 .and(ScopeSpecifications.owner(scope, "employee"));
     }

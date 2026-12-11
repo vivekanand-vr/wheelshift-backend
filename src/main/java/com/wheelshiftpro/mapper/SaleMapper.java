@@ -11,7 +11,7 @@ import java.util.List;
 /**
  * MapStruct mapper for Sale entity and DTOs.
  */
-@Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE, imports = { FileUrlBuilder.class })
+@Mapper(uses = FileIdMappings.class, componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE, imports = { FileUrlBuilder.class })
 public interface SaleMapper {
 
     @Mapping(target = "carId", source = "car.id")
@@ -45,6 +45,6 @@ public interface SaleMapper {
     @Mapping(target = "motorcycle", ignore = true)
     @Mapping(target = "client", ignore = true)
     @Mapping(target = "employee", ignore = true)
-    @Mapping(target = "saleDocumentIds", expression = "java(FileUrlBuilder.joinList(request.getSaleDocumentIds()))")
+    @Mapping(target = "saleDocumentIds", source = "saleDocumentIds", qualifiedByName = "joinFileIds")
     void updateEntityFromRequest(SaleRequest request, @MappingTarget Sale entity);
 }

@@ -16,6 +16,12 @@ import com.wheelshiftpro.repository.EmployeeRepository;
 import com.wheelshiftpro.repository.TaskRepository;
 import com.wheelshiftpro.security.EmployeeUserDetails;
 import com.wheelshiftpro.service.AuditService;
+import com.wheelshiftpro.enums.notifications.NotificationEventType;
+import com.wheelshiftpro.exception.ForbiddenException;
+import com.wheelshiftpro.security.Perm;
+import com.wheelshiftpro.service.notifications.NotificationEventHelper;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -30,11 +36,14 @@ import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.time.LocalDateTime;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
@@ -57,6 +66,9 @@ class TaskServiceImplTest {
     @Mock
     private DataScopeFilter dataScopeFilter;
 
+    @Mock
+    private NotificationEventHelper notificationEventHelper;
+
     @InjectMocks
     private TaskServiceImpl taskService;
 
@@ -73,6 +85,30 @@ class TaskServiceImplTest {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(principal, null, Collections.emptyList()));
         when(employeeRepository.getReferenceById(employeeId)).thenReturn(e);
+    }
+
+    /** Authenticates employee {@code employeeId} with the given permission codes (lenient: not every test reads them). */
+    private void authenticate(Long employeeId, String... permissions) {
+        Employee e = new Employee();
+        e.setId(employeeId);
+        EmployeeUserDetails principal = mock(EmployeeUserDetails.class);
+        lenient().when(principal.getId()).thenReturn(employeeId);
+        Set<GrantedAuthority> authorities = new HashSet<>();
+        for (String permission : permissions) {
+            authorities.add(new SimpleGrantedAuthority(permission));
+        }
+        lenient().doReturn(authorities).when(principal).getAuthorities();
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal, null, authorities));
+        lenient().when(employeeRepository.getReferenceById(employeeId)).thenReturn(e);
+    }
+
+    private static Employee employee(Long id, EmployeeStatus status) {
+        Employee e = new Employee();
+        e.setId(id);
+        e.setName("Employee " + id);
+        e.setStatus(status);
+        return e;
     }
 
     @Nested
@@ -246,17 +282,16 @@ class TaskServiceImplTest {
         }
 
         @Test
-        @DisplayName("should clear assignee when null in request")
-        void clearAssignee() {
+        @DisplayName("omitting assigneeId keeps the assignee")
+        void omittedAssignee_kept() {
             Long taskId = 1L;
             TaskRequest request = TaskRequest.builder()
-                    .title("Task")
-                    .assigneeId(null)
+                    .title("Renamed")
                     .build();
 
             Task task = new Task();
             task.setId(taskId);
-            Employee oldAssignee = new Employee();
+            Employee oldAssignee = employee(10L, EmployeeStatus.ACTIVE);
             task.setAssignee(oldAssignee);
 
             when(taskRepository.findById(taskId)).thenReturn(Optional.of(task));
@@ -265,7 +300,47 @@ class TaskServiceImplTest {
 
             taskService.updateTask(taskId, request);
 
-            assertThat(task.getAssignee()).isNull();
+            assertThat(task.getAssignee()).isSameAs(oldAssignee);
+            verifyNoInteractions(notificationEventHelper);
+        }
+
+        @Test
+        @DisplayName("a status in the body follows BL 13.2: a non-assignee non-manager gets 403")
+        void statusInBody_enforced() {
+            Task task = new Task();
+            task.setId(1L);
+            task.setStatus(TaskStatus.TODO);
+            task.setAssignee(employee(10L, EmployeeStatus.ACTIVE));
+            TaskRequest request = TaskRequest.builder().title("T").status(TaskStatus.DONE).build();
+            when(taskRepository.findById(1L)).thenReturn(Optional.of(task));
+            authenticate(20L, Perm.TASKS_WRITE);
+
+            assertThatThrownBy(() -> taskService.updateTask(1L, request))
+                    .isInstanceOf(ForbiddenException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "TASK_TRANSITION_NOT_ALLOWED");
+            assertThat(task.getStatus()).isEqualTo(TaskStatus.TODO);
+            verify(taskRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("a manager may change the status through the edit, which notifies the creator on DONE")
+        void statusInBody_managerAllowed() {
+            Task task = new Task();
+            task.setId(1L);
+            task.setTitle("T");
+            task.setStatus(TaskStatus.REVIEW);
+            task.setAssignee(employee(10L, EmployeeStatus.ACTIVE));
+            task.setCreatedBy(employee(30L, EmployeeStatus.ACTIVE));
+            TaskRequest request = TaskRequest.builder().title("T").status(TaskStatus.DONE).build();
+            when(taskRepository.findById(1L)).thenReturn(Optional.of(task));
+            when(taskRepository.save(task)).thenReturn(task);
+            authenticate(20L, Perm.TASKS_WRITE, Perm.TASKS_ASSIGN);
+
+            taskService.updateTask(1L, request);
+
+            assertThat(task.getStatus()).isEqualTo(TaskStatus.DONE);
+            verify(notificationEventHelper).notifyAfterCommit(eq(30L), eq(NotificationEventType.TASK_COMPLETED),
+                    eq("Task"), eq(1L), anyMap());
         }
 
         @Test
@@ -368,6 +443,7 @@ class TaskServiceImplTest {
             Task task = new Task();
             task.setId(taskId);
             task.setStatus(TaskStatus.TODO);
+            task.setAssignee(employee(50L, EmployeeStatus.ACTIVE));
 
             TaskResponse response = TaskResponse.builder()
                     .id(taskId)
@@ -378,7 +454,7 @@ class TaskServiceImplTest {
             when(taskRepository.save(task)).thenReturn(task);
             when(taskMapper.toResponse(task)).thenReturn(response);
 
-            setUpAuthenticatedEmployee(50L);
+            authenticate(50L, Perm.TASKS_WRITE);
 
             TaskResponse result = taskService.updateTaskStatus(taskId, TaskStatus.IN_PROGRESS);
 
@@ -399,6 +475,159 @@ class TaskServiceImplTest {
                     .hasMessageContaining("Task");
 
             verify(taskRepository, never()).save(any());
+        }
+    }
+
+    @Nested
+    @DisplayName("updateTaskStatus — BL 13.2 matrix")
+    class StatusMatrix {
+
+        private static final long ASSIGNEE = 10L;
+        private static final long CREATOR = 30L;
+        private static final long OTHER = 20L;
+
+        private Task task(TaskStatus status) {
+            Task task = new Task();
+            task.setId(1L);
+            task.setTitle("T");
+            task.setStatus(status);
+            task.setAssignee(employee(ASSIGNEE, EmployeeStatus.ACTIVE));
+            task.setCreatedBy(employee(CREATOR, EmployeeStatus.ACTIVE));
+            return task;
+        }
+
+        private void expectAllowed(TaskStatus from, TaskStatus to) {
+            Task task = task(from);
+            when(taskRepository.findById(1L)).thenReturn(Optional.of(task));
+            when(taskRepository.save(task)).thenReturn(task);
+            taskService.updateTaskStatus(1L, to);
+            assertThat(task.getStatus()).as(from + " -> " + to).isEqualTo(to);
+        }
+
+        private void expectDenied(TaskStatus from, TaskStatus to) {
+            Task task = task(from);
+            when(taskRepository.findById(1L)).thenReturn(Optional.of(task));
+            assertThatThrownBy(() -> taskService.updateTaskStatus(1L, to))
+                    .as(from + " -> " + to)
+                    .isInstanceOf(ForbiddenException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "TASK_TRANSITION_NOT_ALLOWED");
+            assertThat(task.getStatus()).isEqualTo(from);
+        }
+
+        @Test
+        @DisplayName("the assignee may only move TODO → IN_PROGRESS → REVIEW")
+        void assignee() {
+            authenticate(ASSIGNEE, Perm.TASKS_WRITE);
+            for (TaskStatus from : TaskStatus.values()) {
+                for (TaskStatus to : TaskStatus.values()) {
+                    if (from == to) {
+                        continue;
+                    }
+                    boolean allowed = (from == TaskStatus.TODO && to == TaskStatus.IN_PROGRESS)
+                            || (from == TaskStatus.IN_PROGRESS && to == TaskStatus.REVIEW);
+                    if (allowed) {
+                        expectAllowed(from, to);
+                    } else {
+                        expectDenied(from, to);
+                    }
+                }
+            }
+        }
+
+        @Test
+        @DisplayName("a manager (tasks:assign) may make any change")
+        void manager() {
+            authenticate(OTHER, Perm.TASKS_WRITE, Perm.TASKS_ASSIGN);
+            for (TaskStatus from : TaskStatus.values()) {
+                for (TaskStatus to : TaskStatus.values()) {
+                    if (from != to) {
+                        expectAllowed(from, to);
+                    }
+                }
+            }
+        }
+
+        @Test
+        @DisplayName("anyone else gets 403 for every change")
+        void other() {
+            authenticate(OTHER, Perm.TASKS_WRITE);
+            for (TaskStatus from : TaskStatus.values()) {
+                for (TaskStatus to : TaskStatus.values()) {
+                    if (from != to) {
+                        expectDenied(from, to);
+                    }
+                }
+            }
+        }
+
+        @Test
+        @DisplayName("REVIEW notifies the creator (not the acting assignee); DONE notifies the creator")
+        void notifications() {
+            authenticate(ASSIGNEE, Perm.TASKS_WRITE);
+            expectAllowed(TaskStatus.IN_PROGRESS, TaskStatus.REVIEW);
+            verify(notificationEventHelper).notifyAfterCommit(eq(CREATOR), eq(NotificationEventType.TASK_IN_REVIEW),
+                    eq("Task"), eq(1L), anyMap());
+            verify(notificationEventHelper, never()).notifyAfterCommit(eq(ASSIGNEE), any(), any(), any(), any());
+
+            authenticate(OTHER, Perm.TASKS_WRITE, Perm.TASKS_ASSIGN);
+            expectAllowed(TaskStatus.REVIEW, TaskStatus.DONE);
+            verify(notificationEventHelper).notifyAfterCommit(eq(CREATOR), eq(NotificationEventType.TASK_COMPLETED),
+                    eq("Task"), eq(1L), anyMap());
+        }
+    }
+
+    @Nested
+    @DisplayName("assignTask / unassignTask")
+    class Assign {
+
+        @Test
+        @DisplayName("assigning to an inactive employee is refused with 409")
+        void inactiveEmployee_refused() {
+            Task task = new Task();
+            task.setId(1L);
+            when(taskRepository.findById(1L)).thenReturn(Optional.of(task));
+            when(employeeRepository.findById(10L)).thenReturn(Optional.of(employee(10L, EmployeeStatus.INACTIVE)));
+
+            assertThatThrownBy(() -> taskService.assignTask(1L, 10L))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "ASSIGNEE_NOT_ACTIVE");
+            verify(taskRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("assigning is audited and notifies the new assignee")
+        void assign_auditedAndNotified() {
+            Task task = new Task();
+            task.setId(1L);
+            task.setTitle("T");
+            task.setStatus(TaskStatus.TODO);
+            when(taskRepository.findById(1L)).thenReturn(Optional.of(task));
+            when(employeeRepository.findById(10L)).thenReturn(Optional.of(employee(10L, EmployeeStatus.ACTIVE)));
+            when(taskRepository.save(task)).thenReturn(task);
+            authenticate(20L, Perm.TASKS_ASSIGN);
+
+            taskService.assignTask(1L, 10L);
+
+            assertThat(task.getAssignee().getId()).isEqualTo(10L);
+            verify(auditService).log(eq(AuditCategory.TASK), eq(1L), eq("ASSIGN"), eq(AuditLevel.REGULAR), any(), any());
+            verify(notificationEventHelper).notifyAfterCommit(eq(10L), eq(NotificationEventType.TASK_ASSIGNED),
+                    eq("Task"), eq(1L), anyMap());
+        }
+
+        @Test
+        @DisplayName("unassign clears the assignee and is audited")
+        void unassign() {
+            Task task = new Task();
+            task.setId(1L);
+            task.setAssignee(employee(10L, EmployeeStatus.ACTIVE));
+            when(taskRepository.findById(1L)).thenReturn(Optional.of(task));
+            when(taskRepository.save(task)).thenReturn(task);
+            authenticate(20L, Perm.TASKS_ASSIGN);
+
+            taskService.unassignTask(1L);
+
+            assertThat(task.getAssignee()).isNull();
+            verify(auditService).log(eq(AuditCategory.TASK), eq(1L), eq("UNASSIGN"), eq(AuditLevel.REGULAR), any(), any());
         }
     }
 }

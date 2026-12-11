@@ -76,8 +76,18 @@ class SaleServiceImplTest {
     @Mock
     private com.wheelshiftpro.service.rbac.DataScopeFilter dataScopeFilter;
 
+    @Mock
+    private com.wheelshiftpro.service.notifications.NotificationEventHelper notificationEventHelper;
+
     @InjectMocks
     private SaleServiceImpl saleService;
+
+    /** The atomic slot updates succeed unless a test says otherwise (the in-memory capacity check still applies). */
+    @org.junit.jupiter.api.BeforeEach
+    void atomicSlotUpdatesSucceed() {
+        org.mockito.Mockito.lenient().when(storageLocationRepository.occupyCarSlot(org.mockito.ArgumentMatchers.any())).thenReturn(1);
+        org.mockito.Mockito.lenient().when(storageLocationRepository.occupyMotorcycleSlot(org.mockito.ArgumentMatchers.any())).thenReturn(1);
+    }
 
     private Car car;
     private Client client;
@@ -144,7 +154,6 @@ class SaleServiceImplTest {
             when(employeeRepository.findById(1L)).thenReturn(Optional.of(employee));
             when(saleMapper.toEntity(request)).thenReturn(sale);
             when(carRepository.save(car)).thenReturn(car);
-            when(storageLocationRepository.save(location)).thenReturn(location);
             when(reservationRepository.findByCarIdAndStatusIn(eq(1L), anyCollection())).thenReturn(List.of());
             when(saleRepository.save(any(Sale.class))).thenReturn(sale);
             when(financialTransactionRepository.save(any(FinancialTransaction.class))).thenReturn(new FinancialTransaction());
@@ -155,9 +164,9 @@ class SaleServiceImplTest {
             assertThat(result).isNotNull();
             verify(carRepository).save(car);
             assertThat(car.getStatus()).isEqualTo(CarStatus.SOLD);
-            verify(storageLocationRepository).save(location);
+            verify(storageLocationRepository).releaseCarSlot(any());
             assertThat(location.getCurrentCarCount()).isEqualTo(4);
-            verify(clientService).incrementPurchaseCount(1L);
+            verify(clientService).incrementPurchaseCount(eq(1L), any(java.time.LocalDate.class));
             verify(financialTransactionRepository).save(any(FinancialTransaction.class));
             verify(auditService).log(eq(AuditCategory.SALE), eq(1L), eq("CREATE"), eq(AuditLevel.CRITICAL),
                     any(Employee.class), anyString());
@@ -256,7 +265,6 @@ class SaleServiceImplTest {
             when(employeeRepository.findById(1L)).thenReturn(Optional.of(employee));
             when(saleMapper.toEntity(request)).thenReturn(sale);
             when(carRepository.save(car)).thenReturn(car);
-            when(storageLocationRepository.save(location)).thenReturn(location);
             when(reservationRepository.findByCarIdAndStatusIn(eq(1L), anyCollection())).thenReturn(List.of());
             when(saleRepository.save(any(Sale.class))).thenAnswer(invocation -> invocation.getArgument(0));
             when(financialTransactionRepository.save(any(FinancialTransaction.class))).thenReturn(new FinancialTransaction());
@@ -284,7 +292,6 @@ class SaleServiceImplTest {
             when(employeeRepository.findById(1L)).thenReturn(Optional.of(employee));
             when(saleMapper.toEntity(request)).thenReturn(sale);
             when(carRepository.save(car)).thenReturn(car);
-            when(storageLocationRepository.save(location)).thenReturn(location);
             when(reservationRepository.findByCarIdAndStatusIn(eq(1L), anyCollection())).thenReturn(List.of(reservation));
             when(reservationRepository.save(reservation)).thenReturn(reservation);
             when(saleRepository.save(any(Sale.class))).thenReturn(sale);
@@ -306,7 +313,6 @@ class SaleServiceImplTest {
             when(employeeRepository.findById(1L)).thenReturn(Optional.of(employee));
             when(saleMapper.toEntity(request)).thenReturn(sale);
             when(carRepository.save(car)).thenReturn(car);
-            when(storageLocationRepository.save(location)).thenReturn(location);
             when(reservationRepository.findByCarIdAndStatusIn(eq(1L), anyCollection())).thenReturn(List.of());
             when(saleRepository.save(any(Sale.class))).thenReturn(sale);
             when(financialTransactionRepository.save(any(FinancialTransaction.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -339,7 +345,71 @@ class SaleServiceImplTest {
 
             saleService.createSale(request);
 
-            verify(storageLocationRepository, never()).save(any());
+            verify(storageLocationRepository, never()).releaseCarSlot(any());
+        }
+    }
+
+    @Nested
+    @DisplayName("createSale - issue 015")
+    class CreateSaleRules {
+
+        @Test
+        @DisplayName("an inactive employee cannot be credited with a sale (409 EMPLOYEE_NOT_ACTIVE)")
+        void inactiveEmployee_throws() {
+            employee.setStatus(com.wheelshiftpro.enums.EmployeeStatus.INACTIVE);
+            when(carRepository.findById(1L)).thenReturn(Optional.of(car));
+            when(clientRepository.findById(1L)).thenReturn(Optional.of(client));
+            when(employeeRepository.findById(1L)).thenReturn(Optional.of(employee));
+
+            assertThatThrownBy(() -> saleService.createSale(request))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "EMPLOYEE_NOT_ACTIVE");
+            verify(saleRepository, never()).save(any());
+            assertThat(car.getStatus()).isEqualTo(CarStatus.AVAILABLE);
+        }
+
+        @Test
+        @DisplayName("the SALE ledger row is linked to the sale; lastPurchase follows the sale date")
+        void ledgerRowLinked() {
+            setUpAuthenticatedEmployee(1L);
+            LocalDateTime saleDate = LocalDateTime.now().minusDays(3);
+            request.setSaleDate(saleDate);
+            sale.setPaymentMethod(com.wheelshiftpro.enums.PaymentMethod.LOAN);
+            when(carRepository.findById(1L)).thenReturn(Optional.of(car));
+            when(clientRepository.findById(1L)).thenReturn(Optional.of(client));
+            when(employeeRepository.findById(1L)).thenReturn(Optional.of(employee));
+            when(saleMapper.toEntity(request)).thenReturn(sale);
+            when(saleRepository.save(sale)).thenReturn(sale);
+
+            saleService.createSale(request);
+
+            ArgumentCaptor<FinancialTransaction> captor = ArgumentCaptor.forClass(FinancialTransaction.class);
+            verify(financialTransactionRepository).save(captor.capture());
+            assertThat(captor.getValue().getSale()).isSameAs(sale);
+            assertThat(captor.getValue().getPaymentMethod()).isEqualTo(sale.getPaymentMethod());
+            assertThat(captor.getValue().getTransactionDate()).isEqualTo(saleDate);
+            verify(clientService).incrementPurchaseCount(1L, saleDate.toLocalDate());
+        }
+
+        @Test
+        @DisplayName("SALE_COMPLETED goes to active finance employees and the seller (issue 027)")
+        void saleCompletedNotified() {
+            setUpAuthenticatedEmployee(99L);
+            Employee finance = new Employee();
+            finance.setId(30L);
+            when(employeeRepository.findByRoles_NameAndStatus(com.wheelshiftpro.enums.rbac.RoleType.FINANCE,
+                    com.wheelshiftpro.enums.EmployeeStatus.ACTIVE)).thenReturn(List.of(finance));
+            when(carRepository.findById(1L)).thenReturn(Optional.of(car));
+            when(clientRepository.findById(1L)).thenReturn(Optional.of(client));
+            when(employeeRepository.findById(1L)).thenReturn(Optional.of(employee));
+            when(saleMapper.toEntity(request)).thenReturn(sale);
+            when(saleRepository.save(sale)).thenReturn(sale);
+
+            saleService.createSale(request);
+
+            verify(notificationEventHelper).notifyAfterCommit(eq(List.of(30L, 1L)),
+                    eq(com.wheelshiftpro.enums.notifications.NotificationEventType.SALE_COMPLETED),
+                    eq("Sale"), eq(1L), anyMap());
         }
     }
 
@@ -366,18 +436,62 @@ class SaleServiceImplTest {
         }
 
         @Test
-        @DisplayName("should recalculate commission when price changes")
-        void priceChanged_commissionRecalculated() {
+        @DisplayName("changing only the commission rate recalculates totalCommission")
+        void rateOnly_commissionRecalculated() {
             setUpAuthenticatedEmployee(1L);
-            request.setCarId(1L);
-            request.setSalePrice(new BigDecimal("30000.00"));
+            sale.setSalePrice(new BigDecimal("100000"));
+            sale.setCommissionRate(new BigDecimal("5"));
+            sale.calculateCommission();
+            SaleRequest rateOnly = SaleRequest.builder().commissionRate(new BigDecimal("10")).build();
             when(saleRepository.findById(1L)).thenReturn(Optional.of(sale));
-            when(saleRepository.save(sale)).thenAnswer(invocation -> invocation.getArgument(0));
-            when(saleMapper.toResponse(any())).thenReturn(new SaleResponse());
+            doAnswer(inv -> {
+                sale.setCommissionRate(new BigDecimal("10"));
+                return null;
+            }).when(saleMapper).updateEntityFromRequest(rateOnly, sale);
+            when(saleRepository.save(sale)).thenReturn(sale);
 
-            saleService.updateSale(1L, request);
+            saleService.updateSale(1L, rateOnly);
 
-            verify(saleRepository).save(sale);
+            assertThat(sale.getTotalCommission()).isEqualByComparingTo("10000");
+        }
+
+        @Test
+        @DisplayName("a price or date change updates the linked SALE ledger row")
+        void priceChange_syncsLedgerRow() {
+            setUpAuthenticatedEmployee(1L);
+            sale.setSalePrice(new BigDecimal("100000"));
+            LocalDateTime newDate = LocalDateTime.now().minusDays(2);
+            FinancialTransaction row = FinancialTransaction.builder().sale(sale).transactionType(TransactionType.SALE)
+                    .amount(new BigDecimal("100000")).transactionDate(LocalDateTime.now().minusDays(5)).build();
+            SaleRequest edit = SaleRequest.builder().salePrice(new BigDecimal("90000")).saleDate(newDate).build();
+            when(saleRepository.findById(1L)).thenReturn(Optional.of(sale));
+            doAnswer(inv -> {
+                sale.setSalePrice(new BigDecimal("90000"));
+                sale.setSaleDate(newDate);
+                return null;
+            }).when(saleMapper).updateEntityFromRequest(edit, sale);
+            when(saleRepository.save(sale)).thenReturn(sale);
+            when(financialTransactionRepository.findBySaleId(1L)).thenReturn(List.of(row));
+            when(saleRepository.findLatestSaleDateForClient(eq(1L), anyLong())).thenReturn(newDate);
+
+            saleService.updateSale(1L, edit);
+
+            assertThat(row.getAmount()).isEqualByComparingTo("90000");
+            assertThat(row.getTransactionDate()).isEqualTo(newDate);
+            verify(financialTransactionRepository).save(row);
+            assertThat(client.getLastPurchase()).isEqualTo(newDate.toLocalDate());
+        }
+
+        @Test
+        @DisplayName("a future sale date is refused on update (409 INVALID_SALE_DATE)")
+        void futureDate_throws() {
+            when(saleRepository.findById(1L)).thenReturn(Optional.of(sale));
+            SaleRequest edit = SaleRequest.builder().saleDate(LocalDateTime.now().plusDays(1)).build();
+
+            assertThatThrownBy(() -> saleService.updateSale(1L, edit))
+                    .isInstanceOf(BusinessException.class)
+                    .hasFieldOrPropertyWithValue("errorCode", "INVALID_SALE_DATE");
+            verify(saleRepository, never()).save(any());
         }
 
         @Test
@@ -441,7 +555,7 @@ class SaleServiceImplTest {
 
             assertThat(location.getCurrentCarCount()).isEqualTo(5);
             assertThat(car.getStatus()).isEqualTo(CarStatus.AVAILABLE);
-            verify(storageLocationRepository).save(location);
+            verify(storageLocationRepository).occupyCarSlot(any());
         }
 
         @Test
@@ -481,6 +595,28 @@ class SaleServiceImplTest {
             verify(financialTransactionRepository).deleteAll(List.of(own));
             assertThat(consumed.getStatus()).isEqualTo(ReservationStatus.CANCELLED); // car can be reserved again
             verify(saleRepository).delete(sale);
+        }
+
+        @Test
+        @DisplayName("deletes the rows linked by sale_id and recomputes lastPurchase from the remaining sales")
+        void deletesLinkedRowAndRecomputesLastPurchase() {
+            setUpAuthenticatedEmployee(1L);
+            client.setTotalPurchases(2);
+            client.setLastPurchase(java.time.LocalDate.now());
+            LocalDateTime earlier = LocalDateTime.now().minusMonths(2);
+            FinancialTransaction linked = FinancialTransaction.builder().sale(sale).transactionType(TransactionType.SALE).build();
+            when(saleRepository.findById(1L)).thenReturn(Optional.of(sale));
+            when(financialTransactionRepository.existsPostSaleActivityForCar(eq(1L), any())).thenReturn(false);
+            when(financialTransactionRepository.findBySaleId(1L)).thenReturn(List.of(linked));
+            when(saleRepository.findLatestSaleDateForClient(1L, 1L)).thenReturn(earlier);
+
+            saleService.deleteSale(1L);
+
+            verify(financialTransactionRepository).deleteAll(List.of(linked));
+            verify(financialTransactionRepository, never()).findByCarIdAndTransactionType(any(), any());
+            assertThat(client.getTotalPurchases()).isEqualTo(1);
+            assertThat(client.getLastPurchase()).isEqualTo(earlier.toLocalDate());
+            verify(clientRepository).save(client);
         }
 
         @Test

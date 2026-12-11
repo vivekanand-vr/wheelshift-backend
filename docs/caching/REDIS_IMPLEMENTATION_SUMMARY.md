@@ -2,7 +2,7 @@
 
 **Project:** WheelShift Pro  
 **Date:** January 2026 (updated December 2026)  
-**Status:** ✅ Infrastructure complete · ⚠️ Only dashboards are cached · ✅ Dashboards evicted after writes (aspect) · ⏳ Other regions not wired
+**Status:** ✅ Infrastructure complete · ✅ Dashboards, model catalogues and RBAC reference data cached · ✅ Dashboards evicted after writes (aspect), catalogues on model writes
 
 ---
 
@@ -10,11 +10,11 @@
 
 | Item | Status |
 |------|--------|
-| `RedisConfig` cache manager, 26 regions with TTLs | ✅ Implemented |
+| `RedisConfig` cache manager, 9 regions with TTLs (unused regions removed, issue 031) | ✅ Implemented |
 | `@Cacheable` on the 5 role dashboards (`DashboardServiceImpl`) | ✅ Implemented |
-| `@Cacheable`/`@CacheEvict`/`@CachePut`/`@Caching` on any other service | ⏳ Not yet wired (regions configured, unused) |
+| `@Cacheable` + `@CacheEvict` on `CarModelServiceImpl` / `MotorcycleModelServiceImpl` (`carModels`, `motorcycleModels`, 1 h); `@Cacheable` on `RoleServiceImpl` / `PermissionServiceImpl` (`roles`, `permissions`, 2 h, deploy-time data) | ✅ Implemented — `CatalogueCachingTest`, `RedisCacheSerializationTest` |
 | Dashboard invalidation on writes (`DashboardCacheEvictionAspect` → `invalidateDashboards()`) | ✅ Implemented — after any successful `create*`/`update*`/`delete*`/`move*`/`assign*`/`cancel*`/`convert*`/`expire*`/`mark*`/`increment*`/`add*`/`remove*` service method (business, notification and `service.impl.rbac` services, so scope/role/ACL changes also clear dashboards), post-commit; 5-min TTL is only the fallback |
-| Other `CacheInvalidationService` helpers called from write paths | ⏳ Not wired — only `RoleServiceImpl` calls `evictCache("employeePermissions", id)` |
+| Other `CacheInvalidationService` helpers | Unused — they name regions that were removed |
 | `GET /dashboard/me` served from cache | ✅ Yes — it calls the cached methods through the Spring proxy (`@Lazy` self), sharing the role endpoints' cache |
 | SSE tickets in Redis (`sse:ticket:*`, 60 s, GETDEL) | ✅ Implemented |
 | Redis Pub/Sub fan-out for SSE (`notification:*:*`) | ✅ Implemented |
@@ -33,21 +33,17 @@
 
 **Features:**
 - ✅ Spring Cache integration with `@EnableCaching`
-- ✅ Custom cache manager with 26 named cache regions (default TTL 30 min for any other name)
+- ✅ Custom cache manager with 9 named cache regions (default TTL 30 min for any other name)
 - ✅ Configurable TTL per cache region (5 min - 2 hours)
 - ✅ JSON serialization with Jackson (supports Java 8 time types)
 - ✅ RedisTemplate for manual cache operations
 - ✅ `StringRedisTemplate` + `RedisMessageListenerContainer` (pattern `notification:*:*`) for notification Pub/Sub
 - ✅ Null value handling (disabled)
 
-**Cache Regions Configured** (only the dashboard regions are populated today; the rest are ⏳ configured but unused):
-- **Dashboards:** 5 cache regions (5 min TTL each)
-- **Inventory:** Cars, car details, car models, car statistics
-- **Business:** Clients, employees, sales, transactions
-- **Operations:** Inquiries, reservations, tasks, events
-- **RBAC:** Roles, permissions (2 hour TTL)
-- **Notifications:** Notifications and templates
-- **Storage / inspections:** Storage locations, location capacity, inspections
+**Cache Regions Configured** (all populated; details in [`REDIS_CACHING_GUIDE.md`](./REDIS_CACHING_GUIDE.md#cache-regions--ttl)):
+- **Dashboards:** 5 cache regions (5 min TTL each), keyed by employee
+- **Catalogues:** `carModels`, `motorcycleModels` (1 hour TTL), evicted on model writes
+- **RBAC:** `roles`, `permissions` (2 hour TTL), reference data that changes only with a deploy
 
 ### 2. Dashboard Caching Implementation
 
@@ -89,7 +85,7 @@ public StoreManagerDashboardResponse getStoreManagerDashboard(Long employeeId) {
 - ✅ Async invalidation support
 - ✅ Cascade invalidation (e.g., car update → invalidate dashboards)
 - ✅ Comprehensive logging
-- ⏳ **Only `invalidateDashboards()` is wired** (called by `DashboardCacheEvictionAspect` after writes); the other helpers are not called from write paths. The only other production caller is `RoleServiceImpl` (`evictCache("employeePermissions", employeeId)` when a role's permissions change); that region is not populated by any `@Cacheable`, so the call is currently a no-op.
+- ✅ **`invalidateDashboards()` is wired** (called by `DashboardCacheEvictionAspect` after writes); the catalogue services evict with `@CacheEvict`. The resource-level helpers name regions that were removed and are unused.
 
 **Key Methods:**
 ```java
@@ -237,7 +233,7 @@ public class CarServiceImpl implements CarService {
 
 ### Expected Improvements
 
-> Estimates, not measurements. Only the dashboard row applies today; the others assume the ⏳ regions get wired.
+> Estimates, not measurements. Only the dashboard row applies today; the per-resource regions in the other rows were removed (issue 031).
 
 | Operation | Before Caching | After Caching | Improvement |
 |-----------|----------------|---------------|-------------|
@@ -474,7 +470,7 @@ redis:
 
 ---
 
-**Implementation Complete:** ✅ (infrastructure + dashboards; other regions ⏳)  
+**Implementation Complete:** ✅ (infrastructure, dashboards, model catalogues, RBAC reference data)
 **Documentation Complete:** ✅  
 **Ready for Testing:** ✅  
 **Ready for Production:** 🚧 (Pending testing and monitoring setup)

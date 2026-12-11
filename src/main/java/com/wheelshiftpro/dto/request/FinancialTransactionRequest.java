@@ -40,6 +40,9 @@ public class FinancialTransactionRequest {
 
     private String description;
 
+    /** Optional: how the money moved (CASH, LOAN, CHEQUE, ONLINE). */
+    private com.wheelshiftpro.enums.PaymentMethod paymentMethod;
+
     @Size(max = 128, message = "Vendor name must not exceed 128 characters")
     private String vendorName;
 

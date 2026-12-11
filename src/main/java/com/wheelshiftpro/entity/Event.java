@@ -61,6 +61,14 @@ public class Event extends BaseEntity {
     @Column(name = "end_time")
     private LocalDateTime endTime;
 
+    /** When the 24 h reminder went out (NULL = not yet); reset when the event is rescheduled. */
+    @Column(name = "reminder_24h_sent_at")
+    private LocalDateTime reminder24hSentAt;
+
+    /** When the 1 h reminder went out (NULL = not yet); reset when the event is rescheduled. */
+    @Column(name = "reminder_1h_sent_at")
+    private LocalDateTime reminder1hSentAt;
+
     @Column(name = "attachment_file_ids", columnDefinition = "TEXT")
     private String attachmentFileIds;
 

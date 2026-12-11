@@ -303,6 +303,7 @@ class DataScopeReadPathsTest {
     class FinanceRecentTransactions {
 
         @Mock FinancialTransactionRepository financialTransactionRepository;
+        @Mock com.wheelshiftpro.service.dashboard.DashboardQueries queries;
         @Mock DataScopeFilter dataScopeFilter;
         @InjectMocks DashboardServiceImpl service;
 
@@ -315,8 +316,8 @@ class DataScopeReadPathsTest {
                     .transactionType(com.wheelshiftpro.enums.TransactionType.SALE)
                     .amount(BigDecimal.TEN).transactionDate(LocalDateTime.of(2026, 3, 1, 10, 0)).build();
             tx.setId(1L);
-            // the month's completed count reads all transactions and filters them in memory
-            when(financialTransactionRepository.findAll()).thenReturn(List.of());
+            // the month's completed count is a scoped COUNT query (issue 032)
+            when(queries.transactionsSince(any(), any())).thenReturn(0L);
             when(financialTransactionRepository.findAll(any(Specification.class), any(Pageable.class)))
                     .thenReturn(new PageImpl<>(List.of(tx)));
 

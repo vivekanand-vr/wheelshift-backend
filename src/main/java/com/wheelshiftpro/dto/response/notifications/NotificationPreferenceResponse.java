@@ -29,6 +29,8 @@ public class NotificationPreferenceResponse {
     private NotificationFrequency frequency;
     private LocalTime quietHoursStart;
     private LocalTime quietHoursEnd;
+    /** IANA time zone of the quiet hours; null = the company default. */
+    private String timeZone;
     private NotificationSeverity severityThreshold;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

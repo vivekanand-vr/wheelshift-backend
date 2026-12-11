@@ -36,7 +36,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
-import java.util.Collections;
 import java.util.List;
 
 @Service
@@ -51,6 +50,8 @@ public class CarInspectionServiceImpl implements CarInspectionService {
     private final EmployeeRepository employeeRepository;
     private final AuditService auditService;
     private final DataScopeFilter dataScopeFilter;
+    private final com.wheelshiftpro.mapper.CarMapper carMapper;
+    private final com.wheelshiftpro.service.notifications.NotificationEventHelper notificationEventHelper;
 
     @Override
     public CarInspectionResponse createInspection(CarInspectionRequest request) {
@@ -67,11 +68,20 @@ public class CarInspectionServiceImpl implements CarInspectionService {
 
         CarInspection inspection = carInspectionMapper.toEntity(request);
         inspection.setCar(carRepository.getReferenceById(request.getCarId()));
+        // The recording employee is the inspector; the free-text name defaults to theirs
+        Employee inspector = currentEmployeeEntity();
+        inspection.setInspector(inspector);
+        if ((inspection.getInspectorName() == null || inspection.getInspectorName().isBlank()) && inspector != null) {
+            inspection.setInspectorName(inspector.getName());
+        }
         CarInspection saved = carInspectionRepository.save(inspection);
 
         auditService.log(AuditCategory.INSPECTION, saved.getId(), "CREATE",
                 AuditLevel.REGULAR, resolveCurrentEmployee(),
                 "Car ID: " + request.getCarId() + ", Date: " + saved.getInspectionDate());
+        if (Boolean.FALSE.equals(saved.getInspectionPass())) {
+            notifyFailed(saved.getId(), "Car", request.getCarId());
+        }
         log.info("Created inspection with ID: {}", saved.getId());
         return carInspectionMapper.toResponse(saved);
     }
@@ -88,8 +98,12 @@ public class CarInspectionServiceImpl implements CarInspectionService {
             throw new BusinessException("Inspection date cannot be in the future", "FUTURE_INSPECTION_DATE");
         }
 
+        boolean wasFailed = Boolean.FALSE.equals(inspection.getInspectionPass());
         carInspectionMapper.updateEntityFromRequest(request, inspection);
         CarInspection updated = carInspectionRepository.save(inspection);
+        if (!wasFailed && Boolean.FALSE.equals(updated.getInspectionPass())) {
+            notifyFailed(updated.getId(), "Car", updated.getCar() != null ? updated.getCar().getId() : null);
+        }
 
         auditService.log(AuditCategory.INSPECTION, id, "UPDATE",
                 AuditLevel.REGULAR, resolveCurrentEmployee(), "Car inspection updated");
@@ -179,9 +193,9 @@ public class CarInspectionServiceImpl implements CarInspectionService {
         }
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("inspectionDate").descending());
-        // Note: CarInspection entity uses inspectorName field, not employee relationship
-        // This method returns empty results as there's no employee relationship
-        Page<CarInspection> inspectionsPage = Page.empty(pageable);
+        Specification<CarInspection> byInspector = (r, q, cb) -> cb.equal(r.get("inspector").get("id"), employeeId);
+        Page<CarInspection> inspectionsPage = page(byInspector, pageable,
+                () -> carInspectionRepository.findAll(byInspector, pageable));
 
         return buildPageResponse(inspectionsPage);
     }
@@ -206,16 +220,62 @@ public class CarInspectionServiceImpl implements CarInspectionService {
     public PageResponse<CarResponse> getCarsRequiringInspection(int daysSinceLastInspection, int page, int size) {
         log.debug("Fetching cars requiring inspection (last inspection > {} days ago)", daysSinceLastInspection);
 
-        // Return empty page response for now - implementation requires complex query
+        if (daysSinceLastInspection < 0) {
+            throw new BusinessException("daysSinceLastInspection must not be negative", "INVALID_DAYS");
+        }
+        Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").ascending());
+        Specification<Car> spec = requiringInspection(LocalDate.now().minusDays(daysSinceLastInspection));
+        Specification<Car> scoped = dataScopeFilter.restriction()
+                .map(scope -> spec.and(ScopeSpecifications.<Car>vehicles(scope)))
+                .orElse(spec);
+        Page<Car> cars = carRepository.findAll(scoped, pageable);
+
         return PageResponse.<CarResponse>builder()
-                .content(Collections.emptyList())
-                .pageNumber(page)
-                .pageSize(size)
-                .totalElements(0L)
-                .totalPages(0)
-                .last(true)
-                .first(true)
+                .content(carMapper.toResponseList(cars.getContent()))
+                .pageNumber(cars.getNumber())
+                .pageSize(cars.getSize())
+                .totalElements(cars.getTotalElements())
+                .totalPages(cars.getTotalPages())
+                .last(cars.isLast())
+                .first(cars.isFirst())
                 .build();
+    }
+
+    /**
+     * Cars in stock (not SOLD) with no inspection on or after {@code cutoff}: never inspected, or last inspected
+     * before it. Oldest stock first.
+     */
+    static Specification<Car> requiringInspection(LocalDate cutoff) {
+        return (root, query, cb) -> {
+            var recent = query.subquery(Long.class);
+            var inspection = recent.from(CarInspection.class);
+            recent.select(inspection.<Long>get("id")).where(
+                    cb.equal(inspection.get("car"), root),
+                    cb.greaterThanOrEqualTo(inspection.get("inspectionDate"), cutoff));
+            return cb.and(cb.notEqual(root.get("status"), com.wheelshiftpro.enums.CarStatus.SOLD),
+                    cb.not(cb.exists(recent)));
+        };
+    }
+
+    /** BL 4.x: {@code INSPECTION_FAILED} to the active store managers, after commit. */
+    private void notifyFailed(Long inspectionId, String vehicleType, Long vehicleId) {
+        java.util.Map<String, Object> data = new java.util.HashMap<>();
+        data.put("inspectionId", inspectionId);
+        data.put("vehicleType", vehicleType);
+        data.put("vehicleId", vehicleId);
+        notificationEventHelper.notifyAfterCommit(
+                com.wheelshiftpro.service.notifications.ActiveRecipients.idsWithRoles(employeeRepository,
+                        com.wheelshiftpro.enums.rbac.RoleType.STORE_MANAGER),
+                com.wheelshiftpro.enums.notifications.NotificationEventType.INSPECTION_FAILED,
+                "CarInspection", inspectionId, data);
+    }
+
+    private Employee currentEmployeeEntity() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof EmployeeUserDetails u) {
+            return employeeRepository.findById(u.getId()).orElse(null);
+        }
+        return null;
     }
 
     private Employee resolveCurrentEmployee() {
@@ -242,7 +302,7 @@ public class CarInspectionServiceImpl implements CarInspectionService {
     // ---- data scope ----
 
     /** Inspections follow the inspected vehicle's storage location. */
-    static Specification<CarInspection> scopeSpec(ScopeContext scope) {
+    public static Specification<CarInspection> scopeSpec(ScopeContext scope) {
         return ScopeSpecifications.vehicleLocation(scope, "car", null);
     }
 
@@ -260,11 +320,5 @@ public class CarInspectionServiceImpl implements CarInspectionService {
         return dataScopeFilter.restriction()
                 .map(scope -> carInspectionRepository.findAll(criteria.and(scopeSpec(scope)), pageable))
                 .orElseGet(unrestricted);
-    }
-
-    private List<CarInspection> inScope(List<CarInspection> inspections) {
-        return dataScopeFilter.restriction()
-                .map(scope -> inspections.stream().filter(i -> scope.allowsVehicle(i.getCar(), null)).toList())
-                .orElse(inspections);
     }
 }

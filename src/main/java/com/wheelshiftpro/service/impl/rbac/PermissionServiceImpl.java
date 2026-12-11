@@ -16,6 +16,7 @@ import com.wheelshiftpro.security.RolePermissions;
 import com.wheelshiftpro.service.rbac.PermissionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -46,6 +47,7 @@ public class PermissionServiceImpl implements PermissionService {
     private final EmployeeRepository employeeRepository;
     private final EmployeePermissionRepository employeePermissionRepository;
 
+    @Cacheable(cacheNames = "permissions", key = "'all'")
     @Override
     public List<PermissionResponse> getAllPermissions() {
         return describe(EnumSet.allOf(PermissionCode.class));
@@ -67,6 +69,7 @@ public class PermissionServiceImpl implements PermissionService {
         return describe(List.of(code)).get(0);
     }
 
+    @Cacheable(cacheNames = "permissions", key = "'role:' + #a0")
     @Override
     public List<PermissionResponse> getPermissionsByRoleId(Long roleId) {
         Role role = roleRepository.findById(roleId)
@@ -103,7 +106,8 @@ public class PermissionServiceImpl implements PermissionService {
         Map<String, Permission> rows = permissionRepository.findAll().stream()
                 .collect(Collectors.toMap(Permission::getName, Function.identity(), (a, b) -> a));
         EnumSet<PermissionCode> ordered = codes.isEmpty() ? EnumSet.noneOf(PermissionCode.class) : EnumSet.copyOf(codes);
-        return ordered.stream().map(code -> toResponse(code, rows.get(code.code()))).toList();
+        return ordered.stream().map(code -> toResponse(code, rows.get(code.code())))
+                .collect(Collectors.toCollection(java.util.ArrayList::new)); // cacheable (Redis JSON)
     }
 
     @Override

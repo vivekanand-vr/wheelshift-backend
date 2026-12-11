@@ -49,6 +49,11 @@ public class Task extends BaseEntity {
     @JoinColumn(name = "assignee_id", foreignKey = @ForeignKey(name = "fk_task_assignee"))
     private Employee assignee;
 
+    /** The employee who created the task (BL 13.2: notified when it is DONE). NULL for tasks created before V32. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "created_by_id", updatable = false, foreignKey = @ForeignKey(name = "fk_task_created_by"))
+    private Employee createdBy;
+
     @Column(name = "due_date")
     private LocalDateTime dueDate;
 

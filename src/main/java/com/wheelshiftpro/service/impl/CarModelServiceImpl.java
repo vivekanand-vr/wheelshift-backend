@@ -25,6 +25,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,6 +44,7 @@ public class CarModelServiceImpl implements CarModelService {
     private final AuditService auditService;
     private final EmployeeRepository employeeRepository;
 
+    @CacheEvict(cacheNames = "carModels", allEntries = true)
     @Override
     @Transactional(rollbackFor = Exception.class)
     public CarModelResponse createCarModel(CarModelRequest request) {
@@ -62,6 +65,7 @@ public class CarModelServiceImpl implements CarModelService {
         return carModelMapper.toResponse(saved);
     }
 
+    @CacheEvict(cacheNames = "carModels", allEntries = true)
     @Override
     @Transactional(rollbackFor = Exception.class)
     public CarModelResponse updateCarModel(Long id, CarModelRequest request) {
@@ -87,6 +91,7 @@ public class CarModelServiceImpl implements CarModelService {
         return carModelMapper.toResponse(updated);
     }
 
+    @Cacheable(cacheNames = "carModels", key = "'id:' + #a0")
     @Override
     @Transactional(readOnly = true)
     public CarModelResponse getCarModelById(Long id) {
@@ -98,6 +103,7 @@ public class CarModelServiceImpl implements CarModelService {
         return carModelMapper.toResponse(carModel);
     }
 
+    @Cacheable(cacheNames = "carModels", key = "'all:' + #a0 + ':' + #a1")
     @Override
     @Transactional(readOnly = true)
     public PageResponse<CarModelResponse> getAllCarModels(int page, int size) {
@@ -109,6 +115,7 @@ public class CarModelServiceImpl implements CarModelService {
         return buildPageResponse(carModelsPage);
     }
 
+    @CacheEvict(cacheNames = "carModels", allEntries = true)
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteCarModel(Long id) {
@@ -130,6 +137,7 @@ public class CarModelServiceImpl implements CarModelService {
                 resolveCurrentEmployee(), label);
     }
 
+    @Cacheable(cacheNames = "carModels", key = "'search:' + #a0 + ':' + #a1 + ':' + #a2 + ':' + #a3 + ':' + #a4 + ':' + #a5")
     @Override
     @Transactional(readOnly = true)
     public PageResponse<CarModelResponse> searchCarModels(String make, String model, 
@@ -144,25 +152,28 @@ public class CarModelServiceImpl implements CarModelService {
         return buildPageResponse(carModelsPage);
     }
 
+    @Cacheable(cacheNames = "carModels", key = "'makes'")
     @Override
     @Transactional(readOnly = true)
     public List<String> getAllMakes() {
         log.debug("Fetching all makes");
-        return carModelRepository.findDistinctMakes();
+        return new java.util.ArrayList<>(carModelRepository.findDistinctMakes());
     }
 
+    @Cacheable(cacheNames = "carModels", key = "'models:' + #a0")
     @Override
     @Transactional(readOnly = true)
     public List<String> getModelsByMake(String make) {
         log.debug("Fetching models for make: {}", make);
-        return carModelRepository.findDistinctModelsByMake(make);
+        return new java.util.ArrayList<>(carModelRepository.findDistinctModelsByMake(make));
     }
 
+    @Cacheable(cacheNames = "carModels", key = "'variants:' + #a0 + ':' + #a1")
     @Override
     @Transactional(readOnly = true)
     public List<String> getVariantsByMakeAndModel(String make, String model) {
         log.debug("Fetching variants for make: {}, model: {}", make, model);
-        return carModelRepository.findDistinctVariantsByMakeAndModel(make, model);
+        return new java.util.ArrayList<>(carModelRepository.findDistinctVariantsByMakeAndModel(make, model));
     }
 
     @Override

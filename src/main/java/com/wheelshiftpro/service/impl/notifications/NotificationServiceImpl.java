@@ -40,6 +40,8 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -82,8 +84,11 @@ public class NotificationServiceImpl implements NotificationService {
         // Auto-generate jobs for IN_APP channel based on event payload
         List<NotificationJob> jobs = generateNotificationJobs(event);
 
-        // Publish each persisted job to Kafka (async, non-blocking for the caller)
-        jobs.forEach(kafkaProducer::publishJob);
+        // Publish the jobs due now (PENDING) once their rows are committed. SCHEDULED jobs (digest preference)
+        // are delivered by NotificationDigestScheduler, never here.
+        publishAfterCommit(jobs.stream()
+                .filter(job -> job.getStatus() == NotificationStatus.PENDING)
+                .toList());
 
         auditService.log(AuditCategory.SYSTEM, event.getId(), "CREATE_NOTIFICATION_EVENT",
                 AuditLevel.REGULAR, resolveCurrentEmployee(),
@@ -92,6 +97,40 @@ public class NotificationServiceImpl implements NotificationService {
         return mapToEventResponse(event);
     }
     
+    /**
+     * Hands the jobs to Kafka after the surrounding transaction commits, so the consumer never looks for a job row
+     * that is not visible yet (and nothing is sent for a transaction that rolls back). Without a transaction the
+     * rows are already committed and the jobs are published at once.
+     */
+    private void publishAfterCommit(List<NotificationJob> jobs) {
+        if (jobs.isEmpty()) {
+            return;
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    jobs.forEach(NotificationServiceImpl.this::handOff);
+                }
+            });
+        } else {
+            jobs.forEach(this::handOff);
+        }
+    }
+
+    /**
+     * Hands one job to the producer. If the send cannot even be queued (executor full), the job simply stays
+     * PENDING and the re-publisher sends it; the business request that created it is never failed by this.
+     */
+    private void handOff(NotificationJob job) {
+        try {
+            kafkaProducer.publishJob(job);
+        } catch (RuntimeException e) {
+            log.warn("Notification job {} not queued for sending ({}); the re-publisher will retry it",
+                    job.getId(), e.getMessage());
+        }
+    }
+
     private List<NotificationJob> generateNotificationJobs(NotificationEvent event) {
         // Extract recipient info from payload if available
         Object recipientIdObj = event.getPayload().get("recipientId");
@@ -102,9 +141,13 @@ public class NotificationServiceImpl implements NotificationService {
                 Long recipientId = Long.parseLong(recipientIdObj.toString());
                 RecipientType recipientType = RecipientType.valueOf(recipientTypeObj.toString());
                 
-                // Create IN_APP notification job with preference checks
-                return createJobForRecipient(event, recipientType, recipientId, NotificationChannel.IN_APP)
-                        .map(List::of).orElse(List.of());
+                // IN_APP job with preference checks; an EMAIL job too when the recipient opted in to EMAIL
+                List<NotificationJob> jobs = new java.util.ArrayList<>();
+                createJobForRecipient(event, recipientType, recipientId, NotificationChannel.IN_APP).ifPresent(jobs::add);
+                if (emailEnabled(event, recipientType, recipientId)) {
+                    createJobForRecipient(event, recipientType, recipientId, NotificationChannel.EMAIL).ifPresent(jobs::add);
+                }
+                return jobs;
             } catch (Exception e) {
                 log.warn("Failed to parse recipient info from event payload: {}", e.getMessage());
             }
@@ -112,6 +155,23 @@ public class NotificationServiceImpl implements NotificationService {
         return List.of();
     }
     
+    /**
+     * EMAIL is off by default (issue 025): an EMAIL job is created only when the recipient has an enabled EMAIL
+     * preference for this event type, or for ALL. Roles have no address and never get email.
+     */
+    private boolean emailEnabled(NotificationEvent event, RecipientType recipientType, Long recipientId) {
+        if (recipientType == RecipientType.ROLE) {
+            return false;
+        }
+        return preferenceRepository.findByPrincipalTypeAndPrincipalIdAndEventTypeAndChannel(
+                        toPrincipalType(recipientType), recipientId, event.getEventType(), NotificationChannel.EMAIL)
+                .or(() -> preferenceRepository.findByPrincipalTypeAndPrincipalIdAndEventTypeAndChannel(
+                        toPrincipalType(recipientType), recipientId,
+                        com.wheelshiftpro.enums.notifications.NotificationEventType.ALL, NotificationChannel.EMAIL))
+                .map(p -> Boolean.TRUE.equals(p.getEnabled()))
+                .orElse(false);
+    }
+
     private Optional<NotificationJob> createJobForRecipient(NotificationEvent event, RecipientType recipientType,
                                       Long recipientId, NotificationChannel channel) {
         // 1. CHECK OPT-OUT & FETCH PREFERENCE
@@ -260,6 +320,11 @@ public class NotificationServiceImpl implements NotificationService {
                 .build();
 
         job = jobRepository.save(job);
+        // Deliver it like any generated job (previously admin-created jobs were stored and never sent)
+        if (job.getStatus() == NotificationStatus.PENDING
+                && (job.getScheduledFor() == null || !job.getScheduledFor().isAfter(LocalDateTime.now()))) {
+            publishAfterCommit(List.of(job));
+        }
 
         auditService.log(AuditCategory.SYSTEM, job.getId(), "CREATE_NOTIFICATION_JOB",
                 AuditLevel.REGULAR, resolveCurrentEmployee(), "dedupKey: " + dedupKey);
@@ -323,14 +388,16 @@ public class NotificationServiceImpl implements NotificationService {
     @Override
     @Transactional(readOnly = true)
     public NotificationStatsResponse getNotificationStats(RecipientType recipientType, Long recipientId) {
-        Long total = jobRepository.countByRecipientTypeAndRecipientIdAndStatus(
-                recipientType, recipientId, null);
+        // (A null status in the derived count query meant "status IS NULL", so the total was always 0.)
+        Long total = jobRepository.countByRecipientTypeAndRecipientId(recipientType, recipientId);
         Long pending = jobRepository.countByRecipientTypeAndRecipientIdAndStatus(
                 recipientType, recipientId, NotificationStatus.PENDING);
         Long sent = jobRepository.countByRecipientTypeAndRecipientIdAndStatus(
                 recipientType, recipientId, NotificationStatus.SENT);
         Long failed = jobRepository.countByRecipientTypeAndRecipientIdAndStatus(
                 recipientType, recipientId, NotificationStatus.FAILED);
+        Long cancelled = jobRepository.countByRecipientTypeAndRecipientIdAndStatus(
+                recipientType, recipientId, NotificationStatus.CANCELLED);
         Long unread = jobRepository.countUnreadNotifications(
                 recipientType, recipientId, NotificationChannel.IN_APP);
         
@@ -340,6 +407,7 @@ public class NotificationServiceImpl implements NotificationService {
                 .pendingNotifications(pending != null ? pending : 0L)
                 .sentNotifications(sent != null ? sent : 0L)
                 .failedNotifications(failed != null ? failed : 0L)
+                .cancelledNotifications(cancelled != null ? cancelled : 0L)
                 .build();
     }
     
@@ -348,22 +416,6 @@ public class NotificationServiceImpl implements NotificationService {
     public Long getUnreadCount(RecipientType recipientType, Long recipientId, NotificationChannel channel) {
         Long count = jobRepository.countUnreadNotifications(recipientType, recipientId, channel);
         return count != null ? count : 0L;
-    }
-    
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void processScheduledNotifications() {
-        LocalDateTime now = LocalDateTime.now();
-        List<NotificationJob> scheduledJobs = jobRepository.findByStatusAndScheduledForBefore(
-                NotificationStatus.SCHEDULED, now);
-        
-        scheduledJobs.forEach(job -> {
-            job.setStatus(NotificationStatus.PENDING);
-            job.setUpdatedAt(now);
-        });
-        
-        jobRepository.saveAll(scheduledJobs);
-        log.info("Processed {} scheduled notifications", scheduledJobs.size());
     }
     
     @Override

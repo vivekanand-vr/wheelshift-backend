@@ -109,6 +109,13 @@ public interface FileStorageService {
      */
     void hardDeleteFile(String fileId);
 
+    /** Records that a file was served (BL 15.3): VIEW inline, DOWNLOAD as attachment; signed = public signed URL. */
+    void recordAccess(String fileId, boolean download, boolean signed);
+
+    /** The file's access log, newest first (404 when the file does not exist). */
+    org.springframework.data.domain.Page<com.wheelshiftpro.dto.response.FileAccessLogResponse> getAccessLog(
+            String fileId, org.springframework.data.domain.Pageable pageable);
+
     /**
      * Archive a file (marks as archived).
      *

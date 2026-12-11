@@ -13,14 +13,19 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.RETURNS_DEFAULTS;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
-/** The single rule for storage-location counts (issue 007). */
+/** The single rule for storage-location counts (issue 007), applied with atomic SQL (issue 018). */
 class StorageLocationOccupancyTest {
 
-    private final StorageLocationRepository repository = mock(StorageLocationRepository.class);
+    /** The atomic UPDATEs succeed (1 row) unless a test stubs them otherwise. */
+    private final StorageLocationRepository repository = mock(StorageLocationRepository.class,
+            invocation -> invocation.getMethod().getReturnType() == int.class ? 1
+                    : RETURNS_DEFAULTS.answer(invocation));
 
     private static StorageLocation location(int capacity, int cars, int motorcycles) {
         StorageLocation l = new StorageLocation();
@@ -87,5 +92,36 @@ class StorageLocationOccupancyTest {
         assertThat(a.getCurrentVehicleCount()).isEqualTo(2);
         assertThat(b.getCurrentVehicleCount()).isEqualTo(1);
         verify(repository, never()).delete(any(StorageLocation.class));
+    }
+
+    @Test
+    @DisplayName("counts change through the atomic UPDATEs only; the entity is never saved")
+    void atomicStatements() {
+        StorageLocation l = location(3, 0, 0);
+        l.setId(7L);
+
+        StorageLocationOccupancy.occupy(repository, l, VehicleType.CAR);
+        StorageLocationOccupancy.occupy(repository, l, VehicleType.MOTORCYCLE);
+        StorageLocationOccupancy.release(repository, l, VehicleType.CAR);
+        StorageLocationOccupancy.release(repository, l, VehicleType.MOTORCYCLE);
+
+        verify(repository).occupyCarSlot(7L);
+        verify(repository).occupyMotorcycleSlot(7L);
+        verify(repository).releaseCarSlot(7L);
+        verify(repository).releaseMotorcycleSlot(7L);
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("a concurrent request took the last slot: the atomic UPDATE changes no row → 409 LOCATION_FULL")
+    void lostRace() {
+        StorageLocation l = location(2, 1, 0); // looks free in memory
+        l.setId(7L);
+        when(repository.occupyCarSlot(7L)).thenReturn(0);
+
+        assertThatThrownBy(() -> StorageLocationOccupancy.occupy(repository, l, VehicleType.CAR))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", "LOCATION_FULL");
+        assertThat(l.getCurrentCarCount()).isEqualTo(1);
     }
 }

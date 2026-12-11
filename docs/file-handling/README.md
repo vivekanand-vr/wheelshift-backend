@@ -17,6 +17,8 @@ This is a comprehensive file storage system for WheelShift Pro that acts as an i
 - ✅ **Storage Statistics**: Track storage usage by file type
 - ✅ **File Validation**: Size and type validation before upload
 - ✅ **REST API**: Complete RESTful API with Swagger documentation
+- ✅ **Storage Backends**: local disk (`file.storage.type=local`) or an S3 / S3-compatible bucket (`s3`) — see [S3_MIGRATION_GUIDE.md](./S3_MIGRATION_GUIDE.md)
+- ✅ **Access Log (BL 15.3)**: every upload, view, download and soft delete is recorded in `file_access_logs`
 
 ## Architecture
 
@@ -151,6 +153,8 @@ Add to `application.properties`:
 
 ```properties
 # File Storage Configuration
+# local (disk under base-path) or s3 (see S3_MIGRATION_GUIDE.md); anything else fails startup
+file.storage.type=local
 file.storage.base-path=uploads
 file.storage.base-url=/api/v1/files
 # Base for generated (signed) file URLs
@@ -170,10 +174,25 @@ spring.servlet.multipart.file-size-threshold=2KB
 
 ### 4. Create Uploads Directory
 
-Create the base directory (will be auto-created on first upload):
-```bash
-mkdir uploads
-```
+With `file.storage.type=local` the base directory is created at startup. In Docker it is `/app/uploads`, declared a
+`VOLUME`: mount persistent storage there or uploads are lost on redeploy.
+
+### 5. Access log
+
+Every file operation writes one row to `file_access_logs` (after commit, in its own transaction; a logging failure
+never breaks the request):
+
+| `access_type` | When | `accessed_by` |
+|---|---|---|
+| `UPLOAD` | upload (single or batch) | `employee:<id>` |
+| `VIEW` / `DOWNLOAD` | `GET /files/{id}` (inline / `?download=true`) | `employee:<id>` |
+| `VIEW` / `DOWNLOAD` | `GET /files/public/{id}` (signed URL) | `signed-url` |
+| `DELETE` | soft delete | `employee:<id>` |
+
+`ip_address` is the client IP as seen by the server (`server.forward-headers-strategy` decides whether a trusted
+proxy's `X-Forwarded-For` is used) and `user_agent` the request's User-Agent. A hard delete removes the file's log
+rows with it (FK cascade); the audit log keeps the `HARD_DELETE` entry. Read a file's log with
+`GET /api/v1/files/{fileId}/access-log` (`files:admin`, paged, newest first).
 
 ## API Endpoints
 

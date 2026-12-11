@@ -32,7 +32,6 @@ import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageImpl;
 import com.wheelshiftpro.utils.PageRequests;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -121,8 +120,14 @@ public class EventServiceImpl implements EventService {
             throw new BusinessException("End time must be after start time", "INVALID_END_TIME");
         }
 
+        LocalDateTime previousStart = event.getStartTime();
         eventMapper.updateEntityFromRequest(request, event);
         applyClientAndAttendees(event, request);
+        if (!java.util.Objects.equals(previousStart, event.getStartTime())) {
+            // Rescheduled: the reminders are due again for the new start time
+            event.setReminder24hSentAt(null);
+            event.setReminder1hSentAt(null);
+        }
         Event updated = eventRepository.save(event);
 
         auditService.log(AuditCategory.SYSTEM, id, "UPDATE", AuditLevel.REGULAR,
@@ -203,15 +208,13 @@ public class EventServiceImpl implements EventService {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<EventResponse> getEventsByDateRange(LocalDateTime startDate, LocalDateTime endDate, 
+    public PageResponse<EventResponse> getEventsByDateRange(LocalDateTime startDate, LocalDateTime endDate,
                                                              int page, int size) {
         log.debug("Fetching events between {} and {}", startDate, endDate);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("startTime"));
-        List<Event> eventsList = inScope(eventRepository.findEventsBetween(startDate, endDate));
-        Page<Event> eventsPage = new PageImpl<>(eventsList, pageable, eventsList.size());
-
-        return buildPageResponse(eventsPage);
+        Specification<Event> criteria = (r, q, cb) -> cb.between(r.get("startTime"), startDate, endDate);
+        return buildPageResponse(pageInDb(criteria, pageable));
     }
 
     @Override
@@ -221,10 +224,8 @@ public class EventServiceImpl implements EventService {
 
         LocalDateTime now = LocalDateTime.now();
         Pageable pageable = PageRequests.of(page, size, Sort.by("startTime"));
-        List<Event> eventsList = inScope(eventRepository.findUpcomingEvents(now, pageable));
-        Page<Event> eventsPage = new PageImpl<>(eventsList, pageable, eventsList.size());
-
-        return buildPageResponse(eventsPage);
+        Specification<Event> criteria = (r, q, cb) -> cb.greaterThanOrEqualTo(r.get("startTime"), now);
+        return buildPageResponse(pageInDb(criteria, pageable));
     }
 
     @Override
@@ -234,12 +235,12 @@ public class EventServiceImpl implements EventService {
 
         LocalDateTime startOfDay = LocalDateTime.now().toLocalDate().atStartOfDay();
         LocalDateTime endOfDay = startOfDay.plusDays(1);
-        
-        Pageable pageable = PageRequests.of(page, size, Sort.by("startTime"));
-        List<Event> eventsList = inScope(eventRepository.findEventsBetween(startOfDay, endOfDay));
-        Page<Event> eventsPage = new PageImpl<>(eventsList, pageable, eventsList.size());
 
-        return buildPageResponse(eventsPage);
+        Pageable pageable = PageRequests.of(page, size, Sort.by("startTime"));
+        Specification<Event> criteria = (r, q, cb) -> cb.and(
+                cb.greaterThanOrEqualTo(r.get("startTime"), startOfDay),
+                cb.lessThan(r.get("startTime"), endOfDay));
+        return buildPageResponse(pageInDb(criteria, pageable));
     }
 
     @Override
@@ -320,16 +321,15 @@ public class EventServiceImpl implements EventService {
         dataScopeFilter.check(scope -> visible(scope, event), null, null);
     }
 
+    /** The database pages and counts (with the data scope when one applies), so totals are right for any page. */
+    private Page<Event> pageInDb(Specification<Event> criteria, Pageable pageable) {
+        return page(criteria, pageable, () -> eventRepository.findAll(criteria, pageable));
+    }
+
     private Page<Event> page(Specification<Event> criteria, Pageable pageable, Supplier<Page<Event>> unrestricted) {
         return dataScopeFilter.restriction()
                 .map(scope -> eventRepository.findAll(criteria.and(scopeSpec(scope)), pageable))
                 .orElseGet(unrestricted);
-    }
-
-    private List<Event> inScope(List<Event> events) {
-        return dataScopeFilter.restriction()
-                .map(scope -> events.stream().filter(e -> visible(scope, e)).toList())
-                .orElse(events);
     }
 
     private static Specification<Event> attendedBy(Long employeeId) {

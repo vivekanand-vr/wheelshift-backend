@@ -47,7 +47,7 @@ class NotificationReadStateTest {
         NotificationPreferenceRepository preferences = mock(NotificationPreferenceRepository.class);
         ObjectMapper mapper = new JacksonConfig().objectMapper();
         NotificationKafkaConsumer consumer =
-                new NotificationKafkaConsumer(mock(StringRedisTemplate.class), mapper, jobs, preferences);
+                new NotificationKafkaConsumer(mock(StringRedisTemplate.class), mapper, jobs, preferences, "UTC");
 
         NotificationEvent event = NotificationEvent.builder().eventType(NotificationEventType.TASK_ASSIGNED).build();
         NotificationJob job = NotificationJob.builder().id(5L).event(event).recipientType(RecipientType.EMPLOYEE)
@@ -70,7 +70,7 @@ class NotificationReadStateTest {
         NotificationService notificationService = mock(NotificationService.class);
         // repositories are not used by the widget; notificationService is the 10th constructor argument
         DashboardServiceImpl dashboard = new DashboardServiceImpl(
-                null, null, null, null, null, null, null, null, null, notificationService, null, null, null);
+                null, null, null, null, null, null, null, null, null, notificationService, null, null, null, null, null, null);
         when(notificationService.getUnreadCount(RecipientType.EMPLOYEE, 42L, NotificationChannel.IN_APP)).thenReturn(1L);
         NotificationJobResponse unread = NotificationJobResponse.builder().id(1L).sentAt(LocalDateTime.now())
                 .createdAt(LocalDateTime.now()).build();

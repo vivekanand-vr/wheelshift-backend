@@ -56,6 +56,13 @@ public class NotificationPreference {
     
     @Column(name = "quiet_hours_end")
     private LocalTime quietHoursEnd;
+
+    /**
+     * IANA time zone the quiet hours are in (e.g. {@code Asia/Kolkata}); NULL = the company default
+     * ({@code notification.default-time-zone}).
+     */
+    @Column(name = "time_zone", length = 64)
+    private String timeZone;
     
     @Enumerated(EnumType.STRING)
     @Column(name = "severity_threshold")
