@@ -940,5 +940,6 @@ redis-cli PSUBSCRIBE 'notification:*:*'
 
 **Version History:**
 - v1.0 (Jan 2026) - Initial documentation
+- v1.3 (Dec 10, 2026) - Model catalogue and RBAC reference caching (`carModels`, `motorcycleModels`, `roles`, `permissions`); unused regions removed; caching-flow diagram updated
 - v1.2 (Dec 5, 2026) - Aspect-based dashboard eviction after writes, `/dashboard/me` now uses the cache
 - v1.1 (Dec 2026) - Implementation status (only dashboards cached), real config properties, signed file URL interaction, non-cache Redis uses (SSE tickets, Pub/Sub, ShedLock), caching-flow diagram

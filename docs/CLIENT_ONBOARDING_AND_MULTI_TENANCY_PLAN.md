@@ -44,7 +44,7 @@ Every claim below was checked against the code at the baseline commit.
 |------|----------|
 | No organisation/tenant/dealership entity, column, or property | A case-insensitive search for `tenant`, `organisation`, `organization`, `org_id` and `dealership_id` across `src/main` (Java, SQL, properties) finds nothing |
 | All entities share one keyspace | `entity/*.java`, `entity/rbac/*.java`, `entity/notifications/*`. `BaseEntity` only carries `createdAt`/`updatedAt` |
-| Database is MySQL, schema managed by Flyway V1–V26 | `application.properties` (`jdbc:mysql://…/wheelshift_db`, `spring.flyway.locations=classpath:db/migration`, `ddl-auto=validate`) |
+| Database is MySQL, schema managed by Flyway V1–V42 | `application.properties` (`jdbc:mysql://…/wheelshift_db`, `spring.flyway.locations=classpath:db/migration`, `ddl-auto=validate`) |
 | Stack: Spring Boot 4.0.3 (Hibernate 7), jjwt 0.12.3 | `pom.xml` |
 | Multi-tenancy is listed only as a "Suggested" feature, worded as "multiple dealership **branches**" | `docs/PRODUCT_DOCUMENTATION.md` §3 (#38) and §10. That wording mixes up branches (which scopes already handle) with tenants |
 
@@ -177,7 +177,7 @@ Enforce limits with a `plans` table and feature flags (Section 9). Count a "seat
 | 7 | Onboarding (assisted / self-service) | None | Provisioning API, owner invitation, setup wizard, go-live checklist | 2 |
 | 8 | Invitations | None (admin sets passwords) | Invitation tokens, set-password link, expiry, resend, revoke, bulk CSV | 0–2 |
 | 9 | Email delivery | Not implemented (EMAIL topic has no consumer) | SMTP/provider sender, transactional templates, per-org sender name | **0** |
-| 10 | Password reset, token revocation | None | Forgot/reset flow; `token_version` on employee checked by the JWT filter | **0** |
+| 10 | Password reset, token revocation | **Done** (V28 `employees.token_version`, V40 `password_reset_tokens`; invitations use the same table) | Forgot/reset flow; `token_version` on employee checked by the JWT filter | **0** |
 | 11 | Plans, seats, feature flags | None | `plans`, `subscriptions`, `organisation_features`; limit checks on create employee/location/vehicle | 3 |
 | 12 | Billing | None | Manual invoicing first, then a payment provider (Stripe or a local gateway) | 3 |
 | 13 | Per-tenant settings and branding | None | Timezone, currency, locale, logo, legal name, tax ID, fiscal year | 2 |
@@ -539,7 +539,7 @@ Impersonation tokens: `typ=org`, `org={id}`, `sub` = a synthetic support princip
 | `support_sessions` | `id`, `organisation_id`, `platform_user_id`, `reason`, `access_level`, `break_glass`, `status`, `approved_by_employee_id`, `starts_at`, `ends_at` | Support access |
 | `announcements` | `id`, `title`, `body`, `severity`, `audience_json`, `starts_at`, `ends_at` | Global notices |
 
-Employee changes: `employees.organisation_id`, `employees.token_version INT NOT NULL DEFAULT 0`. The JWT carries `tv`, and the filter rejects tokens with an older version, which gives revocation on deactivation, password change and role change. Later, `employees.mfa_secret_enc`.
+Employee changes: `employees.organisation_id`, `employees.token_version INT NOT NULL DEFAULT 0` (**already there since V28**). The JWT carries `ver`, and the filter rejects tokens with an older version, which gives revocation on deactivation, password change and role change. Later, `employees.mfa_secret_enc`.
 
 ### 9.2 Adding `organisation_id` to existing tables
 
@@ -573,23 +573,23 @@ Child tables (`employee_roles`, `event_attendees`, movements, inspections) could
 
 ### 9.4 Flyway migrations
 
-The numbers start at V28 because `V27__Allow_Repeat_Reservations_Per_Car.sql` is already taken. Renumber at merge time if more migrations land.
+The numbers start at V43 because `V42__Notification_Delivery_Retries.sql` is the latest existing migration (this plan was first numbered from V28). Renumber at merge time if more migrations land.
 
 | Migration | Content |
 |-----------|---------|
-| `V28__Create_Organisations.sql` | `organisations`, `organisation_settings`; insert the **default organisation** (`id=1`, slug `default`, status `ACTIVE`) |
-| `V29__Create_Platform_Users_And_Audit.sql` | `platform_users`, `platform_audit_logs` (no seeded user; bootstrapped from env, see 9.5) |
-| `V30__Create_Plans_Subscriptions_Features.sql` | `plans` (seed Starter/Growth/Group), `subscriptions` (default org → Group), `organisation_features` |
-| `V31__Create_Invitations_And_Auth_Tokens.sql` | `invitations`, `auth_tokens`, `employees.token_version` |
-| `V32__Create_Onboarding_And_Role_Templates.sql` | `onboarding_progress` (default org: all `DONE`), `role_templates` (seed Section 5.4), `organisation_role_templates` |
-| `V33__Add_Organisation_Id_Columns.sql` | `ADD COLUMN organisation_id BIGINT NULL` on every table in 9.2 |
-| `V34__Backfill_Organisation_Id.sql` | `UPDATE … SET organisation_id = 1` on each table |
-| `V35__Organisation_Id_Not_Null_And_Fks.sql` | `MODIFY … NOT NULL`, FK to `organisations(id)`, `UNIQUE (organisation_id, id)` on parents, composite FKs on key relations |
-| `V36__Tenant_Scoped_Unique_Constraints.sql` | Drop and recreate the unique keys from 9.3 |
-| `V37__Tenant_Indexes.sql` | Indexes from 9.3 |
-| `V38__Create_Departments.sql` | Only if decided (Section 12) |
-| `V39__Create_Import_Export_Jobs.sql` | `data_import_jobs`, `data_export_jobs` |
-| `V40__Create_Support_Sessions_And_Announcements.sql` | `support_sessions`, `announcements` |
+| `V43__Create_Organisations.sql` | `organisations`, `organisation_settings`; insert the **default organisation** (`id=1`, slug `default`, status `ACTIVE`) |
+| `V44__Create_Platform_Users_And_Audit.sql` | `platform_users`, `platform_audit_logs` (no seeded user; bootstrapped from env, see 9.5) |
+| `V45__Create_Plans_Subscriptions_Features.sql` | `plans` (seed Starter/Growth/Group), `subscriptions` (default org → Group), `organisation_features` |
+| `V46__Create_Invitations_And_Auth_Tokens.sql` | `invitations`, `auth_tokens` (`employees.token_version` and `password_reset_tokens` already exist: V28, V40) |
+| `V47__Create_Onboarding_And_Role_Templates.sql` | `onboarding_progress` (default org: all `DONE`), `role_templates` (seed Section 5.4), `organisation_role_templates` |
+| `V48__Add_Organisation_Id_Columns.sql` | `ADD COLUMN organisation_id BIGINT NULL` on every table in 9.2 |
+| `V49__Backfill_Organisation_Id.sql` | `UPDATE … SET organisation_id = 1` on each table |
+| `V50__Organisation_Id_Not_Null_And_Fks.sql` | `MODIFY … NOT NULL`, FK to `organisations(id)`, `UNIQUE (organisation_id, id)` on parents, composite FKs on key relations |
+| `V51__Tenant_Scoped_Unique_Constraints.sql` | Drop and recreate the unique keys from 9.3 |
+| `V52__Tenant_Indexes.sql` | Indexes from 9.3 |
+| `V53__Create_Departments.sql` | Only if decided (Section 12) |
+| `V54__Create_Import_Export_Jobs.sql` | `data_import_jobs`, `data_export_jobs` |
+| `V55__Create_Support_Sessions_And_Announcements.sql` | `support_sessions`, `announcements` |
 
 Rollback scripts go in `db/rollbacks/`, which already exists, following the current convention.
 
@@ -659,7 +659,7 @@ Efforts are for one developer, backend plus minimal frontend screens, and includ
 | Phase | Scope | Effort | Sell/demo at the end |
 |-------|-------|:------:|----------------------|
 | **0. Design-partner ready** (single dealership, dedicated instance) | Fix the escalation guards (5.2). Email delivery (SMTP provider, consumer for `notification.jobs.email`). Invitation + set-password + forgot-password. `token_version` revocation. Demo data seeder. Production config (`clean-disabled=true`, demo accounts disabled, real S3 or a persistent volume for files, backups). Basic CSV import for cars, motorcycles and clients. Runbook for standing up an instance | **3–4 wks** | **Sign dealership #1** on its own instance (own DB, Redis, Kafka or a shared broker with its own topics, storage). Sell as a paid pilot with an onboarding fee |
-| **1. Tenant foundation** | Migrations V28–V37. `TenantScopedEntity` + `@TenantId`, `TenantContext`, JWT `org` claim, suspended-org block. Tenant-scoped uniques and composite FKs. Cache prefixes, Kafka/SSE/Redis messages, schedulers, file prefixes, AI `organisationId`. Isolation test suite + ArchUnit rules. Migrate the design partner's instance in as an org (or keep it dedicated) | **4–6 wks** | Run 2+ dealerships on one deployment, provisioned by you with SQL or a script. Internal only |
+| **1. Tenant foundation** | Migrations V43–V52. `TenantScopedEntity` + `@TenantId`, `TenantContext`, JWT `org` claim, suspended-org block. Tenant-scoped uniques and composite FKs. Cache prefixes, Kafka/SSE/Redis messages, schedulers, file prefixes, AI `organisationId`. Isolation test suite + ArchUnit rules. Migrate the design partner's instance in as an org (or keep it dedicated) | **4–6 wks** | Run 2+ dealerships on one deployment, provisioned by you with SQL or a script. Internal only |
 | **2. Assisted onboarding + org admin** | `platform_users` + platform login. Org provisioning API. Owner invitation. Onboarding progress + wizard endpoints (7.2). Role templates + scope presets. Bulk invites. Effective-access preview. Org settings. Import centre with dry-run | **3–4 wks** | **Sell to dealerships 2–10** on the shared platform, onboarding each in under a week |
 | **3. Commercial** | Plans, subscriptions, feature flags, limit enforcement, usage metering. Manual invoicing, then a payment provider. Trial + self-signup (optional) | **2–3 wks** | Published tiers. Trials if self-signup is on |
 | **4. Support & compliance** | Platform console (org list, usage, health, suspend/reactivate). Support sessions with consent. Announcements. Org export + offboarding purge. MFA (TOTP). Lockout + rate limiting | **2–3 wks** | Confident answers to "how do you protect our data?" and "how do we leave?". Larger groups |

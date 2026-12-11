@@ -975,6 +975,8 @@ open target/site/jacoco-merged/index.html
 
 CI (`.github/workflows/ci.yml`) runs `mvn verify` on every push to `master` and every pull request.
 
+![Test layers and CI](docs/images/testing-layers.png)
+
 ### Test Style
 
 - **Unit tests** (`*Test`, Surefire): `@ExtendWith(MockitoExtension.class)` for services, schedulers, consumers, utils and security helpers; `MockMvcBuilders.standaloneSetup(...)` for controller slices (e.g. `CarControllerActionsTest`). When you add a paginated service method, add/extend a test that exercises `PageRequests` (see `PageRequestsTest`); when you touch date handling, see `UtcDateTimeJsonTest`.

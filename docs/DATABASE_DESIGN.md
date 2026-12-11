@@ -463,6 +463,7 @@ erDiagram
         VARCHAR dedup_key UK
         INT retries
         VARCHAR last_error
+        DATETIME last_attempt_at "last re-publish; V42"
         DATETIME sent_at
         DATETIME created_at
         DATETIME updated_at
@@ -777,7 +778,29 @@ Entity → File ID (VARCHAR) → File Metadata Table → S3 Storage Path
 - Application code remains unchanged
 - URLs updated automatically via file_metadata table
 
-## Recent Schema Changes (V15–V27)
+## Recent Schema Changes (V15–V42)
+
+### V28–V42 at a glance (December 2026)
+
+| Version | Change | Why |
+|---------|--------|-----|
+| V28 | `employees.token_version` | revoke issued JWTs (password change, deactivation, logout-all) |
+| V29 | reservation status `FULFILLED` (data fix only) | a sale consumes its reservations |
+| V30 | recount `storage_locations.current_car_count` / `current_motorcycle_count` | counts had drifted without the V19 triggers |
+| V31 | `notification_jobs.read_at` | read state separate from delivery state |
+| V32 | `tasks.created_by_id` + IN_APP templates | notify the task creator |
+| V33 | `financial_transactions.sale_id` (FK, `ON DELETE SET NULL`) | link the ledger row to its sale |
+| V34 | `version` on `cars`, `motorcycles`, `reservations`; `uk_sale_motorcycle`; generated `reservations.active_vehicle_key` + `uk_reservation_active_vehicle` | optimistic locking; one sale per motorcycle; one active reservation per vehicle (the key is `VIRTUAL`: MySQL rejects a `STORED` generated column over cascading foreign keys) |
+| V35 | `events` reminder marks, `storage_locations` alert level | scheduled alerts fire once |
+| V36 | `notification_preferences.time_zone` | quiet hours in the user's zone |
+| V37 | `financial_transactions.payment_method` | ledger filter by payment method |
+| V38 | `car_inspections.inspector_id` | inspections by employee |
+| V39 | `reservations.expiry_reminder_sent_at` + templates | one expiry reminder per reservation |
+| V40 | table `password_reset_tokens` | password reset and invitations (only the SHA-256 hash is stored) |
+| V41 | data fix: vehicles left `RESERVED` after an expiry become `AVAILABLE` (logged in `v41_released_vehicles`) | expiry job did not release the vehicle |
+| V42 | `notification_jobs.last_attempt_at`, indexes `idx_notification_jobs_retry`, `idx_notification_jobs_stuck` | retry/back-off of failed and stuck notifications |
+
+Every migration from V27 on has a script in `src/main/resources/db/rollbacks/` (enforced by `MigrationRollbackCoverageTest`); `MigrationsIT` applies all of them to a fresh MySQL 8.
 
 ### V27: Allow Repeat Reservations per Car
 **Date:** December 2026
@@ -788,7 +811,7 @@ Entity → File ID (VARCHAR) → File Metadata Table → S3 Storage Path
 
 **Why:** the unique index meant a car could only ever be reserved once: after a cancelled or expired reservation, reserving it again failed. `Reservation.car` / `Reservation.motorcycle` are now `@ManyToOne` and `Car.reservations` is a list. The rule "only one active (`PENDING`/`CONFIRMED`) reservation per vehicle" is enforced in `ReservationServiceImpl` (`existsByCarIdAndStatusIn` / `existsByMotorcycleIdAndStatusIn`, `409 RESERVATION_EXISTS`).
 
-**Rollback:** no rollback script; re-adding the unique index fails once a car has more than one reservation row.
+**Rollback:** `rollback_V27.sql` restores `uk_reservation_car` after a pre-check; it fails (by design) once a car has more than one reservation row.
 
 ---
 
@@ -925,5 +948,5 @@ Entity → File ID (VARCHAR) → File Metadata Table → S3 Storage Path
 
 ---
 
-**Last Updated:** December 5, 2026
-**Version:** 2.7 (V24–V27: nullable vehicle FKs on sales / financial transactions; event client, attendees, location and notes; repeat reservations per car)
+**Last Updated:** December 10, 2026
+**Version:** 2.8 (V28–V42: token revocation, concurrency control, ledger links, workflow notifications, password reset tokens, notification retries; V24–V27: nullable vehicle FKs, event attendees, repeat reservations)

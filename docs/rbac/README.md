@@ -1,6 +1,6 @@
 # Role-Based Access Control (RBAC)
 
-**Last updated:** December 5, 2026 · **Applies to:** `master` (Flyway V1–V27; RBAC catalog synchronised at start-up)
+**Last updated:** December 10, 2026 · **Applies to:** `master` (Flyway V1–V42; RBAC catalog synchronised at start-up)
 
 This is the single reference for access control in WheelShift: the five layers a request passes, the permission catalog and the role → permission matrix (both defined in code), which permission every endpoint checks, custom per-employee grants, record ACLs, data scopes, the rules for who may change whose access, the administration API, and the checklist for adding endpoints and permissions.
 

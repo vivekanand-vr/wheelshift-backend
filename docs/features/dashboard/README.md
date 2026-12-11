@@ -179,6 +179,8 @@ employee and cleared whenever scopes, roles, permissions or ACLs change (see Cac
 
 ## How the Figures Are Computed
 
+![How a dashboard is computed](../../images/dashboard-queries.png)
+
 `DashboardQueries` (`service/dashboard`) computes every figure in the database: counts, sums and averages are
 aggregate queries (per-month figures one `GROUP BY` query), and lists (recent sales, aging stock, featured vehicles,
 recent movements, top sellers) are bounded pages. The scope is applied inside those queries as a `Specification`, so a
