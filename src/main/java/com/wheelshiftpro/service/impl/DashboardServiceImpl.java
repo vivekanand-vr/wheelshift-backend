@@ -2,7 +2,7 @@ package com.wheelshiftpro.service.impl;
 
 import com.wheelshiftpro.enums.notifications.NotificationChannel;
 
-import org.springframework.context.annotation.Lazy;
+import org.springframework.beans.factory.ObjectProvider;
 import com.wheelshiftpro.entity.Motorcycle;
 import com.wheelshiftpro.enums.MotorcycleStatus;
 import com.wheelshiftpro.dto.response.dashboard.*;
@@ -68,10 +68,11 @@ public class DashboardServiceImpl implements DashboardService {
 
     /**
      * This bean through its Spring proxy. {@code /dashboard/me} must call the role dashboards via the proxy,
-     * otherwise {@code @Cacheable} is bypassed (self-invocation).
+     * otherwise {@code @Cacheable} is bypassed (self-invocation). An {@link ObjectProvider} (resolved on first use)
+     * instead of {@code @Lazy}: it needs no Lombok configuration, and a bean that injects itself directly fails
+     * with a circular reference.
      */
-    @Lazy
-    private final DashboardService self;
+    private final ObjectProvider<DashboardService> self;
 
     /** Monthly sales target per salesperson; not configured (null) by default, so no target is reported. */
     @org.springframework.beans.factory.annotation.Value("${dashboard.sales.monthly-target:#{null}}")
@@ -179,15 +180,15 @@ public class DashboardServiceImpl implements DashboardService {
 
         return switch (roleType) {
             case SUPER_ADMIN, ADMIN -> currentUserDashboard(CurrentUserDashboardResponse.DashboardType.ADMIN,
-                    roleType, self.getAdminDashboard(employeeId));
+                    roleType, self.getObject().getAdminDashboard(employeeId));
             case SALES -> currentUserDashboard(CurrentUserDashboardResponse.DashboardType.SALES,
-                    roleType, self.getSalesDashboard(employeeId));
+                    roleType, self.getObject().getSalesDashboard(employeeId));
             case INSPECTOR -> currentUserDashboard(CurrentUserDashboardResponse.DashboardType.INSPECTOR,
-                    roleType, self.getInspectorDashboard(employeeId));
+                    roleType, self.getObject().getInspectorDashboard(employeeId));
             case FINANCE -> currentUserDashboard(CurrentUserDashboardResponse.DashboardType.FINANCE,
-                    roleType, self.getFinanceDashboard(employeeId));
+                    roleType, self.getObject().getFinanceDashboard(employeeId));
             case STORE_MANAGER -> currentUserDashboard(CurrentUserDashboardResponse.DashboardType.STORE_MANAGER,
-                    roleType, self.getStoreManagerDashboard(employeeId));
+                    roleType, self.getObject().getStoreManagerDashboard(employeeId));
         };
     }
 
