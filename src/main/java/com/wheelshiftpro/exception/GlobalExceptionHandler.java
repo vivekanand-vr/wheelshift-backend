@@ -419,6 +419,63 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Handle a missing multipart part (e.g. upload sent without a part named "file"): a client error, not a 500.
+     */
+    @ExceptionHandler(org.springframework.web.multipart.support.MissingServletRequestPartException.class)
+    public ResponseEntity<ErrorResponse> handleMissingServletRequestPartException(
+            org.springframework.web.multipart.support.MissingServletRequestPartException ex,
+            HttpServletRequest request) {
+
+        log.warn("Missing multipart part '{}' for {}", ex.getRequestPartName(), request.getRequestURI());
+
+        return multipartError(HttpStatus.BAD_REQUEST, "Missing Required Part", "MISSING_PART",
+                String.format("Required multipart part '%s' is missing. Send multipart/form-data with a file field named '%s'",
+                        ex.getRequestPartName(), ex.getRequestPartName()), request);
+    }
+
+    /**
+     * Handle uploads over spring.servlet.multipart.max-file-size / max-request-size
+     */
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<ErrorResponse> handleMaxUploadSizeExceededException(
+            org.springframework.web.multipart.MaxUploadSizeExceededException ex,
+            HttpServletRequest request) {
+
+        log.warn("Upload too large for {}: {}", request.getRequestURI(), ex.getMessage());
+
+        return multipartError(HttpStatus.CONTENT_TOO_LARGE, "Upload Too Large", "UPLOAD_TOO_LARGE",
+                "The uploaded file or request exceeds the maximum allowed size", request);
+    }
+
+    /**
+     * Handle a malformed or non-multipart upload request
+     */
+    @ExceptionHandler(org.springframework.web.multipart.MultipartException.class)
+    public ResponseEntity<ErrorResponse> handleMultipartException(
+            org.springframework.web.multipart.MultipartException ex,
+            HttpServletRequest request) {
+
+        log.warn("Invalid multipart request for {}: {}", request.getRequestURI(), ex.getMessage());
+
+        return multipartError(HttpStatus.BAD_REQUEST, "Invalid Multipart Request", "INVALID_MULTIPART",
+                "The request is not a valid multipart/form-data upload", request);
+    }
+
+    private ResponseEntity<ErrorResponse> multipartError(HttpStatus status, String title, String code,
+                                                         String detail, HttpServletRequest request) {
+        ErrorResponse errorResponse = ErrorResponse.builder()
+                .type("about:blank")
+                .title(title)
+                .status(status.value())
+                .detail(detail)
+                .instance(request.getRequestURI())
+                .code(code)
+                .timestamp(LocalDateTime.now())
+                .build();
+        return new ResponseEntity<>(errorResponse, status);
+    }
+
+    /**
      * Handle method argument type mismatch (e.g., passing string when integer expected)
      */
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)

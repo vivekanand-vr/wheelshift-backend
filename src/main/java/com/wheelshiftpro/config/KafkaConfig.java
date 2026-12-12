@@ -14,6 +14,7 @@ import org.springframework.kafka.annotation.EnableKafka;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.*;
+import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
@@ -105,6 +106,22 @@ public class KafkaConfig {
             config.put("security.protocol", protocol);
         }
         return config;
+    }
+
+    /**
+     * Creates the {@link NewTopic} beans below on the broker at startup. Spring Boot 4 only auto-configures this in
+     * {@code spring-boot-starter-kafka}; the project depends on plain {@code spring-kafka}, so without this bean no
+     * topic is ever created, and with {@code auto.create.topics.enable=false} on the broker the consumers poll
+     * {@code UNKNOWN_TOPIC_OR_PARTITION} forever. Set {@code spring.kafka.admin.auto-create=false} to skip creation
+     * (the integration tests have no broker).
+     */
+    @Bean
+    public KafkaAdmin kafkaAdmin(@Value("${spring.kafka.admin.auto-create:true}") boolean autoCreate) {
+        KafkaAdmin admin = new KafkaAdmin(commonClientProperties());
+        admin.setAutoCreate(autoCreate);
+        // Fail startup if the broker is down instead of silently never creating topics
+        admin.setFatalIfBrokerNotAvailable(autoCreate);
+        return admin;
     }
 
     @Bean

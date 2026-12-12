@@ -52,7 +52,7 @@ docker-compose -f docker-compose-dev.yml up -d mysql redis kafka
 # 2. Load environment variables (IntelliJ: EnvFile plugin → add .env)
 export $(cat .env | grep -v '^#' | xargs)
 
-# 3. Run with the dev profile
+# 3. Run with the dev profile (run this if running in powershell -> mvn spring-boot:run "-Dspring-boot.run.profiles=dev")
 mvn spring-boot:run -Dspring-boot.run.profiles=dev
 ```
 
