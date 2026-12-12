@@ -424,6 +424,12 @@
       "name": "spring.kafka.properties",
       "type": "java.util.Map<java.lang.String,java.lang.String>",
       "description": "Raw Kafka client properties (sasl.mechanism, sasl.jaas.config, ssl.*, max.block.ms ...) passed to the producer, consumer and admin clients by KafkaConfig."
+    },
+    {
+      "name": "spring.kafka.admin.fail-fast",
+      "type": "java.lang.Boolean",
+      "description": "Fail startup when the broker is unreachable while creating topics (read by KafkaConfig.kafkaAdmin). Dev sets false.",
+      "defaultValue": true
     }
   ]
 }

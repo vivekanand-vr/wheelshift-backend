@@ -116,11 +116,12 @@ public class KafkaConfig {
      * (the integration tests have no broker).
      */
     @Bean
-    public KafkaAdmin kafkaAdmin(@Value("${spring.kafka.admin.auto-create:true}") boolean autoCreate) {
+    public KafkaAdmin kafkaAdmin(@Value("${spring.kafka.admin.auto-create:true}") boolean autoCreate,
+                                 @Value("${spring.kafka.admin.fail-fast:true}") boolean failFast) {
         KafkaAdmin admin = new KafkaAdmin(commonClientProperties());
         admin.setAutoCreate(autoCreate);
-        // Fail startup if the broker is down instead of silently never creating topics
-        admin.setFatalIfBrokerNotAvailable(autoCreate);
+        // Fail startup if the broker is down instead of silently never creating topics (dev turns this off)
+        admin.setFatalIfBrokerNotAvailable(autoCreate && failFast);
         return admin;
     }
 
