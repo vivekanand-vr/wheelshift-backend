@@ -6,7 +6,6 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
-import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -15,7 +14,6 @@ import java.util.List;
  * Repository interface for MotorcycleMovement entity.
  * Provides data access methods for tracking motorcycle location changes.
  */
-@Repository
 public interface MotorcycleMovementRepository extends JpaRepository<MotorcycleMovement, Long>,
         org.springframework.data.jpa.repository.JpaSpecificationExecutor<MotorcycleMovement> {
 

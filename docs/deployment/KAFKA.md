@@ -51,5 +51,11 @@ Future event topics (`wheelshift.*`) need the same topic permissions.
 
 ## Development
 
+The project is on Spring Boot 4 with plain `spring-kafka`, so no auto-configured `KafkaAdmin` exists; `KafkaConfig` defines it and
+it creates the four topics at startup (set `spring.kafka.admin.auto-create=false` to skip, as the tests do). Without it
+the consumers loop on `UNKNOWN_TOPIC_OR_PARTITION`, because broker auto-create is off.
+
+spring-kafka logs every empty poll at `DEBUG`; `application-dev.properties` keeps it at `INFO`.
+
 `docker-compose*.yml` run `apache/kafka:4.1.2` (pinned; matches the kafka-clients 4.1 the app uses) as one KRaft
 node with replication 1 and plaintext, and the default (non-prod) profile creates topics with replication 1.

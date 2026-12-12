@@ -25,7 +25,6 @@ import com.wheelshiftpro.repository.CarRepository;
 import com.wheelshiftpro.repository.EmployeeRepository;
 import com.wheelshiftpro.repository.FinancialTransactionRepository;
 import com.wheelshiftpro.repository.InquiryRepository;
-import com.wheelshiftpro.repository.MotorcycleInspectionRepository;
 import com.wheelshiftpro.repository.MotorcycleMovementRepository;
 import com.wheelshiftpro.repository.MotorcycleRepository;
 import com.wheelshiftpro.repository.ReservationRepository;
@@ -131,10 +130,9 @@ class DashboardJpaTest {
         when(scopeFilter.restriction()).thenReturn(Optional.empty());
         dashboard = new DashboardServiceImpl(cars, sales, factory.getRepository(InquiryRepository.class),
                 reservations, employees, factory.getRepository(CarInspectionRepository.class),
-                factory.getRepository(FinancialTransactionRepository.class), locations,
+                factory.getRepository(FinancialTransactionRepository.class),
                 factory.getRepository(TaskRepository.class), mock(NotificationService.class), scopeFilter,
-                carMovements, motorcycleMovements, motorcycles,
-                factory.getRepository(MotorcycleInspectionRepository.class), queries);
+                motorcycles, queries, null);
 
         em.getTransaction().begin();
         north = persist(StorageLocation.builder().name("North").address("1 North St").totalCapacity(100).build());

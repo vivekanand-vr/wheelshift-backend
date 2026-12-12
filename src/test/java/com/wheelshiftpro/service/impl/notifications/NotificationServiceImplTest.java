@@ -17,7 +17,6 @@ import com.wheelshiftpro.enums.notifications.NotificationChannel;
 import com.wheelshiftpro.enums.notifications.NotificationEventType;
 import com.wheelshiftpro.enums.notifications.NotificationSeverity;
 import com.wheelshiftpro.enums.notifications.NotificationStatus;
-import com.wheelshiftpro.exception.BusinessException;
 import com.wheelshiftpro.exception.ResourceNotFoundException;
 import com.wheelshiftpro.messaging.NotificationKafkaProducer;
 import com.wheelshiftpro.repository.EmployeeRepository;

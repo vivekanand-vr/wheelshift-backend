@@ -268,7 +268,6 @@ class DataScopeEverywhereTest {
 
         @Test
         @DisplayName("restricted directory lists are filtered and re-paged")
-        @SuppressWarnings("unchecked")
         void directoryFiltered() {
             when(dataScopeFilter.departmentRestriction())
                     .thenReturn(Optional.of(new DepartmentScope(Set.of("sales"), Set.of())));

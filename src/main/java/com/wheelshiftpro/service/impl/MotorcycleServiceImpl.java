@@ -7,7 +7,6 @@ import com.wheelshiftpro.enums.VehicleType;
 import java.util.Optional;
 import org.springframework.data.jpa.domain.Specification;
 import com.wheelshiftpro.utils.ScopeSpecifications;
-import com.wheelshiftpro.enums.rbac.ResourceType;
 import com.wheelshiftpro.service.rbac.LocationScope;
 import com.wheelshiftpro.service.rbac.DataScopeFilter;
 import com.wheelshiftpro.dto.request.MotorcycleRequest;

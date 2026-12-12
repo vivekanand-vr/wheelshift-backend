@@ -3,7 +3,6 @@ package com.wheelshiftpro.repository.rbac;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
-import org.springframework.stereotype.Repository;
 
 import com.wheelshiftpro.entity.rbac.Permission;
 
@@ -13,7 +12,6 @@ import java.util.Set;
 /**
  * Repository for Permission entity operations.
  */
-@Repository
 public interface PermissionRepository extends JpaRepository<Permission, Long> {
 
     /**

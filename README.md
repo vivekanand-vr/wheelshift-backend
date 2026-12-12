@@ -89,9 +89,23 @@ FILE_URL_TTL_SECONDS=7200
 # CORS — comma-separated origins or patterns (e.g. https://*.example.com); never '*'
 CORS_ALLOWED_ORIGINS=http://localhost:3000
 
-# AWS S3 (leave blank to use local file storage)
+# File storage: local (dev default) or s3 (prod default). Leave the keys empty to use an IAM role
+FILE_STORAGE_TYPE=local
+S3_BUCKET_NAME=
+AWS_REGION=ap-south-1
 AWS_ACCESS_KEY=
 AWS_SECRET_KEY=
+
+# Frontend links in emails, and SMTP (empty host = emails are only logged)
+APP_FRONTEND_URL=http://localhost:3000
+SPRING_MAIL_HOST=
+SPRING_MAIL_USERNAME=
+SPRING_MAIL_PASSWORD=
+NOTIFICATION_EMAIL_FROM=no-reply@wheelshift.local
+
+# First administrator on a new non-dev installation (remove after the first start)
+BOOTSTRAP_ADMIN_EMAIL=
+BOOTSTRAP_ADMIN_PASSWORD=
 
 # AI service (similar vehicles + lead scoring)
 # Generate key with: python -c "import secrets; print(secrets.token_hex(32))"
@@ -100,7 +114,7 @@ AI_SERVICE_API_KEY=change_this_in_production
 AI_SERVICE_ENABLED=true
 ```
 
-Never hardcode secrets in `application.properties` or any committed file. In production, `CORS_ALLOWED_ORIGINS` is required.
+Never hardcode secrets in `application.properties` or any committed file. In production `DB_*`, `REDIS_*`, `JWT_SECRET`, `CORS_ALLOWED_ORIGINS`, `KAFKA_*` and the first administrator are required; the full list, with defaults, is in [docs/deployment/HANDOVER.md](docs/deployment/HANDOVER.md).
 
 ---
 
@@ -356,6 +370,9 @@ Known gaps (ACL grants only widen GET/PUT by id; file downloads not checked agai
 
 | Doc | Description |
 |-----|-------------|
+| [docs/deployment/HANDOVER.md](docs/deployment/HANDOVER.md) | Production deployment, environment variables, dependencies, operations, security checklist and handover checklist |
+| [docs/ONBOARDING.md](docs/ONBOARDING.md) | Two-week onboarding plan for a new maintainer, code map, known gaps |
+| [docs/deployment/KAFKA.md](docs/deployment/KAFKA.md) | Kafka in production (managed service, enforced settings, ACLs) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Architecture, folder conventions, how to add features and migrations |
 | [docs/FRONTEND_IMPLEMENTATION_PLAN.md](docs/FRONTEND_IMPLEMENTATION_PLAN.md) | API contract, module build order and endpoint index for the frontend |
 | [docs/BUSINESS_LOGIC.md](docs/BUSINESS_LOGIC.md) | Business rules for every operation, with state machine diagrams |

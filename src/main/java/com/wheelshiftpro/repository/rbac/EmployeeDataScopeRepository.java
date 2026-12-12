@@ -4,7 +4,6 @@ import com.wheelshiftpro.entity.rbac.EmployeeDataScope;
 import com.wheelshiftpro.enums.rbac.ScopeType;
 
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.stereotype.Repository;
 
 import java.util.List;
 import java.util.Set;
@@ -12,7 +11,6 @@ import java.util.Set;
 /**
  * Repository for EmployeeDataScope entity operations.
  */
-@Repository
 public interface EmployeeDataScopeRepository extends JpaRepository<EmployeeDataScope, Long> {
 
     /**

@@ -1,6 +1,5 @@
 package com.wheelshiftpro.service.impl;
 
-import com.wheelshiftpro.dto.response.CarResponse;
 import com.wheelshiftpro.dto.response.MotorcycleResponse;
 import com.wheelshiftpro.entity.Car;
 import com.wheelshiftpro.entity.Employee;
@@ -43,8 +42,6 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -335,7 +332,6 @@ class DataScopeEnforcementTest {
     }
 
     /** Makes the mocked filter evaluate the service's visibility predicate against {@code scope}, like the real one. */
-    @SuppressWarnings("unchecked")
     static void enforce(DataScopeFilter filter, ScopeContext scope) {
         org.mockito.Mockito.lenient().when(filter.restriction()).thenReturn(Optional.of(scope));
         org.mockito.Mockito.lenient().doAnswer(invocation -> {

@@ -1,8 +1,6 @@
 package com.wheelshiftpro.service.impl;
 
-import java.util.Optional;
 import com.wheelshiftpro.utils.ScopeSpecifications;
-import com.wheelshiftpro.enums.rbac.ResourceType;
 import com.wheelshiftpro.service.rbac.DataScopeFilter;
 import com.wheelshiftpro.service.rbac.ScopeContext;
 import org.springframework.data.domain.PageRequest;

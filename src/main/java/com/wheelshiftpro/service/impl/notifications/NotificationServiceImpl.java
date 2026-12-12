@@ -18,7 +18,6 @@ import com.wheelshiftpro.enums.notifications.NotificationStatus;
 import com.wheelshiftpro.entity.Employee;
 import com.wheelshiftpro.enums.AuditCategory;
 import com.wheelshiftpro.enums.AuditLevel;
-import com.wheelshiftpro.exception.BusinessException;
 import com.wheelshiftpro.exception.ResourceNotFoundException;
 import com.wheelshiftpro.messaging.NotificationKafkaProducer;
 import com.wheelshiftpro.repository.EmployeeRepository;

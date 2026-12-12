@@ -5,8 +5,6 @@ import com.wheelshiftpro.entity.rbac.Role;
 import com.wheelshiftpro.enums.rbac.AccessLevel;
 import com.wheelshiftpro.enums.rbac.ResourceType;
 import com.wheelshiftpro.enums.rbac.RoleType;
-import com.wheelshiftpro.enums.rbac.ScopeEffect;
-import com.wheelshiftpro.enums.rbac.ScopeType;
 import com.wheelshiftpro.repository.EmployeeRepository;
 import com.wheelshiftpro.repository.rbac.ResourceACLRepository;
 import com.wheelshiftpro.service.AuditService;
@@ -29,7 +27,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 

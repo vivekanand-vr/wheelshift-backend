@@ -84,8 +84,8 @@ class ScopeSpecificationsJpaTest {
     private Motorcycle m1;
     private Employee e1, e2;
     private Client k1, k2, k3, k4;
-    private Sale s1, s2;
-    private FinancialTransaction t1, t2, t3;
+    private Sale s1;
+    private FinancialTransaction t1, t2;
     private Reservation r1, r2;
     private Event ev1, ev2;
     private Inquiry i1;
@@ -145,11 +145,11 @@ class ScopeSpecificationsJpaTest {
         i1 = persist(Inquiry.builder().client(k1).assignedEmployee(e1).car(c2).build());
         s1 = persist(Sale.builder().car(c1).vehicleType(VehicleType.CAR).client(k4).employee(e1)
                 .saleDate(LocalDateTime.now()).salePrice(new BigDecimal("10000")).build());
-        s2 = persist(Sale.builder().motorcycle(m1).vehicleType(VehicleType.MOTORCYCLE).client(k2).employee(e2)
+        persist(Sale.builder().motorcycle(m1).vehicleType(VehicleType.MOTORCYCLE).client(k2).employee(e2)
                 .saleDate(LocalDateTime.now()).salePrice(new BigDecimal("6000")).build());
         t1 = persist(tx(c1, null));
         t2 = persist(tx(null, null));
-        t3 = persist(tx(null, m1));
+        persist(tx(null, m1));
         r1 = persist(Reservation.builder().car(c2).client(k1).reservationDate(LocalDateTime.now())
                 .expiryDate(LocalDateTime.now().plusDays(3)).build());
         r2 = persist(Reservation.builder().car(c1).client(k2).reservationDate(LocalDateTime.now())

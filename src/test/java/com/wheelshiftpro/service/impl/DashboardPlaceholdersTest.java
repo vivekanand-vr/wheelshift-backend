@@ -85,7 +85,7 @@ class DashboardPlaceholdersTest {
     private final ObjectMapper json = new JacksonConfig().objectMapper();
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
+    @SuppressWarnings({"unchecked", "rawtypes"})
     void emptyDatabase() {
         when(dataScopeFilter.restriction()).thenReturn(Optional.empty());
         when(dataScopeFilter.locationRestriction()).thenReturn(Optional.empty());

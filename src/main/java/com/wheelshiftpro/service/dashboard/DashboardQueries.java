@@ -149,8 +149,8 @@ public class DashboardQueries {
         CriteriaBuilder cb = em.getCriteriaBuilder();
         CriteriaQuery<Tuple> q = cb.createTupleQuery();
         Root<Sale> sale = q.from(Sale.class);
-        q.multiselect(cb.count(sale), cb.sum(sale.<BigDecimal>get("salePrice")),
-                cb.sum(sale.<BigDecimal>get("totalCommission")));
+        q.select(cb.tuple(cb.count(sale), cb.sum(sale.<BigDecimal>get("salePrice")),
+                cb.sum(sale.<BigDecimal>get("totalCommission"))));
         q.where(salePredicates(scope, ownerScope, sale, q, cb, from, to, employeeId));
         Tuple t = em.createQuery(q).getSingleResult();
         return new SaleTotals(longOf(t.get(0)), decimalOf(t.get(1)), decimalOf(t.get(2)));
@@ -162,8 +162,8 @@ public class DashboardQueries {
         CriteriaQuery<Tuple> q = cb.createTupleQuery();
         Root<Sale> sale = q.from(Sale.class);
         Expression<Integer> month = cb.function("month", Integer.class, sale.get("saleDate"));
-        q.multiselect(month, cb.count(sale), cb.sum(sale.<BigDecimal>get("salePrice")),
-                cb.sum(sale.<BigDecimal>get("totalCommission")));
+        q.select(cb.tuple(month, cb.count(sale), cb.sum(sale.<BigDecimal>get("salePrice")),
+                cb.sum(sale.<BigDecimal>get("totalCommission"))));
         q.where(salePredicates(scope, true, sale, q, cb, LocalDate.of(year, 1, 1).atStartOfDay(),
                 LocalDate.of(year + 1, 1, 1).atStartOfDay(), employeeId));
         q.groupBy(month);
@@ -183,8 +183,8 @@ public class DashboardQueries {
         Join<Sale, Employee> employee = sale.join("employee");
         Expression<Long> count = cb.count(sale);
         Expression<BigDecimal> revenue = cb.sum(sale.<BigDecimal>get("salePrice"));
-        q.multiselect(employee.get("id"), employee.get("name"), employee.get("position"), count, revenue,
-                cb.sum(sale.<BigDecimal>get("totalCommission")));
+        q.select(cb.tuple(employee.get("id"), employee.get("name"), employee.get("position"), count, revenue,
+                cb.sum(sale.<BigDecimal>get("totalCommission"))));
         q.where(salePredicates(scope, true, sale, q, cb, from, null, null));
         q.groupBy(employee.get("id"), employee.get("name"), employee.get("position"));
         q.orderBy(cb.desc(count), cb.desc(revenue));
@@ -208,7 +208,7 @@ public class DashboardQueries {
         Expression<BigDecimal> price = sale.get("salePrice");
         Expression<BigDecimal> knownCost = purchasePrice(sale, cb);
         Expression<BigDecimal> cost = cb.coalesce(knownCost, BigDecimal.ZERO);
-        q.multiselect(cb.count(sale), cb.sum(price), cb.sum(cost));
+        q.select(cb.tuple(cb.count(sale), cb.sum(price), cb.sum(cost)));
         q.where(salePredicates(scope, true, sale, q, cb, null, null, null));
         Tuple totals = em.createQuery(q).getSingleResult();
 
@@ -237,7 +237,7 @@ public class DashboardQueries {
         Expression<String> bodyType = car.join("carModel").get("bodyType");
         Expression<BigDecimal> profit = cb.sum(cb.diff(sale.<BigDecimal>get("salePrice"),
                 cb.coalesce(car.<BigDecimal>get("purchasePrice"), BigDecimal.ZERO)));
-        q.multiselect(bodyType, profit);
+        q.select(cb.tuple(bodyType, profit));
         q.where(cb.and(salePredicates(scope, true, sale, q, cb, null, null, null), cb.isNotNull(bodyType)));
         q.groupBy(bodyType);
         q.orderBy(cb.desc(profit));
@@ -285,7 +285,7 @@ public class DashboardQueries {
         CriteriaQuery<Tuple> q = cb.createTupleQuery();
         Root<FinancialTransaction> tx = q.from(FinancialTransaction.class);
         Path<TransactionType> type = tx.get("transactionType");
-        q.multiselect(type, cb.sum(tx.<BigDecimal>get("amount")));
+        q.select(cb.tuple(type, cb.sum(tx.<BigDecimal>get("amount"))));
         q.where(toPredicate(transactionScope(scope), tx, q, cb));
         q.groupBy(type);
         Map<TransactionType, BigDecimal> byType = new EnumMap<>(TransactionType.class);
@@ -315,12 +315,12 @@ public class DashboardQueries {
         Root<CarInspection> i = q.from(CarInspection.class);
         Path<Boolean> pass = i.get("inspectionPass");
         Path<BigDecimal> cost = i.get("estimatedRepairCost");
-        q.multiselect(cb.count(i),
+        q.select(cb.tuple(cb.count(i),
                 countIf(cb, cb.greaterThanOrEqualTo(i.get("inspectionDate"), monthStart)),
                 countIf(cb, cb.isNotNull(pass)),
                 countIf(cb, cb.isTrue(pass)),
                 countIf(cb, cb.isNotNull(cost)),
-                cb.sum(cost));
+                cb.sum(cost)));
         Specification<CarInspection> spec = scope == null ? ScopeSpecifications.all() : CarInspectionServiceImpl.scopeSpec(scope);
         q.where(cb.and(toPredicate(spec, i, q, cb), cb.equal(i.get("inspector").get("id"), inspectorId)));
         Tuple t = em.createQuery(q).getSingleResult();
@@ -334,12 +334,12 @@ public class DashboardQueries {
         CriteriaQuery<Tuple> q = cb.createTupleQuery();
         Root<MotorcycleInspection> i = q.from(MotorcycleInspection.class);
         Path<BigDecimal> cost = i.get("estimatedRepairCost");
-        q.multiselect(cb.count(i),
+        q.select(cb.tuple(cb.count(i),
                 countIf(cb, cb.greaterThanOrEqualTo(i.get("inspectionDate"), monthStart)),
                 cb.count(i),
                 countIf(cb, cb.isTrue(i.get("passed"))),
                 countIf(cb, cb.isNotNull(cost)),
-                cb.sum(cost));
+                cb.sum(cost)));
         Specification<MotorcycleInspection> spec = scope == null ? ScopeSpecifications.all()
                 : MotorcycleInspectionServiceImpl.scopeSpec(scope);
         q.where(cb.and(toPredicate(spec, i, q, cb), cb.equal(i.get("inspector").get("id"), inspectorId)));
@@ -407,7 +407,7 @@ public class DashboardQueries {
         CriteriaQuery<Tuple> q = cb.createTupleQuery();
         Root<T> v = q.from(type);
         Path<LocalDate> date = v.get("purchaseDate");
-        q.multiselect(date, cb.count(v));
+        q.select(cb.tuple(date, cb.count(v)));
         q.where(cb.and(toPredicate(this.<T>vehicleScope(scope).and(statusIs(status)), v, q, cb), cb.isNotNull(date)));
         q.groupBy(date);
         Map<LocalDate, Long> byDate = new LinkedHashMap<>();
@@ -468,7 +468,7 @@ public class DashboardQueries {
         CriteriaQuery<Tuple> q = cb.createTupleQuery();
         Root<T> v = q.from(type);
         Path<String> name = v.join("storageLocation", JoinType.LEFT).get("name");
-        q.multiselect(name, cb.count(v));
+        q.select(cb.tuple(name, cb.count(v)));
         q.where(toPredicate(this.<T>vehicleScope(scope).and(statusIs(status)), v, q, cb));
         q.groupBy(name);
         Map<String, Long> byName = new LinkedHashMap<>();
@@ -516,7 +516,7 @@ public class DashboardQueries {
         CriteriaQuery<Tuple> q = cb.createTupleQuery();
         Root<Inquiry> inquiry = q.from(Inquiry.class);
         Path<Object> status = inquiry.get("status");
-        q.multiselect(status, cb.count(inquiry));
+        q.select(cb.tuple(status, cb.count(inquiry)));
         Specification<Inquiry> spec = ScopeSpecifications.vehicleLocation(scope, "car", "motorcycle");
         q.where(cb.and(toPredicate(spec, inquiry, q, cb),
                 cb.equal(inquiry.get("assignedEmployee").get("id"), employeeId)));

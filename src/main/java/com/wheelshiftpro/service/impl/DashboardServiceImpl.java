@@ -3,7 +3,6 @@ package com.wheelshiftpro.service.impl;
 import com.wheelshiftpro.enums.notifications.NotificationChannel;
 
 import org.springframework.context.annotation.Lazy;
-import org.springframework.beans.factory.annotation.Autowired;
 import com.wheelshiftpro.entity.Motorcycle;
 import com.wheelshiftpro.enums.MotorcycleStatus;
 import com.wheelshiftpro.dto.response.dashboard.*;
@@ -60,16 +59,19 @@ public class DashboardServiceImpl implements DashboardService {
     private final EmployeeRepository employeeRepository;
     private final CarInspectionRepository carInspectionRepository;
     private final FinancialTransactionRepository financialTransactionRepository;
-    private final StorageLocationRepository storageLocationRepository;
     private final TaskRepository taskRepository;
     private final NotificationService notificationService;
     private final DataScopeFilter dataScopeFilter;
-    private final CarMovementRepository carMovementRepository;
-    private final MotorcycleMovementRepository motorcycleMovementRepository;
     private final com.wheelshiftpro.repository.MotorcycleRepository motorcycleRepository;
-    private final com.wheelshiftpro.repository.MotorcycleInspectionRepository motorcycleInspectionRepository;
     /** Every aggregate behind the figures (issue 032): computed by the database, scoped, bounded. */
     private final DashboardQueries queries;
+
+    /**
+     * This bean through its Spring proxy. {@code /dashboard/me} must call the role dashboards via the proxy,
+     * otherwise {@code @Cacheable} is bypassed (self-invocation).
+     */
+    @Lazy
+    private final DashboardService self;
 
     /** Monthly sales target per salesperson; not configured (null) by default, so no target is reported. */
     @org.springframework.beans.factory.annotation.Value("${dashboard.sales.monthly-target:#{null}}")
@@ -78,14 +80,6 @@ public class DashboardServiceImpl implements DashboardService {
     /** Purchase/repair budget for the finance dashboard; not configured (null) by default. */
     @org.springframework.beans.factory.annotation.Value("${dashboard.finance.total-budget:#{null}}")
     private BigDecimal financeTotalBudget;
-
-    /**
-     * This bean through its Spring proxy. {@code /dashboard/me} must call the role dashboards via the proxy,
-     * otherwise {@code @Cacheable} is bypassed (self-invocation).
-     */
-    @Autowired
-    @Lazy
-    private DashboardService self;
 
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'");
 
