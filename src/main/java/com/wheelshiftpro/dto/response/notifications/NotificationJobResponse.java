@@ -1,5 +1,6 @@
 package com.wheelshiftpro.dto.response.notifications;
 
+import com.wheelshiftpro.enums.notifications.NotificationSeverity;
 import com.wheelshiftpro.enums.RecipientType;
 import com.wheelshiftpro.enums.notifications.NotificationChannel;
 import com.wheelshiftpro.enums.notifications.NotificationEventType;
@@ -41,6 +42,7 @@ public class NotificationJobResponse {
     private String title;
     private String message;
     private NotificationEventType eventType;
+    private NotificationSeverity severity;
     private String entityType;
     private Long entityId;
 }

@@ -100,16 +100,6 @@ public interface MotorcycleRepository extends JpaRepository<Motorcycle, Long>,
     Long countAvailableMotorcycles();
 
     /**
-     * Search motorcycles by various fields
-     */
-    @Query("SELECT m FROM Motorcycle m WHERE " +
-           "LOWER(m.vinNumber) LIKE LOWER(CONCAT('%', :searchTerm, '%')) OR " +
-           "LOWER(m.registrationNumber) LIKE LOWER(CONCAT('%', :searchTerm, '%')) OR " +
-           "LOWER(m.motorcycleModel.make) LIKE LOWER(CONCAT('%', :searchTerm, '%')) OR " +
-           "LOWER(m.motorcycleModel.model) LIKE LOWER(CONCAT('%', :searchTerm, '%'))")
-    Page<Motorcycle> searchMotorcycles(@Param("searchTerm") String searchTerm, Pageable pageable);
-
-    /**
      * Find motorcycles needing attention (maintenance, inspection pending, etc.)
      */
     @Query("SELECT m FROM Motorcycle m WHERE m.status IN ('MAINTENANCE', 'INSPECTION_PENDING', 'DAMAGED')")

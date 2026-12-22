@@ -45,6 +45,7 @@ public class MotorcycleResponse {
     private Long storageLocationId;
     private String storageLocationName;
     
+    /** Administrators only ({@code inventory:value}); left out for everyone else. */
     private BigDecimal purchasePrice;
     private LocalDate purchaseDate;
     private BigDecimal sellingPrice;
@@ -105,6 +106,7 @@ public class MotorcycleResponse {
     private String additionalFeatures;
     
     // Computed fields
+    /** Selling − purchase price; administrators only, like the purchase price. */
     private BigDecimal profitMargin;
     private BigDecimal powerToWeightRatio;
     private Integer ageInYears;

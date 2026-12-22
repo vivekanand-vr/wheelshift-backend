@@ -67,10 +67,12 @@ class EndpointAccessMatrixTest {
             "AuthController#login", "AuthController#getCurrentUser", "AuthController#changePassword",
             "AuthController#updateProfile", "AuthController#validateSession", "AuthController#logout",
             "AuthController#logoutAll", "FileStorageController#downloadFileWithSignature",
-            "AuthController#forgotPassword", "AuthController#resetPassword");
+            "AuthController#forgotPassword", "AuthController#resetPassword", "AuthController#refresh");
 
     /** Public endpoints added after the baseline (issue 025: anonymous by design, rate-limited, reveal nothing). */
-    private static final Set<String> ADDED_PUBLIC = Set.of("AuthController#forgotPassword", "AuthController#resetPassword");
+    private static final Set<String> ADDED_PUBLIC = Set.of("AuthController#forgotPassword", "AuthController#resetPassword",
+            // the refresh token in the body is the credential
+            "AuthController#refresh");
 
     /** {@code isAuthenticated()} on purpose: the employee's own data (ownership checked in code) or reference data. */
     private static final Set<String> SELF_SERVICE = Set.of(
@@ -85,7 +87,9 @@ class EndpointAccessMatrixTest {
             "NotificationController#streamNotifications",
             "NotificationPreferenceController#getMyPreferences", "NotificationPreferenceController#upsertMyPreference",
             "NotificationPreferenceController#createOrUpdatePreference", "NotificationPreferenceController#getPreferenceById",
-            "NotificationPreferenceController#getPreferencesForPrincipal", "NotificationPreferenceController#deletePreference");
+            "NotificationPreferenceController#getPreferencesForPrincipal", "NotificationPreferenceController#deletePreference",
+            "PushDeviceController#registerDevice", "PushDeviceController#getMyDevices",
+            "PushDeviceController#unregisterDevice");
 
     /** In the baseline, no longer in the code — roles and permissions are fixed in code now. */
     private static final Map<String, String> REMOVED = Map.of(
@@ -106,14 +110,26 @@ class EndpointAccessMatrixTest {
             // issue 012: explicit unassign, same roles as PUT /tasks/{id}/assign
             "TaskController#unassignTask", EnumSet.of(RoleType.SUPER_ADMIN, RoleType.ADMIN, RoleType.STORE_MANAGER),
             // issue 030: file access log, same roles as GET /files/statistics (files:admin)
-            "FileStorageController#getFileAccessLog", EnumSet.of(RoleType.SUPER_ADMIN, RoleType.ADMIN));
+            "FileStorageController#getFileAccessLog", EnumSet.of(RoleType.SUPER_ADMIN, RoleType.ADMIN),
+            // the signed-in employee's own phones
+            "PushDeviceController#registerDevice", EnumSet.allOf(RoleType.class),
+            "PushDeviceController#getMyDevices", EnumSet.allOf(RoleType.class),
+            "PushDeviceController#unregisterDevice", EnumSet.allOf(RoleType.class));
 
     /**
-     * Endpoints whose role set intentionally differs from the baseline. Empty: the move to permissions kept
-     * every role's endpoint access; the escalation fixes are business rules inside the RBAC services
-     * ({@code RbacAdministrationGuard}), not expression changes.
+     * Endpoints whose role set intentionally differs from the baseline: store managers read reservations, because
+     * they hold and hand over the reserved vehicles. (The move to permissions itself kept every role's access; the
+     * escalation fixes are business rules inside the RBAC services, not expression changes.)
      */
-    private static final Map<String, Set<RoleType>> CHANGED = Map.of();
+    private static final Set<RoleType> RESERVATION_READERS = EnumSet.of(RoleType.SUPER_ADMIN, RoleType.ADMIN,
+            RoleType.SALES, RoleType.FINANCE, RoleType.STORE_MANAGER);
+    private static final Map<String, Set<RoleType>> CHANGED = Map.of(
+            "ReservationController#getReservationById", RESERVATION_READERS,
+            "ReservationController#getAllReservations", RESERVATION_READERS,
+            "ReservationController#getReservationsByStatus", RESERVATION_READERS,
+            "ReservationController#getReservationsByClient", RESERVATION_READERS,
+            "ReservationController#getActiveReservations", RESERVATION_READERS,
+            "ReservationController#getExpiringReservations", RESERVATION_READERS);
 
     private static final Pattern AUTHORITY_LITERAL = Pattern.compile("has(?:Any)?Authority\\(([^)]*)\\)");
 

@@ -117,6 +117,9 @@ class DashboardPlaceholdersTest {
             if (type == DashboardQueries.InspectionStats.class) {
                 return new DashboardQueries.InspectionStats(0, 0, 0, 0, 0, BigDecimal.ZERO);
             }
+            if (type == DashboardQueries.Turnover.class) {
+                return DashboardQueries.Turnover.NONE;
+            }
             if (type == BigDecimal.class) {
                 return BigDecimal.ZERO;
             }
@@ -155,7 +158,7 @@ class DashboardPlaceholdersTest {
 
         assertThat(absent(node, "/aging/overduePayments")).isTrue();
         assertThat(absent(node, "/aging/overdueAmount")).isTrue();
-        assertThat(absent(node, "/aging/pendingDeposits")).isTrue();
+        assertThat(node.at("/aging/pendingDeposits").asLong(-1)).isZero(); // counted from the reservations
         assertThat(absent(node, "/budgetTracking/totalBudget")).isTrue();
         assertThat(absent(node, "/budgetTracking/remaining")).isTrue();
         assertThat(absent(node, "/profitability/avgMargin")).isTrue();
@@ -185,7 +188,7 @@ class DashboardPlaceholdersTest {
     }
 
     @Test
-    @DisplayName("inspector: no fake queue, timing or per-location pending counts")
+    @DisplayName("inspector: queue and per-location counts are counted; the unknown inspection time stays absent")
     void inspector() throws Exception {
         StorageLocation location = StorageLocation.builder().name("Yard").totalCapacity(10).build();
         location.setId(1L);
@@ -195,22 +198,22 @@ class DashboardPlaceholdersTest {
         JsonNode node = toJson(response);
 
         for (String field : List.of("pendingInspections", "scheduledToday", "scheduledThisWeek", "overdue")) {
-            assertThat(absent(node, "/inspectionQueue/" + field)).as(field).isTrue();
+            assertThat(node.at("/inspectionQueue/" + field).asLong(-1)).as(field).isZero();
         }
         assertThat(absent(node, "/personalStats/avgInspectionTime")).isTrue();
         // issue 026/028: now real — cars with no inspection in the last year
         assertThat(node.at("/vehicleStatus/needingInspection").isNumber()).isTrue();
-        assertThat(absent(node, "/locationSummary/0/pendingInspections")).isTrue();
+        assertThat(node.at("/locationSummary/0/pendingInspections").asLong(-1)).isZero();
     }
 
     @Test
-    @DisplayName("sales: no fake follow-ups or target unless one is configured")
+    @DisplayName("sales: follow-ups are counted; no target unless one is configured")
     void sales() throws Exception {
         SalesDashboardResponse response = dashboard.getSalesDashboard(1L);
         JsonNode node = toJson(response);
 
-        assertThat(absent(node, "/pipeline/followUpToday")).isTrue();
-        assertThat(absent(node, "/pipeline/followUpThisWeek")).isTrue();
+        assertThat(node.at("/pipeline/followUpToday").asLong(-1)).isZero();
+        assertThat(node.at("/pipeline/followUpThisWeek").asLong(-1)).isZero();
         assertThat(absent(node, "/performance/monthlyTarget")).isTrue();
         assertThat(absent(node, "/performance/targetProgress")).isTrue();
         assertThat(node.at("/personalStats/activeReservations").asLong()).isZero();
@@ -251,6 +254,6 @@ class DashboardPlaceholdersTest {
 
         JsonNode node = toJson(dashboard.getAdminDashboard(1L));
 
-        assertThat(absent(node, "/alerts/inspectionsDue")).isTrue();
+        assertThat(node.at("/alerts/inspectionsDue").asLong(-1)).isZero();
     }
 }

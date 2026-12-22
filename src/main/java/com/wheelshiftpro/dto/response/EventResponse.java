@@ -24,6 +24,8 @@ public class EventResponse {
     private String carVin;
     private Long motorcycleId;
     private String motorcycleVin;
+    /** Make, model, price, photo … of the linked vehicle; null without one. */
+    private VehicleSummaryResponse vehicle;
     private String title;
     private LocalDateTime startTime;
     private LocalDateTime endTime;

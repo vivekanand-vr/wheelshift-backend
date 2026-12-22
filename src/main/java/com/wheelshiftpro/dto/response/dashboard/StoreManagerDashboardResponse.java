@@ -140,7 +140,9 @@ public class StoreManagerDashboardResponse {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class LocationPerformance {
+        /** Average days from purchase to sale, last 12 months. */
         private Double avgTurnoverDays;
+        /** Car body type or MOTORCYCLE. */
         private String fastestMovingCategory;
         private String slowestMovingCategory;
     }

@@ -64,6 +64,7 @@ class NotificationServiceImplTest {
     @Mock private NotificationKafkaProducer kafkaProducer;
     @Mock private EmployeeRepository employeeRepository;
     @Mock private AuditService auditService;
+    @Mock private com.wheelshiftpro.repository.notifications.PushDeviceRepository pushDeviceRepository;
 
     @InjectMocks private NotificationServiceImpl notificationService;
 
@@ -210,6 +211,35 @@ class NotificationServiceImplTest {
                     com.wheelshiftpro.enums.notifications.NotificationChannel.IN_APP,
                     com.wheelshiftpro.enums.notifications.NotificationChannel.EMAIL);
             verify(kafkaProducer, times(2)).publishJob(any(NotificationJob.class));
+        }
+
+        @Test
+        @DisplayName("an employee with a registered phone also gets a PUSH job; an explicit opt-out wins")
+        void pushWithDevice() {
+            var push = com.wheelshiftpro.enums.notifications.NotificationChannel.PUSH;
+            CreateNotificationEventRequest request = CreateNotificationEventRequest.builder()
+                    .eventType(NotificationEventType.INQUIRY_ASSIGNED).entityType("Inquiry").entityId(1L)
+                    .payload(Map.of("recipientId", "42", "recipientType", "EMPLOYEE"))
+                    .severity(NotificationSeverity.INFO).occurredAt(LocalDateTime.now()).build();
+            when(eventRepository.save(any(NotificationEvent.class))).thenReturn(buildEvent(1L));
+            when(jobRepository.existsByDedupKey(any())).thenReturn(false);
+            when(pushDeviceRepository.findReachable(any()))
+                    .thenReturn(List.of(new com.wheelshiftpro.entity.notifications.PushDevice()));
+            lenient().when(preferenceRepository.findByPrincipalTypeAndPrincipalIdAndEventTypeAndChannel(
+                    any(), any(), any(), any())).thenReturn(Optional.empty());
+            ArgumentCaptor<NotificationJob> saved = ArgumentCaptor.forClass(NotificationJob.class);
+
+            notificationService.createNotificationEvent(request);
+
+            verify(jobRepository, times(2)).save(saved.capture());
+            assertThat(saved.getAllValues()).extracting(NotificationJob::getChannel)
+                    .containsExactly(com.wheelshiftpro.enums.notifications.NotificationChannel.IN_APP, push);
+
+            lenient().when(preferenceRepository.findByPrincipalTypeAndPrincipalIdAndEventTypeAndChannel(
+                    any(), any(), eq(NotificationEventType.ALL), eq(push)))
+                    .thenReturn(Optional.of(NotificationPreference.builder().enabled(false).build()));
+            notificationService.createNotificationEvent(request);
+            verify(jobRepository, times(3)).save(any(NotificationJob.class)); // one more: IN_APP only
         }
 
         @Test
@@ -462,6 +492,24 @@ class NotificationServiceImplTest {
             verify(jobRepository).save(job);
             verify(auditService).log(eq(AuditCategory.SYSTEM), eq(5L), eq("MARK_AS_READ"),
                     eq(AuditLevel.REGULAR), any(), any());
+        }
+
+        @Test
+        @DisplayName("opening a push notification also marks the same item in the inbox as read")
+        void pushMarksInboxItem() {
+            NotificationJob push = buildJob(6L, 42L);
+            push.setChannel(com.wheelshiftpro.enums.notifications.NotificationChannel.PUSH);
+            NotificationJob inbox = buildJob(5L, 42L);
+            inbox.setReadAt(null);
+            when(jobRepository.findById(6L)).thenReturn(Optional.of(push));
+            when(jobRepository.save(any(NotificationJob.class))).thenAnswer(i -> i.getArgument(0));
+            when(jobRepository.findByDedupKey(any())).thenReturn(Optional.of(inbox));
+            setUpAuthenticatedEmployee(42L);
+
+            notificationService.markNotificationAsRead(6L);
+
+            assertThat(push.getReadAt()).isNotNull();
+            assertThat(inbox.getReadAt()).isNotNull();
         }
 
         @Test

@@ -71,7 +71,8 @@ public interface InquiryService {
      * @param size the page size
      * @return paginated search results
      */
-    PageResponse<InquiryResponse> searchInquiries(Long clientId, InquiryStatus status, 
+    PageResponse<InquiryResponse> searchInquiries(Long clientId, InquiryStatus status,
+                                                 Long assignedEmployeeId, LocalDate followUpBy, 
                                                    LocalDate startDate, LocalDate endDate, 
                                                    int page, int size);
 

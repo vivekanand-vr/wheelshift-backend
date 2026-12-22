@@ -8,6 +8,7 @@ Event-driven notification system that keeps employees and clients informed about
 |---------|--------|-------------|
 | **IN_APP** | ✅ Active | Browser notifications delivered to the frontend in real-time |
 | **EMAIL** | ✅ Implemented | SMTP via `spring.mail.*` (log-only when `SPRING_MAIL_HOST` is unset); off by default — a recipient opts in with an enabled `EMAIL` preference (for the event type or `ALL`) |
+| **PUSH** | ✅ Implemented | Mobile app, through Firebase Cloud Messaging (`FCM_CREDENTIALS_FILE`; log-only when unset). On by default for employees with a registered phone (`push_devices`); an exact-event or `ALL` preference with `enabled=false` turns it off. `POST /auth/logout` with `pushToken` removes the phone |
 
 > **Kafka scope.** This module is the only user of Apache Kafka in the codebase: `KafkaConfig`, `NotificationKafkaProducer` and `NotificationKafkaConsumer` are the only Kafka classes, and the two `notification.jobs.*` topics are the only topics. Every other cross-module side effect (sale → vehicle status, ledger row, reservation, client stats, dashboard cache) runs synchronously in the calling service.
 
@@ -97,8 +98,9 @@ How Apache Kafka and Redis work together to deliver notifications reliably acros
 
 | Setting | Value |
 |---------|-------|
-| Topics | `notification.jobs.inapp`, `notification.jobs.email` (3 partitions each), plus `.DLT` dead-letter topics for both |
+| Topics | `notification.jobs.inapp`, `notification.jobs.email`, `notification.jobs.push` (3 partitions each), plus a `.DLT` dead-letter topic for each |
 | Email consumer | `EmailNotificationConsumer`: sends PENDING EMAIL jobs; a mail failure marks the job `FAILED` (`retries` / `lastError`) for the republisher; a recipient without an address is `CANCELLED` at once; subject/body come from the channel's template, else the `IN_APP` one |
+| Push consumer | `PushNotificationConsumer`: sends PENDING PUSH jobs to every reachable phone of the employee through Firebase (HTTP v1); quiet hours as for `IN_APP`; `SENT` once one phone got it; all sends failed → `FAILED` for the republisher; no phone left → `CANCELLED`; a token Firebase reports as unregistered is deleted. The message data (`notificationId`, `eventType`, `entityType`, `entityId`, `severity`) lets the app open the record |
 | Producer | idempotent, `acks=all`, `retries=3`, key = `recipientId` |
 | Consumer | group `notification-inapp-consumer-group`, concurrency 2, `AckMode.MANUAL_IMMEDIATE` |
 | Broker (docker-compose) | single KRaft node (`apache/kafka:4.1.2`), replication factor 1, auto-create off (topics declared by the app). Production: RF 3, `min.insync.replicas` 2, SASL_SSL, see [`deployment/KAFKA.md`](../../deployment/KAFKA.md) |
@@ -533,6 +535,9 @@ Access shorthand: **Auth** = any authenticated employee; **Self/Admin** = the pa
 | `GET` | `/api/v1/notifications/stream/me` | Auth (Bearer header or `?ticket=`) | SSE stream — real-time push (`text/event-stream`) |
 | `GET` | `/api/v1/notifications/{id}` | Recipient or admin | Get notification by ID |
 | `PUT` | `/api/v1/notifications/{id}/read` | Recipient or admin | Mark as read (checked in the service: non-recipient → 403 `NOT_NOTIFICATION_RECIPIENT`; admins unaffected) |
+| `POST` | `/api/v1/notifications/me/devices` | Auth | Register this phone for push: `{token, platform: ANDROID\|IOS, deviceName?}`. Call after sign-in, on app start, after a password change and when Firebase issues a new token |
+| `GET` | `/api/v1/notifications/me/devices` | Auth | My phones that receive push notifications |
+| `DELETE` | `/api/v1/notifications/me/devices/{id}` | Auth | Stop push on one of my phones |
 
 ### Notifications — by recipient / admin tooling
 

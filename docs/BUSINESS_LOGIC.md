@@ -532,6 +532,8 @@ Sections 9–11 form the sales pipeline: an inquiry (lead) is converted into a r
 - ✅ **MUST** — If `motorcycleId` is provided, the motorcycle must exist
 - ✅ **MUST** — Only one of `carId` or `motorcycleId` should be set; `vehicleType` discriminator must match
 - ✅ **MUST** — Inquiry starts with `status = OPEN`
+- ✅ **MUST** — If `assignedEmployeeId` is set, the employee must exist (`404`); it can also be changed on update
+- Optional `followUpDate` (date): when the client should be contacted next. The sales dashboard counts it, and `GET /inquiries/search?followUpBy=` lists open leads due by a day
 
 **Side Effects:**
 1. ✅ Inquiry record is persisted
@@ -687,7 +689,7 @@ IN_PROGRESS → CLOSED
 
 ### 10.5 Convert Reservation to Sale
 
-**Triggered by:** `POST /api/v1/reservations/{id}/convert-to-sale` with optional body `{ "employeeId": 7 }`
+**Triggered by:** `POST /api/v1/reservations/{id}/convert-to-sale` with optional body `{ "employeeId": 7, "salePrice": 24000, "commissionRate": 3, "paymentMethod": "CASH" }`
 
 **Who can perform:** `SA`, `AD`, `SL`
 
@@ -697,7 +699,7 @@ IN_PROGRESS → CLOSED
 - ✅ **MUST** — The selling employee must exist; `employeeId` defaults to the current employee when omitted
 
 **Side Effects:** Identical to creating a sale (see BL 11.1) plus:
-1. ✅ Sale is created at the vehicle's `sellingPrice` with a default 5% commission rate, and returned as `SaleResponse`
+1. ✅ Sale is created with the agreed `salePrice`, `commissionRate` and `paymentMethod`, and returned as `SaleResponse`. Defaults: the vehicle's `sellingPrice`, 5 %, no payment method
 2. ✅ Reservation becomes `FULFILLED` (terminal: it can no longer be cancelled, edited or expired; 409 `RESERVATION_FULFILLED`)
 3. Follows all Sale creation side effects
 
@@ -795,9 +797,9 @@ IN_PROGRESS → CLOSED
 - ✅ **MUST** — `amount` must be greater than 0
 - ✅ **MUST** — `transactionDate` must not be in the future
 - ✅ **MUST** — `transactionType` must be a valid enum value
-- ✅ **MUST** — `vehicleType` is always set (`CAR` or `MOTORCYCLE`); exactly one of `carId` / `motorcycleId` should be set. Since V24 `car_id` is nullable so motorcycle-only transactions can be stored; the car-XOR-motorcycle rule is enforced in the service layer (MySQL cannot add the CHECK constraint)
+- ✅ **MUST** — At most one of `carId` / `motorcycleId` (`409 MULTIPLE_VEHICLES`), and the vehicle must exist. Without a vehicle (rent, salaries, other overheads) `vehicleType` is empty too (V43). The rule lives in the service layer (MySQL cannot add the CHECK constraint)
 - Reads (`GET /api/v1/financial-transactions/**`, including `/summary`): `SA`, `AD`, `FI`. `/summary` returns `FinancialSummaryResponse` (`totalsByType`, `salesByPaymentMethod` taken from sales, `transactionCount`)
-- ⚠️ **Known issue:** transactions have no payment-method field, so `GET /financial-transactions/payment-method/{method}` and the search `paymentMethod` filter currently fail
+- Every row has an optional `paymentMethod` (V37); it can be filtered by it
 
 **Side Effects:**
 1. ✅ Transaction record is persisted
@@ -912,7 +914,7 @@ Returns a `TaskBoardResponse` with one column per status (`TODO`, `IN_PROGRESS`,
 **Validations:**
 - ✅ **MUST** — `type` and `startTime` are required
 - ✅ **MUST** — `endTime` must be after `startTime` (`409 INVALID_END_TIME`)
-- ✅ **MUST** — Either `carId` or `motorcycleId` must be provided (`@VehicleIdRequired`, `422` otherwise)
+- A vehicle is optional: meetings and other appointments need none
 - ✅ **MUST** — If `carId` is set, the car must exist; same for `motorcycleId`
 - ✅ **MUST** — Only one of `carId` or `motorcycleId` should be linked per event (`409 MULTIPLE_VEHICLES`)
 - ✅ **MUST** — If `clientId` is set, the client must exist (`404`)
@@ -922,7 +924,7 @@ Returns a `TaskBoardResponse` with one column per status (`TODO`, `IN_PROGRESS`,
 **Side Effects:**
 1. ✅ Event record is persisted
 2. 🔔 **Notify Participants** — *Proposed; not implemented (no notification is sent to the client or attendees on create)*
-3. ✅ **Test Drive Events** — If `type = TEST_DRIVE` and a car is linked, the car status is set to `RESERVED` unless it is already `RESERVED` or `SOLD`
+3. ✅ **No status change** — an event never reserves the vehicle. Until V44 a `TEST_DRIVE` event set its car to `RESERVED` and nothing released it; V44 set those cars back to `AVAILABLE`
 4. 📝 **Audit Log**
 
 ---
@@ -1144,7 +1146,7 @@ These are the rules enforced by the services and advertised to clients through `
 - **Car statuses:** `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE`. There is no `UNDER_INSPECTION` or `IN_TRANSIT`.
 - **Motorcycle statuses:** `AVAILABLE`, `RESERVED`, `SOLD`, `MAINTENANCE`, `INSPECTION_PENDING`, `ON_HOLD`, `DAMAGED`, `TRANSFER_PENDING`, `EXPORTED`.
 - **Manual changes** (`PUT /{cars|motorcycles}/{id}/status`, roles `SA`, `AD`, `SM`): cars only `AVAILABLE` ⇄ `MAINTENANCE`; motorcycles may move between any statuses other than `RESERVED` / `SOLD`. No manual change is offered while the vehicle is `RESERVED`.
-- `AVAILABLE` → `RESERVED` only via **reservation creation** (or inquiry conversion); a `TEST_DRIVE` event also reserves a linked car.
+- `AVAILABLE` → `RESERVED` only via **reservation creation** (or inquiry conversion). Calendar events, including `TEST_DRIVE`, never change the status.
 - `RESERVED` → `AVAILABLE` only on reservation **cancel** or **expiry**.
 - → `SOLD` only via **sale creation** (or reservation conversion); setting `SOLD` on the status endpoint → `409 INVALID_STATUS_TRANSITION`.
 - `MAINTENANCE` → `RESERVED` is blocked.
@@ -1193,12 +1195,14 @@ These are the rules enforced by the services and advertised to clients through `
 
 ### Authentication & Authorization
 
-- 🔒 Every API call must include a valid JWT Bearer token, except the public endpoints: `POST /auth/login`, `GET /auth/validate-session`, signed file links (`GET /files/public/{fileId}?exp&sig`) and the SSE stream opened with a one-time ticket (`GET /notifications/stream/me?ticket=…`)
+- 🔒 Every API call must include a valid JWT Bearer token, except the public endpoints: `POST /auth/login`, `POST /auth/refresh` (the refresh token in the body is the credential), `POST /auth/forgot-password`, `POST /auth/reset-password`, `GET /auth/validate-session`, signed file links (`GET /files/public/{fileId}?exp&sig`) and the SSE stream opened with a one-time ticket (`GET /notifications/stream/me?ticket=…`)
 - 🔒 Login failures return a generic `401 AUTHENTICATION_FAILED` for both unknown email and wrong password (no user enumeration); valid credentials on an `INACTIVE` / `SUSPENDED` account return `403 ACCOUNT_INACTIVE`
-- 🔒 Tokens are HS256 JWTs valid for 24 h with no refresh token; a protected call returns `401` with `AUTHENTICATION_REQUIRED` (no token), `TOKEN_EXPIRED` (expired token) or `INVALID_TOKEN` (malformed / forged / wrong-signature token) (`/auth/me` returns `SESSION_EXPIRED`; `/auth/validate-session` answers 200 with `errorCode: TOKEN_EXPIRED`)
+- 🔒 Access tokens are HS256 JWTs valid for 24 h. A login with `rememberMe: true` (mobile app) also returns a refresh token: valid 30 days, usable once, replaced on every `POST /auth/refresh`. Using an old one again more than 30 s later signs that device out (`401 SESSION_EXPIRED`), because the token may have been stolen
+- 🔒 A protected call returns `401` with `AUTHENTICATION_REQUIRED` (no token), `TOKEN_EXPIRED` (expired token) or `INVALID_TOKEN` (malformed / forged / wrong-signature token) (`/auth/me` returns `SESSION_EXPIRED`; `/auth/validate-session` answers 200 with `errorCode: TOKEN_EXPIRED`)
 - 🔒 Permission checks (`@PreAuthorize("hasAuthority('<resource>:<action>')")`, permissions from the employee's roles plus custom grants) run before business logic; return `403 ACCESS_DENIED` if the permission is missing
 - 🔒 Employees manage their own account via `PUT /auth/me/password` (`409 INVALID_CURRENT_PASSWORD` / `PASSWORD_UNCHANGED`) and `PUT /auth/me/profile` (name, phone, profile image). Email, position, roles and status are admin-only
-- ⚠️ **Known gap:** the JWT filter does not re-check employee status, and a password change does not revoke existing tokens — both take effect only when the token expires
+- 🔒 Every request re-checks the employee: a deactivated account, a password change or "sign out everywhere" (`POST /auth/logout-all`) ends all access and refresh tokens at once, and push notifications to those phones stop
+- 🔒 **Purchase price is for administrators.** `purchasePrice` (cars, motorcycles, dashboards) and what reveals it (`profitMargin`; a vehicle's `profit` and `margin` on the finance dashboard) are returned only to holders of `inventory:value` (`SA`, `AD`), and only they may sort by it (`403 PURCHASE_PRICE_RESTRICTED`). `SM` can enter it when adding a vehicle. Ledger rows of type `PURCHASE` still show their amount to `FI`
 - 🔒 **Data scopes are enforced** (`DataScopeFilter`, `ScopeSpecifications`). `SUPER_ADMIN` and internal calls without an authenticated employee (schedulers) are never restricted. Semantics: no `INCLUDE` values for a scope type means unrestricted for that type, otherwise limited to the `INCLUDE` values; `EXCLUDE` values are always removed. Unparseable `LOCATION` values fail closed (restrict to nothing)
   - Scopes apply in **every module**, and all restrictions that apply to a module are combined with AND. The full module table is in [rbac/README.md §6](./rbac/README.md#6-data-scopes-by-module)
   - **`LOCATION` scope** follows the vehicle's storage location: cars and motorcycles (incl. inventory statistics, motorcycle counts / value / average price), storage locations themselves (list, available, detail, capacity, vehicles at location), car and motorcycle inspections, inquiries, sales, reservations, financial transactions and events. Records with no vehicle (an inquiry, ledger row or event without a vehicle) are not location-bound. A vehicle with no location is hidden if any `INCLUDE` exists but visible under `EXCLUDE`-only scopes. Write guards deny update, delete, status change, move (source **and** target location) and create (target location) outside scope

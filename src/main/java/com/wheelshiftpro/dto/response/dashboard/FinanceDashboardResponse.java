@@ -96,6 +96,7 @@ public class FinanceDashboardResponse {
         private String vinNumber;
         private String make;
         private String model;
+        /** Purchase price, profit and margin: administrators only. */
         private BigDecimal purchasePrice;
         private BigDecimal sellingPrice;
         private BigDecimal profit;
@@ -112,6 +113,7 @@ public class FinanceDashboardResponse {
     public static class AgingAnalysis {
         private Long overduePayments;
         private BigDecimal overdueAmount;
+        /** Active reservations whose deposit has not been paid. */
         private Long pendingDeposits;
     }
 

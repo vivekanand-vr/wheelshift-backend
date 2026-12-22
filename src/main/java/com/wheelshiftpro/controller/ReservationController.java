@@ -117,7 +117,8 @@ public class ReservationController {
     }
 
     @PostMapping("/{id}/convert-to-sale")
-    @Operation(summary = "Convert to sale", description = "Converts a reservation to a completed sale")
+    @Operation(summary = "Convert to sale", description = "Converts a reservation to a completed sale. "
+            + "salePrice defaults to the listed selling price, commissionRate to 5 %")
     @PreAuthorize("hasAuthority('" + Perm.RESERVATIONS_CONVERT + "')")
     public ResponseEntity<ApiResponse<SaleResponse>> convertToSale(
             @Parameter(description = "Reservation ID") @PathVariable Long id,
@@ -125,7 +126,10 @@ public class ReservationController {
             @Parameter(description = "Deprecated: send {\"employeeId\": …} in the JSON body", deprecated = true) @RequestParam(required = false) Long employeeId) {
         Long salesperson = ActionParams.optional(body, ConvertToSaleRequest::getEmployeeId, employeeId);
         SaleResponse response = reservationService.convertToSale(id,
-                salesperson != null ? salesperson : CurrentEmployee.requireId());
+                salesperson != null ? salesperson : CurrentEmployee.requireId(),
+                body != null ? body.getSalePrice() : null,
+                body != null ? body.getCommissionRate() : null,
+                body != null ? body.getPaymentMethod() : null);
         return ResponseEntity.ok(ApiResponse.success("Reservation converted to sale successfully", response));
     }
 

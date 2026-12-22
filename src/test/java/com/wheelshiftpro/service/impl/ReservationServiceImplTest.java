@@ -586,6 +586,29 @@ class ReservationServiceImplTest {
         }
 
         @Test
+        @DisplayName("the agreed price, commission rate and payment method replace the defaults")
+        void agreedTerms() {
+            car.setSellingPrice(new BigDecimal("25000.00"));
+            reservation.setStatus(ReservationStatus.CONFIRMED);
+            reservation.setDepositPaid(true);
+            reservation.setVehicleType(VehicleType.CAR);
+            reservation.setCar(car);
+            when(reservationRepository.findById(1L)).thenReturn(Optional.of(reservation));
+            when(employeeRepository.findById(1L)).thenReturn(Optional.of(activeEmployee()));
+            when(saleService.createSale(any(SaleRequest.class))).thenReturn(new SaleResponse());
+            when(reservationRepository.save(any(Reservation.class))).thenReturn(reservation);
+            setUpAuthenticatedEmployee(50L);
+
+            reservationService.convertToSale(1L, 1L, new BigDecimal("24000"), new BigDecimal("3"),
+                    com.wheelshiftpro.enums.PaymentMethod.CASH);
+
+            verify(saleService).createSale(argThat(request ->
+                    request.getSalePrice().compareTo(new BigDecimal("24000")) == 0
+                            && request.getCommissionRate().compareTo(new BigDecimal("3")) == 0
+                            && request.getPaymentMethod() == com.wheelshiftpro.enums.PaymentMethod.CASH));
+        }
+
+        @Test
         @DisplayName("should convert motorcycle reservation to sale successfully")
         void happyPath_motorcycle() {
             // Arrange

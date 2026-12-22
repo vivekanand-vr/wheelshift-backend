@@ -28,6 +28,7 @@ public interface EventMapper {
     @Mapping(source = "client.id", target = "clientId")
     @Mapping(source = "client.name", target = "clientName")
     @Mapping(target = "attendees", expression = "java(toAttendees(event.getAttendees()))")
+    @Mapping(target = "vehicle", expression = "java(VehicleSummaries.of(event.getCar(), event.getMotorcycle()))")
     EventResponse toResponse(Event event);
 
     /** Attendees sorted by name for stable output. */
@@ -46,8 +47,8 @@ public interface EventMapper {
      * Converts EventRequest DTO to Event entity.
      */
     @Mapping(target = "id", ignore = true)
-    @Mapping(source = "carId", target = "car.id")
-    @Mapping(source = "motorcycleId", target = "motorcycle.id")
+    @Mapping(target = "car", ignore = true) // set in the service
+    @Mapping(target = "motorcycle", ignore = true)
     @Mapping(target = "attachmentFileIds", expression = "java(FileUrlBuilder.joinList(request.getAttachmentFileIds()))")
     @Mapping(target = "client", ignore = true)
     @Mapping(target = "attendees", ignore = true)
@@ -64,8 +65,8 @@ public interface EventMapper {
      */
     @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     @Mapping(target = "id", ignore = true)
-    @Mapping(source = "carId", target = "car.id")
-    @Mapping(source = "motorcycleId", target = "motorcycle.id")
+    @Mapping(target = "car", ignore = true) // set in the service
+    @Mapping(target = "motorcycle", ignore = true)
     @Mapping(target = "attachmentFileIds", source = "attachmentFileIds", qualifiedByName = "joinFileIds")
     @Mapping(target = "client", ignore = true)
     @Mapping(target = "attendees", ignore = true)

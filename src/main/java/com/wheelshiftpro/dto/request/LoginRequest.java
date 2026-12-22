@@ -22,4 +22,7 @@ public class LoginRequest {
 
     @NotBlank(message = "Password is required")
     private String password;
+
+    /** True to also get a {@code refreshToken} (mobile app). Leave it out in a browser. */
+    private boolean rememberMe;
 }

@@ -1,5 +1,6 @@
 package com.wheelshiftpro.dto.response;
 
+import java.time.LocalDate;
 import com.wheelshiftpro.enums.InquiryStatus;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -23,6 +24,8 @@ public class InquiryResponse {
     private String carVin;
     private Long motorcycleId;
     private String motorcycleVin;
+    /** Make, model, price, photo … of the linked vehicle; null without one. */
+    private VehicleSummaryResponse vehicle;
     private Long clientId;
     private String clientName;
     private String clientEmail;
@@ -32,7 +35,9 @@ public class InquiryResponse {
     private String message;
     private InquiryStatus status;
     private String response;
+    /** When the response text was last written. */
     private LocalDateTime responseDate;
+    private LocalDate followUpDate;
     private List<String> attachmentFileIds;
     private List<String> attachmentFileUrls;
     private LocalDateTime createdAt;

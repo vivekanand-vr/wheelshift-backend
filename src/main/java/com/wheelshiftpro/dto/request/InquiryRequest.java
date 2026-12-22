@@ -1,5 +1,6 @@
 package com.wheelshiftpro.dto.request;
 
+import java.time.LocalDate;
 import com.wheelshiftpro.enums.InquiryStatus;
 import com.wheelshiftpro.validation.VehicleIdRequired;
 import jakarta.validation.constraints.NotNull;
@@ -37,6 +38,9 @@ public class InquiryRequest {
     private InquiryStatus status;
 
     private String response;
+
+    /** Next planned contact with the client. On update, null leaves it unchanged. */
+    private LocalDate followUpDate;
 
     private List<String> attachmentFileIds;
 }

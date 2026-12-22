@@ -95,7 +95,7 @@
   "variable": [
     {
       "key": "wsAuthLib",
-      "value": "var wsAuth = (function () {\n  // Roles that have credentials in the environment (email_<ROLE> / password_<ROLE>).\n  var ROLES = ['SUPER_ADMIN', 'ADMIN', 'SALES', 'INSPECTOR', 'FINANCE', 'STORE_MANAGER', 'SCOPED'];\n  var MARGIN_MS = 30000; // refresh 30 s before the token expires\n\n  function env(k) { return pm.environment.get(k); }\n  function setEnv(k, v) { pm.environment.set(k, v); }\n\n  // tokenExpiresAt is an Instant: ISO-8601 string (or epoch seconds/ms). Stored as epoch ms.\n  function toEpochMs(v) {\n    if (v === null || v === undefined || v === '') { return Date.now() + 60 * 60 * 1000; }\n    if (typeof v === 'number') { return v < 1e12 ? v * 1000 : v; }\n    var t = Date.parse(v);\n    return isNaN(t) ? Date.now() + 60 * 60 * 1000 : t;\n  }\n\n  function isFresh(tokenVar, expVar) {\n    var token = env(tokenVar);\n    var exp = Number(env(expVar) || 0);\n    return !!token && exp - MARGIN_MS > Date.now();\n  }\n\n  function storeSession(data, tokenVar, expVar, role) {\n    setEnv(tokenVar, data.accessToken);\n    setEnv(expVar, String(toEpochMs(data.tokenExpiresAt)));\n    if (role && data.employeeId !== undefined && data.employeeId !== null) {\n      setEnv('employeeId_' + role, String(data.employeeId));\n    }\n  }\n\n  // The API has no refresh endpoint (stateless JWT, no refresh token), so \"refresh\" = log in again.\n  function login(role, tokenVar, expVar) {\n    var email = env('email_' + role);\n    var password = env('password_' + role);\n    if (!email || !password) {\n      console.warn('[wsAuth] no credentials in environment for role ' + role + ' (email_' + role + ' / password_' + role + ')');\n      return;\n    }\n    pm.sendRequest({\n      url: env('baseUrl') + '/api/v1/auth/login',\n      method: 'POST',\n      header: [{ key: 'Content-Type', value: 'application/json' }],\n      body: { mode: 'raw', raw: JSON.stringify({ email: email, password: password }) }\n    }, function (err, res) {\n      if (err) { console.error('[wsAuth] login as ' + role + ' failed: ' + err); return; }\n      if (res.code !== 200) { console.error('[wsAuth] login as ' + role + ' failed: HTTP ' + res.code + ' ' + res.text()); return; }\n      storeSession(res.json().data, tokenVar, expVar, role);\n      console.log('[wsAuth] logged in as ' + role + ' -> ' + tokenVar);\n    });\n  }\n\n  return {\n    ROLES: ROLES,\n    storeSession: storeSession,\n    toEpochMs: toEpochMs,\n    // Main token used by the collection-level Bearer {{accessToken}} auth (SUPER_ADMIN unless mainRole is set).\n    ensureMain: function () {\n      if (!isFresh('accessToken', 'tokenExpiresAt')) {\n        login(env('mainRole') || 'SUPER_ADMIN', 'accessToken', 'tokenExpiresAt');\n      }\n    },\n    // Per-role token used by requests whose auth is Bearer {{token_<ROLE>}}.\n    ensureRole: function (role) {\n      if (!isFresh('token_' + role, 'tokenExpiresAt_' + role)) {\n        login(role, 'token_' + role, 'tokenExpiresAt_' + role);\n      }\n    },\n    forgetRole: function (role) { setEnv('token_' + role, ''); setEnv('tokenExpiresAt_' + role, ''); },\n    clearAll: function () {\n      setEnv('accessToken', ''); setEnv('tokenExpiresAt', '');\n      ROLES.forEach(function (r) { setEnv('token_' + r, ''); setEnv('tokenExpiresAt_' + r, ''); });\n    }\n  };\n})();",
+      "value": "var wsAuth = (function () {\n  // Roles that have credentials in the environment (email_<ROLE> / password_<ROLE>).\n  var ROLES = ['SUPER_ADMIN', 'ADMIN', 'SALES', 'INSPECTOR', 'FINANCE', 'STORE_MANAGER', 'SCOPED'];\n  var MARGIN_MS = 30000; // refresh 30 s before the token expires\n\n  function env(k) { return pm.environment.get(k); }\n  function setEnv(k, v) { pm.environment.set(k, v); }\n\n  // tokenExpiresAt is an Instant: ISO-8601 string (or epoch seconds/ms). Stored as epoch ms.\n  function toEpochMs(v) {\n    if (v === null || v === undefined || v === '') { return Date.now() + 60 * 60 * 1000; }\n    if (typeof v === 'number') { return v < 1e12 ? v * 1000 : v; }\n    var t = Date.parse(v);\n    return isNaN(t) ? Date.now() + 60 * 60 * 1000 : t;\n  }\n\n  function isFresh(tokenVar, expVar) {\n    var token = env(tokenVar);\n    var exp = Number(env(expVar) || 0);\n    return !!token && exp - MARGIN_MS > Date.now();\n  }\n\n  function storeSession(data, tokenVar, expVar, role) {\n    setEnv(tokenVar, data.accessToken);\n    setEnv(expVar, String(toEpochMs(data.tokenExpiresAt)));\n    if (role && data.employeeId !== undefined && data.employeeId !== null) {\n      setEnv('employeeId_' + role, String(data.employeeId));\n    }\n  }\n\n  // Refresh tokens are for the mobile app; here \"refresh\" simply means logging in again.\n  function login(role, tokenVar, expVar) {\n    var email = env('email_' + role);\n    var password = env('password_' + role);\n    if (!email || !password) {\n      console.warn('[wsAuth] no credentials in environment for role ' + role + ' (email_' + role + ' / password_' + role + ')');\n      return;\n    }\n    pm.sendRequest({\n      url: env('baseUrl') + '/api/v1/auth/login',\n      method: 'POST',\n      header: [{ key: 'Content-Type', value: 'application/json' }],\n      body: { mode: 'raw', raw: JSON.stringify({ email: email, password: password }) }\n    }, function (err, res) {\n      if (err) { console.error('[wsAuth] login as ' + role + ' failed: ' + err); return; }\n      if (res.code !== 200) { console.error('[wsAuth] login as ' + role + ' failed: HTTP ' + res.code + ' ' + res.text()); return; }\n      storeSession(res.json().data, tokenVar, expVar, role);\n      console.log('[wsAuth] logged in as ' + role + ' -> ' + tokenVar);\n    });\n  }\n\n  return {\n    ROLES: ROLES,\n    storeSession: storeSession,\n    toEpochMs: toEpochMs,\n    // Main token used by the collection-level Bearer {{accessToken}} auth (SUPER_ADMIN unless mainRole is set).\n    ensureMain: function () {\n      if (!isFresh('accessToken', 'tokenExpiresAt')) {\n        login(env('mainRole') || 'SUPER_ADMIN', 'accessToken', 'tokenExpiresAt');\n      }\n    },\n    // Per-role token used by requests whose auth is Bearer {{token_<ROLE>}}.\n    ensureRole: function (role) {\n      if (!isFresh('token_' + role, 'tokenExpiresAt_' + role)) {\n        login(role, 'token_' + role, 'tokenExpiresAt_' + role);\n      }\n    },\n    forgetRole: function (role) { setEnv('token_' + role, ''); setEnv('tokenExpiresAt_' + role, ''); },\n    clearAll: function () {\n      setEnv('accessToken', ''); setEnv('tokenExpiresAt', '');\n      ROLES.forEach(function (r) { setEnv('token_' + r, ''); setEnv('tokenExpiresAt_' + r, ''); });\n    }\n  };\n})();",
       "type": "string",
       "description": "Shared auth helper. Loaded with eval() by the collection and role-specific pre-request scripts."
     }
@@ -959,6 +959,308 @@
                 {
                   "key": "token",
                   "value": "{{token_ADMIN}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Phones (push notifications)",
+      "item": [
+        {
+          "name": "Register my phone (SALES) — 200",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SALES');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "if (pm.response.code === 200) { pm.environment.set('pushDeviceId', String(json.data.id)); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/me/devices",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "me",
+                "devices"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SALES}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"postman-{{uniq}}\",\n  \"platform\": \"ANDROID\",\n  \"deviceName\": \"Postman test phone\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "My phones (SALES) — 200",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SALES');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });",
+                  "pm.test('Contains the phone', function () { pm.expect(json.data.map(function (x) { return x.id; })).to.include(Number(pm.environment.get('pushDeviceId'))); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/me/devices",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "me",
+                "devices"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SALES}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Remove someone else's phone (FINANCE) — 404",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('FINANCE');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 404', function () { pm.response.to.have.status(404); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is RESOURCE_NOT_FOUND', function () { pm.expect(json.code).to.eql('RESOURCE_NOT_FOUND'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/me/devices/{{pushDeviceId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "me",
+                "devices",
+                "{{pushDeviceId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_FINANCE}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Register — missing token and platform — 422",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SALES');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 422', function () { pm.response.to.have.status(422); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Error code is VALIDATION_ERROR', function () { pm.expect(json.code).to.eql('VALIDATION_ERROR'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/me/devices",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "me",
+                "devices"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SALES}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{ }",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Remove my phone (SALES) — 200",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "eval(pm.collectionVariables.get('wsAuthLib'));",
+                  "wsAuth.ensureRole('SALES');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "var json = {}; try { json = pm.response.json(); } catch (e) { }",
+                  "pm.test('Envelope: success = true', function () { pm.expect(json.success).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/me/devices/{{pushDeviceId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "me",
+                "devices",
+                "{{pushDeviceId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token_SALES}}",
                   "type": "string"
                 }
               ]

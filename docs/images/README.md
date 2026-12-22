@@ -15,7 +15,7 @@ PNG diagrams used across the docs. Each is rendered from a Graphviz source in [`
 | `reservation-status-fsm.png` | Reservation states | BUSINESS_LOGIC, frontend plan |
 | `task-status-fsm.png` | Task states and who may move them | BUSINESS_LOGIC, tasks, frontend plan |
 | `sales-pipeline.png` | Inquiry → reservation → sale with side effects | README, BUSINESS_LOGIC, PRODUCT_DOCUMENTATION |
-| `notification-delivery.png` | Event → Kafka → rules → Redis → SSE | notifications, frontend plan |
+| `notification-delivery.png` | Event → Kafka → rules → Redis → SSE, or Firebase | notifications, frontend plan |
 | `notification-entities.png` | The five notification tables, their two FKs and two lookups | notifications |
 | `notification-processing.png` | Class-by-class path from a service call to the browser | notifications |
 | `notification-kafka-redis.png` | Partitions, consumer group and Redis fan-out across instances (dev vs production broker) | notifications |

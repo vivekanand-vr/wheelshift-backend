@@ -7,8 +7,8 @@ digraph NotificationDelivery {
   evt   [label="NotificationEvent persisted\n(after DB commit)", fillcolor="#dbeafe"];
   pref  [label="Preference checks\nopt-out (enabled=false) · severity threshold", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
   skip  [label="No job created", shape=note, fillcolor="#f1f5f9"];
-  job   [label="NotificationJob (IN_APP / EMAIL)\ndedup key", fillcolor="#dbeafe"];
-  kafka [label="Kafka  notification.jobs.inapp / .email", shape=cylinder, fillcolor="#ffedd5"];
+  job   [label="NotificationJob (IN_APP / EMAIL / PUSH)\ndedup key", fillcolor="#dbeafe"];
+  kafka [label="Kafka  notification.jobs.inapp / .email / .push", shape=cylinder, fillcolor="#ffedd5"];
   cons  [label="NotificationKafkaConsumer\n(manual ack)", fillcolor="#dbeafe"];
   quiet [label="Quiet hours\nor DIGEST?", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
   sched [label="status = SCHEDULED\nNotificationDigestScheduler (hourly)\nsends one summary", fillcolor="#fef3c7"];
@@ -26,5 +26,7 @@ digraph NotificationDelivery {
   sched -> pub [style=dashed];
   pub -> sse;
   sse -> ui [label=" text/event-stream"];
+  push  [label="PushNotificationConsumer\n→ Firebase → phone (mobile app)", fillcolor="#dcfce7"];
+  kafka -> push [label=" PUSH jobs"];
   tick -> ui [style=dashed, arrowhead=none];
 }

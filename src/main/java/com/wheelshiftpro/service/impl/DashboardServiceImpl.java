@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.security.PurchasePriceAccess;
+import com.wheelshiftpro.enums.notifications.NotificationSeverity;
 import com.wheelshiftpro.enums.notifications.NotificationChannel;
 
 import org.springframework.beans.factory.ObjectProvider;
@@ -121,7 +123,7 @@ public class DashboardServiceImpl implements DashboardService {
         log.info("Fetching inspector dashboard for employee: {}", employeeId);
 
         return InspectorDashboardResponse.builder()
-                .inspectionQueue(buildInspectionQueue())
+                .inspectionQueue(buildInspectionQueue(employeeId))
                 .personalStats(buildInspectorPersonalStats(employeeId))
                 .vehicleStatus(buildVehicleStatus())
                 .assignedTasks(buildAssignedTasks(employeeId))
@@ -300,7 +302,7 @@ public class DashboardServiceImpl implements DashboardService {
                 .model(car.getCarModel().getModel())
                 .year(car.getYear())
                 .daysInInventory(calculateDaysInInventory(car.getPurchaseDate()))
-                .purchasePrice(car.getPurchasePrice())
+                .purchasePrice(PurchasePriceAccess.redact(car.getPurchasePrice()))
                 .build()));
         queries.agingMotorcycles(sc(), cutoffDate, 10).forEach(m -> items.add(AgingInventoryItem.builder()
                 .vehicleType("MOTORCYCLE")
@@ -310,7 +312,7 @@ public class DashboardServiceImpl implements DashboardService {
                 .model(m.getMotorcycleModel() != null ? m.getMotorcycleModel().getModel() : null)
                 .year(m.getManufactureYear())
                 .daysInInventory(calculateDaysInInventory(m.getPurchaseDate()))
-                .purchasePrice(m.getPurchasePrice())
+                .purchasePrice(PurchasePriceAccess.redact(m.getPurchasePrice()))
                 .build()));
         return items.stream()
                 .sorted(java.util.Comparator.comparing(AgingInventoryItem::getDaysInInventory,
@@ -327,10 +329,10 @@ public class DashboardServiceImpl implements DashboardService {
         recentSales.forEach(sale -> activities.add(ActivityLog.builder()
                 .id(sale.getId())
                 .type("SALE")
-                .description(String.format("%s %s sold for $%,.2f",
+                .description(String.format("%s %s sold",
                         sale.getMotorcycle() != null ? "Motorcycle" : "Car",
-                        sale.getMotorcycle() != null ? sale.getMotorcycle().getVinNumber() : sale.getCar().getVinNumber(),
-                        sale.getSalePrice()))
+                        sale.getMotorcycle() != null ? sale.getMotorcycle().getVinNumber() : sale.getCar().getVinNumber()))
+                .amount(sale.getSalePrice())
                 .entityType("SALE")
                 .entityId(sale.getId().toString())
                 .timestamp(sale.getSaleDate().format(DATE_FORMATTER))
@@ -362,8 +364,7 @@ public class DashboardServiceImpl implements DashboardService {
         long expiringReservations = queries.reservationsExpiringBefore(sc(),
                 ReservationStatus.CONFIRMED, threeDaysFromNow);
 
-        // Not available: there is no definition of "inspection due" yet (see GET /car-inspections/requiring-inspection)
-        Long inspectionsDue = null;
+        long inspectionsDue = queries.requiringInspection(sc(), inspectionCutoff());
 
         // Check locations near capacity
         List<StorageLocation> locations = locations();
@@ -379,7 +380,7 @@ public class DashboardServiceImpl implements DashboardService {
         if (expiringReservations > 0) {
             details.add(AlertDetail.builder()
                     .type("EXPIRING_RESERVATIONS")
-                    .severity("WARNING")
+                    .severity(NotificationSeverity.WARN.name())
                     .message(expiringReservations + " reservation(s) expiring soon")
                     .entityType("RESERVATION")
                     .build());
@@ -424,11 +425,11 @@ public class DashboardServiceImpl implements DashboardService {
     private SalesPipeline buildSalesPipeline(Long employeeId) {
         Map<String, Long> inquiriesByStatus = queries.assignedInquiriesByStatus(sc(), employeeId);
 
-        // Not available: inquiries have no follow-up date yet
+        LocalDate today = LocalDate.now();
         return SalesPipeline.builder()
                 .inquiriesByStatus(inquiriesByStatus)
-                .followUpToday(null)
-                .followUpThisWeek(null)
+                .followUpToday(queries.followUpsDue(sc(), employeeId, today))
+                .followUpThisWeek(queries.followUpsDue(sc(), employeeId, today.with(java.time.DayOfWeek.SUNDAY)))
                 .build();
     }
 
@@ -475,8 +476,7 @@ public class DashboardServiceImpl implements DashboardService {
         long pendingResponses = inquiryRepository.countByAssignedEmployeeIdAndStatus(
                 employeeId, InquiryStatus.OPEN);
 
-        long followUpsDue = inquiryRepository.countByAssignedEmployeeIdAndStatus(
-                employeeId, InquiryStatus.IN_PROGRESS);
+        long followUpsDue = queries.followUpsDue(sc(), employeeId, LocalDate.now());
 
         LocalDateTime threeDaysFromNow = LocalDateTime.now().plusDays(3);
         // Scoped like every other figure (it used to count every reservation in the company)
@@ -538,20 +538,28 @@ public class DashboardServiceImpl implements DashboardService {
 
     // ===== INSPECTOR DASHBOARD BUILDERS =====
 
-    /** Not available: inspections are not scheduled in the system yet (no due or scheduled dates). */
-    private InspectionQueue buildInspectionQueue() {
+    /**
+     * Pending = vehicles in stock with no inspection in the last year; overdue = those of them that were inspected
+     * before. Scheduled = INSPECTION calendar events the employee attends.
+     */
+    private InspectionQueue buildInspectionQueue(Long employeeId) {
+        LocalDate today = LocalDate.now();
+        LocalDate monday = today.with(java.time.DayOfWeek.MONDAY);
         return InspectionQueue.builder()
-                .pendingInspections(null)
-                .scheduledToday(null)
-                .scheduledThisWeek(null)
-                .overdue(null)
+                .pendingInspections(queries.requiringInspection(sc(), inspectionCutoff()))
+                .scheduledToday(queries.inspectionEventsOf(employeeId, today.atStartOfDay(),
+                        today.plusDays(1).atStartOfDay()))
+                .scheduledThisWeek(queries.inspectionEventsOf(employeeId, monday.atStartOfDay(),
+                        monday.plusWeeks(1).atStartOfDay()))
+                .overdue(queries.lapsedInspections(sc(), inspectionCutoff()))
                 .build();
     }
 
-    /**
-     * Not available: car inspections do not record who performed them, so there are no per-inspector figures.
-     * (Organisation-wide inspection figures are in {@code vehicleStatus} and {@code recentInspections}.)
-     */
+    /** Vehicles in stock are inspected once a year (same rule as GET /car-inspections/requiring-inspection). */
+    private static LocalDate inspectionCutoff() {
+        return LocalDate.now().minusDays(365);
+    }
+
     /**
      * The employee's own inspections (cars via inspector_id since V38, motorcycles via inspector_id). Inspection
      * duration is not recorded, so avgInspectionTime stays null.
@@ -580,11 +588,7 @@ public class DashboardServiceImpl implements DashboardService {
     }
 
     private InspectorDashboardResponse.VehicleStatus buildVehicleStatus() {
-        // Cars not inspected in the last year (same rule as GET /car-inspections/requiring-inspection)
-        Specification<Car> requiring = CarInspectionServiceImpl.requiringInspection(LocalDate.now().minusDays(365));
-        long needingInspection = scope().filter(ScopeContext::restrictsLocation)
-                .map(s -> carRepository.count(requiring.and(ScopeSpecifications.<Car>vehicles(s))))
-                .orElseGet(() -> carRepository.count(requiring));
+        long needingInspection = queries.requiringInspection(sc(), inspectionCutoff());
         long failedInspections = queries.failedInspections(sc());
         long inMaintenance = carCount(CarStatus.MAINTENANCE) + motorcycleCount(MotorcycleStatus.MAINTENANCE);
 
@@ -616,12 +620,13 @@ public class DashboardServiceImpl implements DashboardService {
     }
 
     private List<InspectorDashboardResponse.LocationSummary> buildLocationSummary() {
+        Map<Long, Long> pending = queries.requiringInspectionByLocation(sc(), inspectionCutoff());
         return locations().stream()
                 .map(location -> InspectorDashboardResponse.LocationSummary.builder()
                         .locationId(location.getId())
                         .locationName(location.getName())
                         .vehicleCount((long) location.getCurrentVehicleCount())
-                        .pendingInspections(null) // not available: inspections are not scheduled
+                        .pendingInspections(pending.getOrDefault(location.getId(), 0L))
                         .build())
                 .collect(Collectors.toList());
     }
@@ -730,10 +735,11 @@ public class DashboardServiceImpl implements DashboardService {
                             : motorcycle != null ? motorcycle.getMotorcycleModel().getMake() : null)
                     .model(car != null ? car.getCarModel().getModel()
                             : motorcycle != null ? motorcycle.getMotorcycleModel().getModel() : null)
-                    .purchasePrice(purchasePrice)
+                    // Profit and margin next to the selling price give the purchase price away: administrators only
+                    .purchasePrice(PurchasePriceAccess.redact(purchasePrice))
                     .sellingPrice(sellingPrice)
-                    .profit(profit)
-                    .margin(Math.round(margin * 100.0) / 100.0)
+                    .profit(PurchasePriceAccess.redact(profit))
+                    .margin(PurchasePriceAccess.redact(Math.round(margin * 100.0) / 100.0))
                     .build());
         }
 
@@ -747,12 +753,12 @@ public class DashboardServiceImpl implements DashboardService {
                 .build();
     }
 
-    /** Not available: payments have no due dates and deposits are not tracked as receivables. */
+    /** Overdue figures are not available: payments have no due dates. */
     private AgingAnalysis buildAgingAnalysis() {
         return AgingAnalysis.builder()
                 .overduePayments(null)
                 .overdueAmount(null)
-                .pendingDeposits(null)
+                .pendingDeposits(queries.unpaidDeposits(sc()))
                 .build();
     }
 
@@ -933,12 +939,13 @@ public class DashboardServiceImpl implements DashboardService {
                 .build();
     }
 
-    /** Not available: turnover needs sale-to-arrival history per category, which is not computed yet. */
+    /** From the sales of the last 12 months; null without sales, categories need at least two to compare. */
     private LocationPerformance buildLocationPerformance() {
+        DashboardQueries.Turnover turnover = queries.turnover(sc(), LocalDate.now().minusYears(1).atStartOfDay());
         return LocationPerformance.builder()
-                .avgTurnoverDays(null)
-                .fastestMovingCategory(null)
-                .slowestMovingCategory(null)
+                .avgTurnoverDays(turnover.avgDays() == null ? null : Math.round(turnover.avgDays() * 10.0) / 10.0)
+                .fastestMovingCategory(turnover.fastestCategory())
+                .slowestMovingCategory(turnover.slowestCategory())
                 .build();
     }
 
@@ -962,7 +969,8 @@ public class DashboardServiceImpl implements DashboardService {
                             .body(jobResponse.getMessage() != null ? jobResponse.getMessage() : "")
                             .entityType(jobResponse.getEntityType() != null ? jobResponse.getEntityType() : "")
                             .entityId(jobResponse.getEntityId() != null ? jobResponse.getEntityId().toString() : null)
-                            .severity("INFO")
+                            .severity((jobResponse.getSeverity() != null
+                                    ? jobResponse.getSeverity() : NotificationSeverity.INFO).name())
                             .createdAt(jobResponse.getCreatedAt() != null ? 
                                     jobResponse.getCreatedAt().format(DATE_FORMATTER) : "")
                             .isRead(jobResponse.getReadAt() != null)

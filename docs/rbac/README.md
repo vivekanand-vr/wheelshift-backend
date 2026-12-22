@@ -1,6 +1,6 @@
 # Role-Based Access Control (RBAC)
 
-**Last updated:** December 10, 2026 · **Applies to:** `master` (Flyway V1–V42; RBAC catalog synchronised at start-up)
+**Last updated:** December 22, 2026 · **Applies to:** `master` (Flyway V1–V47; RBAC catalog synchronised at start-up)
 
 This is the single reference for access control in WheelShift: the five layers a request passes, the permission catalog and the role → permission matrix (both defined in code), which permission every endpoint checks, custom per-employee grants, record ACLs, data scopes, the rules for who may change whose access, the administration API, and the checklist for adding endpoints and permissions.
 
@@ -102,7 +102,7 @@ Naming: `resource:action`, resource plural and kebab-case (`vehicle-models`, `au
 | `motorcycles:write` | Vehicles | Create and update motorcycles, move them, change their status, VIN/registration checks |
 | `motorcycles:delete` | Vehicles | Delete motorcycles |
 | `inventory:statistics` | Vehicles | Car inventory statistics, motorcycle counts by status and average selling price |
-| `inventory:value` | Vehicles | Total inventory value of cars and motorcycles |
+| `inventory:value` | Vehicles | Vehicle purchase price and profit, total inventory value of cars and motorcycles |
 | `vehicle-models:read` | Vehicles | View car and motorcycle models (makes, variants, fuel/body types) |
 | `vehicle-models:write` | Vehicles | Create and update car and motorcycle models |
 | `vehicle-models:delete` | Vehicles | Delete car and motorcycle models |
@@ -175,7 +175,7 @@ Naming: `resource:action`, resource plural and kebab-case (`vehicle-models`, `au
 
 SA = SUPER_ADMIN, AD = ADMIN, SL = SALES, IN = INSPECTOR, FI = FINANCE, SM = STORE_MANAGER. Returned by `GET /api/v1/rbac/permissions/matrix`.
 
-The matrix was derived from the role lists the endpoints had when they were gated with `hasAnyRole(...)`, so **every role kept exactly the endpoint access it had**; `EndpointAccessMatrixTest` proves it against the recorded baseline (`src/test/resources/rbac/endpoint-roles-baseline.csv`). Notable consequences: ADMIN does **not** hold `transactions:update`, `transactions:delete`, `sales:delete`, `notification-templates:delete`, `rbac:acl:purge` or `rbac:permissions:grant`; those are SUPER_ADMIN-only (and FINANCE for `transactions:update`).
+The matrix was derived from the role lists the endpoints had when they were gated with `hasAnyRole(...)`, so **every role kept exactly the endpoint access it had** (one deliberate change since: `STORE_MANAGER` may read reservations, because it holds and hands over the vehicles); `EndpointAccessMatrixTest` proves it against the recorded baseline (`src/test/resources/rbac/endpoint-roles-baseline.csv`). `inventory:value` also decides who sees a purchase price: without it, `purchasePrice` and `profitMargin` are left out of every vehicle and dashboard response, and sorting by purchase price is refused (`PurchasePriceAccess`). Granting it as a custom permission shows the prices to that employee. Notable consequences: ADMIN does **not** hold `transactions:update`, `transactions:delete`, `sales:delete`, `notification-templates:delete`, `rbac:acl:purge` or `rbac:permissions:grant`; those are SUPER_ADMIN-only (and FINANCE for `transactions:update`).
 
 | Permission | SA | AD | SL | IN | FI | SM |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|
@@ -208,7 +208,7 @@ The matrix was derived from the role lists the endpoints had when they were gate
 | `inquiries:convert` | ✓ | ✓ | ✓ |  |  |  |
 | `inquiries:delete` | ✓ | ✓ |  |  |  |  |
 | `lead-scoring:read` | ✓ | ✓ | ✓ |  |  | ✓ |
-| `reservations:read` | ✓ | ✓ | ✓ |  | ✓ |  |
+| `reservations:read` | ✓ | ✓ | ✓ |  | ✓ | ✓ |
 | `reservations:write` | ✓ | ✓ | ✓ |  |  |  |
 | `reservations:convert` | ✓ | ✓ | ✓ |  |  |  |
 | `reservations:deposit` | ✓ | ✓ | ✓ |  | ✓ |  |
@@ -254,7 +254,7 @@ The matrix was derived from the role lists the endpoints had when they were gate
 | `rbac:acl:manage` | ✓ | ✓ |  |  |  |  |
 | `rbac:acl:purge` | ✓ |  |  |  |  |  |
 | `rbac:permissions:grant` | ✓ |  |  |  |  |  |
-| **Total** | 75 | 69 | 27 | 15 | 20 | 26 |
+| **Total** | 75 | 69 | 27 | 15 | 20 | 27 |
 
 ### 4.3 Seed accounts (development)
 
@@ -280,12 +280,15 @@ Generated from the controllers' `@PreAuthorize` annotations by `scripts/rbac_doc
 | Endpoint | Permission | Or (record ACL) | Roles by default |
 |---|---|---|---|
 | `POST /auth/login` | public |  |  |
+| `POST /auth/refresh` | public (refresh token in the body) |  |  |
+| `POST /auth/forgot-password` | public |  |  |
+| `POST /auth/reset-password` | public (token from the email) |  |  |
 | `GET /auth/me` | signed-in (self-service, token checked in the controller) |  | all |
 | `PUT /auth/me/password` | signed-in (self-service, token checked in the controller) |  | all |
 | `PUT /auth/me/profile` | signed-in (self-service, token checked in the controller) |  | all |
-| `GET /auth/validate-session` | signed-in (self-service, token checked in the controller) |  | all |
-| `POST /auth/logout` | signed-in (self-service, token checked in the controller) |  | all |
+| `GET /auth/validate-session` | public |  |  |
 | `POST /auth/logout-all` | signed-in (self-service, token checked in the controller) |  | all |
+| `POST /auth/logout` | public |  |  |
 
 #### Cars
 
@@ -445,12 +448,12 @@ Generated from the controllers' `@PreAuthorize` annotations by `scripts/rbac_doc
 |---|---|---|---|
 | `POST /reservations` | `reservations:write` |  | SA, AD, SL |
 | `PUT /reservations/{id}` | `reservations:write` | ACL WRITE on RESERVATION | SA, AD, SL |
-| `GET /reservations/{id}` | `reservations:read` | ACL READ on RESERVATION | SA, AD, SL, FI |
-| `GET /reservations` | `reservations:read` |  | SA, AD, SL, FI |
-| `GET /reservations/status/{status}` | `reservations:read` |  | SA, AD, SL, FI |
-| `GET /reservations/client/{clientId}` | `reservations:read` |  | SA, AD, SL, FI |
-| `GET /reservations/active` | `reservations:read` |  | SA, AD, SL, FI |
-| `GET /reservations/expiring` | `reservations:read` |  | SA, AD, SL, FI |
+| `GET /reservations/{id}` | `reservations:read` | ACL READ on RESERVATION | SA, AD, SL, FI, SM |
+| `GET /reservations` | `reservations:read` |  | SA, AD, SL, FI, SM |
+| `GET /reservations/status/{status}` | `reservations:read` |  | SA, AD, SL, FI, SM |
+| `GET /reservations/client/{clientId}` | `reservations:read` |  | SA, AD, SL, FI, SM |
+| `GET /reservations/active` | `reservations:read` |  | SA, AD, SL, FI, SM |
+| `GET /reservations/expiring` | `reservations:read` |  | SA, AD, SL, FI, SM |
 | `POST /reservations/{id}/convert-to-sale` | `reservations:convert` |  | SA, AD, SL |
 | `POST /reservations/{id}/cancel` | `reservations:write` |  | SA, AD, SL |
 | `PUT /reservations/{id}/deposit-status` | `reservations:deposit` |  | SA, AD, SL, FI |
@@ -502,6 +505,7 @@ Generated from the controllers' `@PreAuthorize` annotations by `scripts/rbac_doc
 | `GET /employees/lookup` | `employees:lookup` |  | all |
 | `GET /employees/active` | `employees:read` |  | SA, AD |
 | `PUT /employees/{id}/status` | `employees:write` |  | SA, AD |
+| `PUT /employees/{id}/password` | `employees:write` |  | SA, AD |
 | `GET /employees/{id}/performance` | `employees:read` |  | SA, AD |
 
 #### Tasks
@@ -521,6 +525,7 @@ Generated from the controllers' `@PreAuthorize` annotations by `scripts/rbac_doc
 | `GET /tasks/overdue` | `tasks:read` |  | all |
 | `PUT /tasks/{id}/status` | `tasks:write` |  | all |
 | `PUT /tasks/{id}/assign` | `tasks:assign` |  | SA, AD, SM |
+| `DELETE /tasks/{id}/assignee` | `tasks:assign` |  | SA, AD, SM |
 | `GET /tasks/statistics` | `tasks:statistics` |  | SA, AD, SM |
 
 #### Events
@@ -605,6 +610,9 @@ Generated from the controllers' `@PreAuthorize` annotations by `scripts/rbac_doc
 | `GET /notifications/templates/channel/{channel}` | `notification-templates:read` |  | SA, AD |
 | `PUT /notifications/templates/{id}` | `notification-templates:write` |  | SA, AD |
 | `DELETE /notifications/templates/{id}` | `notification-templates:delete` |  | SA |
+| `POST /notifications/me/devices` | signed-in (self-service) |  | all |
+| `GET /notifications/me/devices` | signed-in (self-service) |  | all |
+| `DELETE /notifications/me/devices/{id}` | signed-in (self-service) |  | all |
 
 #### Audit logs
 
@@ -657,6 +665,9 @@ Generated from the controllers' `@PreAuthorize` annotations by `scripts/rbac_doc
 | `GET /rbac/roles/{roleId}` | `rbac:read` |  | SA, AD |
 | `GET /rbac/roles/name/{name}` | `rbac:read` |  | SA, AD |
 | `GET /rbac/roles` | `rbac:read` |  | SA, AD |
+
+---
+
 ## 6. Data scopes by module
 
 `SUPER_ADMIN` and calls without an authenticated employee (schedulers, internal calls) are never restricted. For everyone else, each module applies the scope types below; a module ignores a scope type marked "–". All restrictions that apply are combined with AND.

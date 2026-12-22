@@ -295,6 +295,19 @@ public class MotorcycleInspectionServiceImpl implements MotorcycleInspectionServ
         return ScopeSpecifications.vehicleLocation(scope, null, "motorcycle");
     }
 
+    /** Motorcycles in stock (not SOLD or EXPORTED) with no inspection on or after {@code cutoff}; like the car rule. */
+    public static Specification<Motorcycle> requiringInspection(java.time.LocalDate cutoff) {
+        return (root, query, cb) -> {
+            var recent = query.subquery(Long.class);
+            var inspection = recent.from(MotorcycleInspection.class);
+            recent.select(inspection.<Long>get("id")).where(
+                    cb.equal(inspection.get("motorcycle"), root),
+                    cb.greaterThanOrEqualTo(inspection.get("inspectionDate"), cutoff));
+            return cb.and(cb.not(root.get("status").in(com.wheelshiftpro.enums.MotorcycleStatus.SOLD,
+                    com.wheelshiftpro.enums.MotorcycleStatus.EXPORTED)), cb.not(cb.exists(recent)));
+        };
+    }
+
     private void assertInScope(MotorcycleInspection inspection) {
         dataScopeFilter.check(scope -> scope.allowsVehicle(null, inspection.getMotorcycle()), null, null);
     }

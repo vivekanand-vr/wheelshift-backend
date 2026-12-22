@@ -199,7 +199,7 @@ class EventServiceImplTest {
                     .motorcycleId(999L)
                     .build();
 
-            when(motorcycleRepository.existsById(999L)).thenReturn(false);
+            when(motorcycleRepository.findById(999L)).thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> eventService.createEvent(request))
                     .isInstanceOf(ResourceNotFoundException.class)
@@ -242,8 +242,8 @@ class EventServiceImplTest {
         }
 
         @Test
-        @DisplayName("should update car to RESERVED for TEST_DRIVE event when AVAILABLE")
-        void testDriveReservesCar() {
+        @DisplayName("a TEST_DRIVE event leaves the car AVAILABLE")
+        void testDriveKeepsCarAvailable() {
             LocalDateTime start = LocalDateTime.now().plusDays(1);
             Long carId = 10L;
             
@@ -269,8 +269,8 @@ class EventServiceImplTest {
 
             eventService.createEvent(request);
 
-            assertThat(car.getStatus()).isEqualTo(CarStatus.RESERVED);
-            verify(carRepository).save(car);
+            assertThat(car.getStatus()).isEqualTo(CarStatus.AVAILABLE);
+            verify(carRepository, never()).save(car);
         }
 
         @Test

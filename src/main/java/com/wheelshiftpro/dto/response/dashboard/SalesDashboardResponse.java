@@ -49,7 +49,9 @@ public class SalesDashboardResponse {
     @AllArgsConstructor
     public static class SalesPipeline {
         private Map<String, Long> inquiriesByStatus;
+        /** Follow-ups due today or already late. */
         private Long followUpToday;
+        /** Follow-ups due up to Sunday, including the late ones. */
         private Long followUpThisWeek;
     }
 

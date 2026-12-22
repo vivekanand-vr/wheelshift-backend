@@ -440,6 +440,28 @@ erDiagram
         DATETIME updated_at
     }
 
+    REFRESH_TOKENS {
+        BIGINT id PK
+        BIGINT employee_id FK
+        VARCHAR token_hash UK "SHA-256"
+        VARCHAR family_id "one per signed-in device"
+        INT token_version
+        DATETIME expires_at
+        DATETIME used_at
+        DATETIME created_at
+    }
+
+    PUSH_DEVICES {
+        BIGINT id PK
+        BIGINT employee_id FK
+        VARCHAR token "Firebase token"
+        VARCHAR token_hash UK "SHA-256"
+        VARCHAR platform "ANDROID, IOS"
+        VARCHAR device_name
+        INT token_version
+        DATETIME registered_at
+    }
+
     %% Notifications System
     NOTIFICATION_EVENTS {
         BIGINT id PK
@@ -778,9 +800,9 @@ Entity → File ID (VARCHAR) → File Metadata Table → S3 Storage Path
 - Application code remains unchanged
 - URLs updated automatically via file_metadata table
 
-## Recent Schema Changes (V15–V42)
+## Recent Schema Changes (V15–V47)
 
-### V28–V42 at a glance (December 2026)
+### V28–V47 at a glance (December 2026)
 
 | Version | Change | Why |
 |---------|--------|-----|
@@ -799,6 +821,11 @@ Entity → File ID (VARCHAR) → File Metadata Table → S3 Storage Path
 | V40 | table `password_reset_tokens` | password reset and invitations (only the SHA-256 hash is stored) |
 | V41 | data fix: vehicles left `RESERVED` after an expiry become `AVAILABLE` (logged in `v41_released_vehicles`) | expiry job did not release the vehicle |
 | V42 | `notification_jobs.last_attempt_at`, indexes `idx_notification_jobs_retry`, `idx_notification_jobs_stuck` | retry/back-off of failed and stuck notifications |
+| V43 | `financial_transactions.vehicle_type` nullable; type corrected on motorcycle inquiries and ledger rows | overheads such as rent belong to no vehicle; those rows were stored as `CAR` |
+| V44 | data fix: cars `RESERVED` without an active reservation become `AVAILABLE` (logged in `v44_released_cars`) | test-drive events reserved cars and never released them |
+| V45 | `inquiries.follow_up_date`, index `idx_inquiry_employee_follow_up` | follow-ups on the sales dashboard and in the lead list |
+| V46 | table `refresh_tokens` | long sessions for the mobile app (only the SHA-256 hash is stored) |
+| V47 | table `push_devices` | phones that receive push notifications |
 
 Every migration from V27 on has a script in `src/main/resources/db/rollbacks/` (enforced by `MigrationRollbackCoverageTest`); `MigrationsIT` applies all of them to a fresh MySQL 8.
 
@@ -846,7 +873,7 @@ Every migration from V27 on has a script in `src/main/resources/db/rollbacks/` (
 2. Back-filled NULL `vehicle_type` rows to `'CAR'`, then made `financial_transactions.vehicle_type` `NOT NULL`
 3. No XOR CHECK constraint (MySQL error 3823 with `fk_transaction_motorcycle`); enforced in the service layer
 
-> Transactions have **no** `payment_method` column; payment method lives on `sales`. (The `/financial-transactions/payment-method/{m}` endpoint and the search `paymentMethod` filter still reference it and currently fail.)
+> Later changes: V37 added `payment_method` and V43 made `vehicle_type` nullable again (`NULL` = no vehicle).
 
 ---
 
@@ -948,5 +975,5 @@ Every migration from V27 on has a script in `src/main/resources/db/rollbacks/` (
 
 ---
 
-**Last Updated:** December 10, 2026
-**Version:** 2.8 (V28–V42: token revocation, concurrency control, ledger links, workflow notifications, password reset tokens, notification retries; V24–V27: nullable vehicle FKs, event attendees, repeat reservations)
+**Last Updated:** December 22, 2026
+**Version:** 2.9 (V43–V47: optional vehicle on transactions, test-drive repair, follow-up date, refresh tokens, push devices; V28–V42: token revocation, concurrency control, ledger links, workflow notifications, password reset tokens, notification retries; V24–V27: nullable vehicle FKs, event attendees, repeat reservations)

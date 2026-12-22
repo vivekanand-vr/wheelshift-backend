@@ -21,7 +21,8 @@ digraph NotificationKafkaRedis {
       p1 [label="partition 1", shape=cylinder, fillcolor="#ffedd5"];
       p2 [label="partition 2", shape=cylinder, fillcolor="#ffedd5"];
     }
-    email [label="notification.jobs.email\n3 partitions\n(published to, not consumed yet)", shape=cylinder, fillcolor="#fde68a", style="filled,dashed"];
+    email [label="notification.jobs.email\n3 partitions\n(→ EmailNotificationConsumer → SMTP)", shape=cylinder, fillcolor="#ffedd5"];
+    push [label="notification.jobs.push\n3 partitions\n(→ PushNotificationConsumer → Firebase)", shape=cylinder, fillcolor="#ffedd5"];
   }
 
   subgraph cluster_group {
@@ -52,7 +53,8 @@ digraph NotificationKafkaRedis {
   prod -> p0 [label=" hash(key) % 3"];
   prod -> p1;
   prod -> p2;
-  prod -> email [style=dashed, label=" EMAIL jobs"];
+  prod -> email [label=" EMAIL jobs"];
+  prod -> push [label=" PUSH jobs"];
   p0 -> ca; p1 -> ca; p2 -> cb;
   ca -> redis [label=" publish, mark SENT,\n then ack"];
   cb -> redis;

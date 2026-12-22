@@ -1,7 +1,6 @@
 package com.wheelshiftpro.dto.request;
 
 import com.wheelshiftpro.enums.TransactionType;
-import com.wheelshiftpro.validation.VehicleIdRequired;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -21,9 +20,9 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
-@VehicleIdRequired
 public class FinancialTransactionRequest {
 
+    /** Optional vehicle: a car or a motorcycle, never both. On update, null leaves it unchanged. */
     private Long carId;
 
     private Long motorcycleId;

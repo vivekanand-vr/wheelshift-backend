@@ -1,5 +1,11 @@
 package com.wheelshiftpro.service.dashboard;
 
+import java.util.TreeMap;
+import java.util.LongSummaryStatistics;
+import java.util.Comparator;
+import java.time.temporal.ChronoUnit;
+import com.wheelshiftpro.enums.InquiryStatus;
+import com.wheelshiftpro.entity.Event;
 import com.wheelshiftpro.entity.Car;
 import com.wheelshiftpro.entity.CarInspection;
 import com.wheelshiftpro.entity.CarMovement;
@@ -130,6 +136,11 @@ public class DashboardQueries {
                                   long withCost, BigDecimal costSum) {
     }
 
+    /** How long sold vehicles were in stock; the categories are null when there are not enough sales to compare. */
+    public record Turnover(Double avgDays, String fastestCategory, String slowestCategory) {
+        public static final Turnover NONE = new Turnover(null, null, null);
+    }
+
     // ── sales ──────────────────────────────────────────────────────────────────
 
     private Specification<Sale> saleScope(ScopeContext scope, boolean ownerScope) {
@@ -250,6 +261,45 @@ public class DashboardQueries {
         return saleRepository.findAll(saleScope(scope, true), PageRequest.of(0, limit, Sort.by("id"))).getContent();
     }
 
+    /**
+     * Days from purchase to sale of the vehicles sold since {@code from}. Category = the car's body type, or
+     * {@code MOTORCYCLE}; vehicles without a purchase date are left out.
+     */
+    public Turnover turnover(ScopeContext scope, LocalDateTime from) {
+        CriteriaBuilder cb = em.getCriteriaBuilder();
+        CriteriaQuery<Tuple> q = cb.createTupleQuery();
+        Root<Sale> sale = q.from(Sale.class);
+        Join<Object, Object> car = sale.join("car", JoinType.LEFT);
+        Join<Object, Object> motorcycle = sale.join("motorcycle", JoinType.LEFT);
+        Expression<LocalDate> bought = cb.coalesce(car.<LocalDate>get("purchaseDate"),
+                motorcycle.<LocalDate>get("purchaseDate"));
+        Path<Long> motorcycleId = motorcycle.get("id");
+        Path<String> bodyType = car.join("carModel", JoinType.LEFT).get("bodyType");
+        q.select(cb.tuple(motorcycleId, bodyType, bought, sale.get("saleDate")));
+        q.where(cb.and(salePredicates(scope, true, sale, q, cb, from, null, null), cb.isNotNull(bought)));
+
+        LongSummaryStatistics all = new LongSummaryStatistics();
+        Map<String, LongSummaryStatistics> byCategory = new TreeMap<>();
+        for (Tuple t : em.createQuery(q).getResultList()) {
+            long days = Math.max(0, ChronoUnit.DAYS.between((LocalDate) t.get(2),
+                    ((LocalDateTime) t.get(3)).toLocalDate()));
+            all.accept(days);
+            String category = t.get(0) != null ? "MOTORCYCLE" : (String) t.get(1);
+            if (category != null) {
+                byCategory.computeIfAbsent(category, c -> new LongSummaryStatistics()).accept(days);
+            }
+        }
+        if (all.getCount() == 0) {
+            return Turnover.NONE;
+        }
+        Comparator<Map.Entry<String, LongSummaryStatistics>> byDays =
+                Comparator.comparingDouble(e -> e.getValue().getAverage());
+        boolean comparable = byCategory.size() > 1;
+        return new Turnover(all.getAverage(),
+                comparable ? byCategory.entrySet().stream().min(byDays).orElseThrow().getKey() : null,
+                comparable ? byCategory.entrySet().stream().max(byDays).orElseThrow().getKey() : null);
+    }
+
     private Predicate salePredicates(ScopeContext scope, boolean ownerScope, Root<Sale> sale, CriteriaQuery<?> q,
                                      CriteriaBuilder cb, LocalDateTime from, LocalDateTime to, Long employeeId) {
         List<Predicate> predicates = new ArrayList<>();
@@ -365,6 +415,66 @@ public class DashboardQueries {
         motos.where(cb.and(toPredicate(motoSpec, mi, motos, cb), cb.isFalse(mi.get("passed"))));
 
         return em.createQuery(cars).getSingleResult() + em.createQuery(motos).getSingleResult();
+    }
+
+    /** Vehicles in stock (cars and motorcycles) with no inspection on or after {@code cutoff}. */
+    public long requiringInspection(ScopeContext scope, LocalDate cutoff) {
+        return carRepository.count(this.<Car>vehicleScope(scope).and(CarInspectionServiceImpl.requiringInspection(cutoff)))
+                + motorcycleRepository.count(this.<Motorcycle>vehicleScope(scope)
+                        .and(MotorcycleInspectionServiceImpl.requiringInspection(cutoff)));
+    }
+
+    /** Those of {@link #requiringInspection} that were inspected before: their yearly inspection has lapsed. */
+    public long lapsedInspections(ScopeContext scope, LocalDate cutoff) {
+        return carRepository.count(this.<Car>vehicleScope(scope)
+                        .and(CarInspectionServiceImpl.requiringInspection(cutoff))
+                        .and(inspected(CarInspection.class, "car")))
+                + motorcycleRepository.count(this.<Motorcycle>vehicleScope(scope)
+                        .and(MotorcycleInspectionServiceImpl.requiringInspection(cutoff))
+                        .and(inspected(MotorcycleInspection.class, "motorcycle")));
+    }
+
+    private static <V, I> Specification<V> inspected(Class<I> inspectionType, String vehicle) {
+        return (root, q, cb) -> {
+            Subquery<Long> any = q.subquery(Long.class);
+            Root<I> inspection = any.from(inspectionType);
+            any.select(inspection.<Long>get("id")).where(cb.equal(inspection.get(vehicle), root));
+            return cb.exists(any);
+        };
+    }
+
+    /** {@link #requiringInspection} per storage-location ID; locations without such vehicles are absent. */
+    public Map<Long, Long> requiringInspectionByLocation(ScopeContext scope, LocalDate cutoff) {
+        Map<Long, Long> byLocation = new LinkedHashMap<>();
+        countByLocationId(Car.class, this.<Car>vehicleScope(scope)
+                .and(CarInspectionServiceImpl.requiringInspection(cutoff)), byLocation);
+        countByLocationId(Motorcycle.class, this.<Motorcycle>vehicleScope(scope)
+                .and(MotorcycleInspectionServiceImpl.requiringInspection(cutoff)), byLocation);
+        return byLocation;
+    }
+
+    private <T> void countByLocationId(Class<T> type, Specification<T> spec, Map<Long, Long> into) {
+        CriteriaBuilder cb = em.getCriteriaBuilder();
+        CriteriaQuery<Tuple> q = cb.createTupleQuery();
+        Root<T> v = q.from(type);
+        Path<Long> location = v.get("storageLocation").get("id");
+        q.select(cb.tuple(location, cb.count(v)));
+        q.where(cb.and(toPredicate(spec, v, q, cb), cb.isNotNull(location)));
+        q.groupBy(location);
+        em.createQuery(q).getResultList().forEach(t -> into.merge((Long) t.get(0), longOf(t.get(1)), Long::sum));
+    }
+
+    /** {@code INSPECTION} calendar events starting in {@code [from, to)} that the employee attends. */
+    public long inspectionEventsOf(Long employeeId, LocalDateTime from, LocalDateTime to) {
+        CriteriaBuilder cb = em.getCriteriaBuilder();
+        CriteriaQuery<Long> q = cb.createQuery(Long.class);
+        Root<Event> event = q.from(Event.class);
+        q.select(cb.count(event));
+        q.where(cb.equal(cb.upper(event.get("type")), "INSPECTION"),
+                cb.equal(event.join("attendees").get("id"), employeeId),
+                cb.greaterThanOrEqualTo(event.get("startTime"), from),
+                cb.lessThan(event.get("startTime"), to));
+        return em.createQuery(q).getSingleResult();
     }
 
     // ── inventory ──────────────────────────────────────────────────────────────
@@ -526,6 +636,32 @@ public class DashboardQueries {
             byStatus.put(((Enum<?>) t.get(0)).name(), longOf(t.get(1)));
         }
         return byStatus;
+    }
+
+    /**
+     * The employee's OPEN and IN_PROGRESS inquiries with a follow-up date on or before {@code day} (so including
+     * the ones that are late).
+     */
+    public long followUpsDue(ScopeContext scope, Long employeeId, LocalDate day) {
+        CriteriaBuilder cb = em.getCriteriaBuilder();
+        CriteriaQuery<Long> q = cb.createQuery(Long.class);
+        Root<Inquiry> inquiry = q.from(Inquiry.class);
+        q.select(cb.count(inquiry));
+        Specification<Inquiry> spec = ScopeSpecifications.vehicleLocation(scope, "car", "motorcycle");
+        q.where(cb.and(toPredicate(spec, inquiry, q, cb),
+                cb.equal(inquiry.get("assignedEmployee").get("id"), employeeId),
+                inquiry.get("status").in(InquiryStatus.OPEN, InquiryStatus.IN_PROGRESS),
+                cb.lessThanOrEqualTo(inquiry.get("followUpDate"), day)));
+        return em.createQuery(q).getSingleResult();
+    }
+
+    /** Active (PENDING/CONFIRMED) reservations with a deposit that has not been paid. */
+    public long unpaidDeposits(ScopeContext scope) {
+        return reservationRepository.count(reservationScope(scope)
+                .and((r, q, cb) -> cb.and(
+                        r.get("status").in(ReservationStatus.PENDING, ReservationStatus.CONFIRMED),
+                        cb.greaterThan(r.get("depositAmount"), BigDecimal.ZERO),
+                        cb.or(cb.isNull(r.get("depositPaid")), cb.isFalse(r.get("depositPaid"))))));
     }
 
     /** Employees (of {@code status}, null = all) in the DEPARTMENT scope. */

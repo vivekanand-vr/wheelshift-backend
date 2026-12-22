@@ -120,6 +120,7 @@ public class AdminDashboardResponse {
         private String model;
         private Integer year;
         private Integer daysInInventory;
+        /** Administrators only. */
         private BigDecimal purchasePrice;
     }
 
@@ -134,6 +135,8 @@ public class AdminDashboardResponse {
         private Long id;
         private String type;
         private String description;
+        /** Sale price for a SALE. */
+        private BigDecimal amount;
         private String entityType;
         private String entityId;
         private String timestamp;
@@ -165,6 +168,7 @@ public class AdminDashboardResponse {
     @AllArgsConstructor
     public static class SystemAlerts {
         private Long expiringReservations;
+        /** Vehicles in stock with no inspection in the last year. */
         private Long inspectionsDue;
         private Long locationCapacityWarnings;
         private List<AlertDetail> details;

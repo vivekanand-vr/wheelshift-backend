@@ -1,6 +1,6 @@
 # Kafka in production
 
-WheelShift uses Kafka only for notification delivery (topics `notification.jobs.inapp`, `notification.jobs.email`
+WheelShift uses Kafka only for notification delivery (topics `notification.jobs.inapp`, `notification.jobs.email`, `notification.jobs.push`
 and their `.DLT` dead-letter topics). The Kafka in `docker-compose*.yml` is a **single development broker**
 (replication factor 1, plaintext). It must not be used in production.
 
@@ -35,7 +35,7 @@ consumer and topic-admin clients.
 
 The app creates its topics at startup (`NewTopic` beans) with these partitions/replicas; broker-side
 **auto-create must be off** (it is in the compose files), so a misspelt topic fails instead of being created with
-broker defaults. If the service forbids topic creation by clients, create the four topics in advance with
+broker defaults. If the service forbids topic creation by clients, create the six topics in advance with
 3 partitions (`wheelshift.kafka.topic.partitions`), replication 3 and `min.insync.replicas=2`.
 
 ## ACLs for the application principal
@@ -52,7 +52,7 @@ Future event topics (`wheelshift.*`) need the same topic permissions.
 ## Development
 
 The project is on Spring Boot 4 with plain `spring-kafka`, so no auto-configured `KafkaAdmin` exists; `KafkaConfig` defines it and
-it creates the four topics at startup (set `spring.kafka.admin.auto-create=false` to skip, as the tests do). Without it
+it creates the six topics at startup (set `spring.kafka.admin.auto-create=false` to skip, as the tests do). Without it
 the consumers loop on `UNKNOWN_TOPIC_OR_PARTITION`, because broker auto-create is off.
 
 spring-kafka logs every empty poll at `DEBUG`; `application-dev.properties` keeps it at `INFO`.

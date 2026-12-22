@@ -1,5 +1,7 @@
 package com.wheelshiftpro.service;
 
+import java.math.BigDecimal;
+import com.wheelshiftpro.enums.PaymentMethod;
 import com.wheelshiftpro.dto.response.SaleResponse;
 import com.wheelshiftpro.dto.request.ReservationRequest;
 import com.wheelshiftpro.dto.response.PageResponse;
@@ -111,6 +113,16 @@ public interface ReservationService {
      * @throws com.wheelshiftpro.exception.BusinessException if conversion not allowed
      */
     SaleResponse convertToSale(Long reservationId, Long employeeId);
+
+    /**
+     * Converts a reservation to a completed sale on the agreed terms.
+     *
+     * @param agreedPrice    null = the vehicle's listed selling price
+     * @param commissionRate percent; null = 5
+     * @param paymentMethod  null = not recorded
+     */
+    SaleResponse convertToSale(Long reservationId, Long employeeId, BigDecimal agreedPrice,
+                               BigDecimal commissionRate, PaymentMethod paymentMethod);
 
     /**
      * Checks and expires reservations past their expiry date.

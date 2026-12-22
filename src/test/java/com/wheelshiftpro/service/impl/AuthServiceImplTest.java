@@ -70,6 +70,8 @@ class AuthServiceImplTest {
     @Mock EmployeeRepository employeeRepository;
     @Mock AuditService auditService;
     @Mock LoginAttemptService loginAttemptService;
+    @Mock com.wheelshiftpro.service.RefreshTokenService refreshTokenService;
+    @Mock com.wheelshiftpro.service.notifications.PushDeviceService pushDeviceService;
 
     @InjectMocks AuthServiceImpl authService;
 
@@ -274,6 +276,56 @@ class AuthServiceImplTest {
                     .currentPassword("same-secret").newPassword("same-secret").build()))
                     .isInstanceOf(BusinessException.class)
                     .hasFieldOrPropertyWithValue("errorCode", "PASSWORD_UNCHANGED");
+        }
+    }
+
+    @Nested
+    @DisplayName("refresh tokens")
+    class RefreshTokens {
+
+        @Test
+        @DisplayName("refresh returns a full session with a new access token and the next refresh token")
+        void refresh() {
+            Employee emp = employee(EmployeeStatus.ACTIVE);
+            java.time.Instant expires = java.time.Instant.parse("2027-01-31T00:00:00Z");
+            when(refreshTokenService.rotate("old")).thenReturn(
+                    new com.wheelshiftpro.service.RefreshTokenService.Issued(emp, "next", expires));
+            when(jwtTokenProvider.generateTokenFromEmployeeId(12L, EMAIL, 0)).thenReturn("new-token");
+            when(permissionService.getEmployeePermissions(12L)).thenReturn(Set.of());
+            when(dataScopeService.getScopesByEmployeeId(12L)).thenReturn(Set.of());
+
+            AuthResponse response = authService.refresh("old");
+
+            assertThat(response.getAccessToken()).isEqualTo("new-token");
+            assertThat(response.getRefreshToken()).isEqualTo("next");
+            assertThat(response.getRefreshTokenExpiresAt()).isEqualTo(expires);
+            assertThat(response.getEmail()).isEqualTo(EMAIL);
+        }
+
+        @Test
+        @DisplayName("a password change gives a refresh token only when asked for")
+        void passwordChange() {
+            Employee emp = employee(EmployeeStatus.ACTIVE);
+            when(employeeRepository.findById(12L)).thenReturn(Optional.of(emp));
+            when(employeeRepository.save(emp)).thenReturn(emp);
+            when(passwordEncoder.matches("old-secret", "hashed")).thenReturn(true);
+            when(passwordEncoder.encode("new-secret-1")).thenReturn("new-hash");
+            when(refreshTokenService.issue(emp)).thenReturn(new com.wheelshiftpro.service.RefreshTokenService.Issued(
+                    emp, "first", java.time.Instant.now()));
+
+            assertThat(authService.changePassword(12L, ChangePasswordRequest.builder().currentPassword("old-secret")
+                    .newPassword("new-secret-1").rememberMe(true).build()).getRefreshToken()).isEqualTo("first");
+        }
+
+        @Test
+        @DisplayName("logout ends the device's refresh token and push registration, whichever is sent")
+        void logout() {
+            authService.logout(new com.wheelshiftpro.dto.request.LogoutRequest("refresh", null));
+            verify(refreshTokenService).revoke("refresh");
+            verify(pushDeviceService, never()).unregisterToken(any());
+
+            authService.logout(new com.wheelshiftpro.dto.request.LogoutRequest(null, "push"));
+            verify(pushDeviceService).unregisterToken("push");
         }
     }
 

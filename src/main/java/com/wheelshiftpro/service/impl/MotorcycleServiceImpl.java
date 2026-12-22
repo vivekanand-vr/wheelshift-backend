@@ -196,26 +196,71 @@ public class MotorcycleServiceImpl implements MotorcycleService {
 
     @Override
     @Transactional(readOnly = true)
-    public PageResponse<MotorcycleResponse> searchMotorcycles(String searchTerm, int page, int size) {
-        log.debug("Searching motorcycles: {}", searchTerm);
+    public PageResponse<MotorcycleResponse> searchMotorcycles(String searchTerm, String vin, MotorcycleStatus status,
+            Long locationId, String make, String model, Integer minYear, Integer maxYear,
+            BigDecimal minPrice, BigDecimal maxPrice, int page, int size) {
+        log.debug("Searching motorcycles - term: {}, vin: {}, status: {}, location: {}, make: {}, model: {}",
+                searchTerm, vin, status, locationId, make, model);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
 
+        // One specification for every caller; a location-scoped employee also gets their scope
+        Specification<Motorcycle> spec = searchSpec(searchTerm, vin, status, locationId, make, model, minYear, maxYear,
+                minPrice, maxPrice);
         Optional<LocationScope> scope = dataScopeFilter.locationRestriction();
         if (scope.isPresent()) {
-            String pattern = "%" + (searchTerm == null ? "" : searchTerm.toLowerCase()) + "%";
-            Specification<Motorcycle> spec = ScopeSpecifications.<Motorcycle>locationScope(scope.get())
-                    .and((root, q, cb) -> cb.or(
-                            cb.like(cb.lower(root.get("vinNumber")), pattern),
-                            cb.like(cb.lower(root.get("registrationNumber")), pattern),
-                            cb.like(cb.lower(root.get("motorcycleModel").get("make")), pattern),
-                            cb.like(cb.lower(root.get("motorcycleModel").get("model")), pattern)));
-            return buildPageResponse(motorcycleRepository.findAll(spec, pageable));
+            spec = spec.and(ScopeSpecifications.<Motorcycle>locationScope(scope.get()));
         }
+        return buildPageResponse(motorcycleRepository.findAll(spec, pageable));
+    }
 
-        Page<Motorcycle> motorcyclesPage = motorcycleRepository.searchMotorcycles(searchTerm, pageable);
-
-        return buildPageResponse(motorcyclesPage);
+    /**
+     * Motorcycle search filters, the same as for cars plus {@code term}, which looks in the VIN, registration
+     * number, make and model. Text filters are case-insensitive partial matches. Null filters are ignored.
+     */
+    static Specification<Motorcycle> searchSpec(String term, String vin, MotorcycleStatus status, Long locationId,
+                                                String make, String model, Integer minYear, Integer maxYear,
+                                                BigDecimal minPrice, BigDecimal maxPrice) {
+        Specification<Motorcycle> spec = (root, q, cb) -> cb.conjunction();
+        if (term != null && !term.isBlank()) {
+            String pattern = "%" + term.trim().toLowerCase() + "%";
+            spec = spec.and((root, q, cb) -> cb.or(
+                    cb.like(cb.lower(root.get("vinNumber")), pattern),
+                    cb.like(cb.lower(root.get("registrationNumber")), pattern),
+                    cb.like(cb.lower(root.get("motorcycleModel").get("make")), pattern),
+                    cb.like(cb.lower(root.get("motorcycleModel").get("model")), pattern)));
+        }
+        if (vin != null && !vin.isBlank()) {
+            String pattern = "%" + vin.trim().toLowerCase() + "%";
+            spec = spec.and((root, q, cb) -> cb.like(cb.lower(root.get("vinNumber")), pattern));
+        }
+        if (status != null) {
+            spec = spec.and((root, q, cb) -> cb.equal(root.get("status"), status));
+        }
+        if (locationId != null) {
+            spec = spec.and((root, q, cb) -> cb.equal(root.get("storageLocation").get("id"), locationId));
+        }
+        if (make != null && !make.isBlank()) {
+            spec = spec.and((root, q, cb) -> cb.like(cb.lower(root.get("motorcycleModel").get("make")),
+                    "%" + make.trim().toLowerCase() + "%"));
+        }
+        if (model != null && !model.isBlank()) {
+            spec = spec.and((root, q, cb) -> cb.like(cb.lower(root.get("motorcycleModel").get("model")),
+                    "%" + model.trim().toLowerCase() + "%"));
+        }
+        if (minYear != null) {
+            spec = spec.and((root, q, cb) -> cb.greaterThanOrEqualTo(root.get("manufactureYear"), minYear));
+        }
+        if (maxYear != null) {
+            spec = spec.and((root, q, cb) -> cb.lessThanOrEqualTo(root.get("manufactureYear"), maxYear));
+        }
+        if (minPrice != null) {
+            spec = spec.and((root, q, cb) -> cb.greaterThanOrEqualTo(root.get("sellingPrice"), minPrice));
+        }
+        if (maxPrice != null) {
+            spec = spec.and((root, q, cb) -> cb.lessThanOrEqualTo(root.get("sellingPrice"), maxPrice));
+        }
+        return spec;
     }
 
     @Override

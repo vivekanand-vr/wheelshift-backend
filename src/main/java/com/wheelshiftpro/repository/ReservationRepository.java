@@ -68,13 +68,6 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long>,
     List<Reservation> findDueForExpiryReminder(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 
     /**
-     * Find reservations expiring soon (for notifications).
-     */
-    @Query("SELECT r FROM Reservation r WHERE r.expiryDate BETWEEN :startTime AND :endTime AND r.status = 'CONFIRMED'")
-    List<Reservation> findReservationsExpiringSoon(@Param("startTime") LocalDateTime startTime, 
-                                                     @Param("endTime") LocalDateTime endTime);
-
-    /**
      * Count reservations by status.
      */
     long countByStatus(ReservationStatus status);

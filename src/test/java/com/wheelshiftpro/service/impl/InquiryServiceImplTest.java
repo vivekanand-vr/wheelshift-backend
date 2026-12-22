@@ -343,7 +343,7 @@ class InquiryServiceImplTest {
             inquiry.setId(inquiryId);
 
             when(inquiryRepository.findById(inquiryId)).thenReturn(Optional.of(inquiry));
-            when(employeeRepository.existsById(nonExistentEmployeeId)).thenReturn(false);
+            when(employeeRepository.findById(nonExistentEmployeeId)).thenReturn(Optional.empty());
 
             assertThatThrownBy(() -> inquiryService.updateInquiry(inquiryId, request))
                     .isInstanceOf(ResourceNotFoundException.class)
@@ -368,13 +368,16 @@ class InquiryServiceImplTest {
             inquiry.setId(inquiryId);
 
             when(inquiryRepository.findById(inquiryId)).thenReturn(Optional.of(inquiry));
-            when(employeeRepository.existsById(validEmployeeId)).thenReturn(true);
+            com.wheelshiftpro.entity.Employee assignee = new com.wheelshiftpro.entity.Employee();
+            assignee.setId(validEmployeeId);
+            when(employeeRepository.findById(validEmployeeId)).thenReturn(Optional.of(assignee));
             when(inquiryRepository.save(inquiry)).thenReturn(inquiry);
             when(inquiryMapper.toResponse(inquiry)).thenReturn(new InquiryResponse());
 
             InquiryResponse result = inquiryService.updateInquiry(inquiryId, request);
 
             assertThat(result).isNotNull();
+            assertThat(inquiry.getAssignedEmployee()).isSameAs(assignee);
             verify(inquiryRepository).save(inquiry);
             verify(auditService).log(any(), any(), any(), any(), any(), any());
         }

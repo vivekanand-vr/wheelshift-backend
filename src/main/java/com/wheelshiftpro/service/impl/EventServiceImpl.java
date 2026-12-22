@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.enums.VehicleType;
 import java.util.stream.Collectors;
 import java.util.Set;
 import java.util.LinkedHashSet;
@@ -7,12 +8,10 @@ import com.wheelshiftpro.entity.Client;
 import com.wheelshiftpro.dto.request.EventRequest;
 import com.wheelshiftpro.dto.response.EventResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
-import com.wheelshiftpro.entity.Car;
 import com.wheelshiftpro.entity.Employee;
 import com.wheelshiftpro.entity.Event;
 import com.wheelshiftpro.enums.AuditCategory;
 import com.wheelshiftpro.enums.AuditLevel;
-import com.wheelshiftpro.enums.CarStatus;
 import com.wheelshiftpro.exception.BusinessException;
 import com.wheelshiftpro.exception.ResourceNotFoundException;
 import com.wheelshiftpro.mapper.EventMapper;
@@ -68,34 +67,10 @@ public class EventServiceImpl implements EventService {
             throw new BusinessException("End time must be after start time", "INVALID_END_TIME");
         }
 
-        // Validate single-vehicle discriminator
-        if (request.getCarId() != null && request.getMotorcycleId()  != null) {
-            throw new BusinessException("Event can only reference one vehicle (car or motorcycle)", "MULTIPLE_VEHICLES");
-        }
-
-        Car car = null;
-        if (request.getCarId() != null) {
-            car = carRepository.findById(request.getCarId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Car", "id", request.getCarId()));
-        }
-
-        if (request.getMotorcycleId() != null && !motorcycleRepository.existsById(request.getMotorcycleId())) {
-            throw new ResourceNotFoundException("Motorcycle", "id", request.getMotorcycleId());
-        }
-
+        // No event changes a vehicle's status: only reservations reserve a vehicle, also for a test drive
         Event event = eventMapper.toEntity(request);
+        applyVehicle(event, request);
         applyClientAndAttendees(event, request);
-        if (car != null) {
-            event.setCar(car);
-        }
-
-        // For TEST_DRIVE events, update vehicle status to RESERVED if not already
-        if ("TEST_DRIVE".equalsIgnoreCase(request.getType()) && car != null) {
-            if (car.getStatus() != CarStatus.RESERVED && car.getStatus() != CarStatus.SOLD) {
-                car.setStatus(CarStatus.RESERVED);
-                carRepository.save(car);
-            }
-        }
 
         Event saved = eventRepository.save(event);
 
@@ -122,6 +97,7 @@ public class EventServiceImpl implements EventService {
 
         LocalDateTime previousStart = event.getStartTime();
         eventMapper.updateEntityFromRequest(request, event);
+        applyVehicle(event, request);
         applyClientAndAttendees(event, request);
         if (!java.util.Objects.equals(previousStart, event.getStartTime())) {
             // Rescheduled: the reminders are due again for the new start time
@@ -267,6 +243,27 @@ public class EventServiceImpl implements EventService {
                 .last(page.isLast())
                 .first(page.isFirst())
                 .build();
+    }
+
+    /**
+     * Links the car or the motorcycle from the request (never both). Without one, a new event has no vehicle and
+     * an existing event keeps its own.
+     */
+    private void applyVehicle(Event event, EventRequest request) {
+        if (request.getCarId() != null && request.getMotorcycleId() != null) {
+            throw new BusinessException("Event can only reference one vehicle (car or motorcycle)", "MULTIPLE_VEHICLES");
+        }
+        if (request.getCarId() != null) {
+            event.setCar(carRepository.findById(request.getCarId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Car", "id", request.getCarId())));
+            event.setMotorcycle(null);
+            event.setVehicleType(VehicleType.CAR);
+        } else if (request.getMotorcycleId() != null) {
+            event.setMotorcycle(motorcycleRepository.findById(request.getMotorcycleId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Motorcycle", "id", request.getMotorcycleId())));
+            event.setCar(null);
+            event.setVehicleType(VehicleType.MOTORCYCLE);
+        }
     }
 
     /**

@@ -1,5 +1,8 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.repository.MotorcycleRepository;
+import com.wheelshiftpro.enums.VehicleType;
+import com.wheelshiftpro.entity.Motorcycle;
 import java.util.LinkedHashMap;
 import com.wheelshiftpro.dto.response.FinancialSummaryResponse;
 import com.wheelshiftpro.dto.request.FinancialTransactionRequest;
@@ -55,6 +58,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
     private final FinancialTransactionRepository financialTransactionRepository;
     private final FinancialTransactionMapper financialTransactionMapper;
     private final CarRepository carRepository;
+    private final MotorcycleRepository motorcycleRepository;
     private final EmployeeRepository employeeRepository;
     private final SaleRepository saleRepository;
     private final AuditService auditService;
@@ -62,7 +66,8 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
 
     @Override
     public FinancialTransactionResponse createTransaction(FinancialTransactionRequest request) {
-        log.debug("Creating financial transaction for car ID: {}", request.getCarId());
+        log.debug("Creating financial transaction for car ID: {} / motorcycle ID: {}",
+                request.getCarId(), request.getMotorcycleId());
 
         // Validate amount
         if (request.getAmount() == null || request.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
@@ -74,19 +79,8 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
             throw new BusinessException("Transaction date cannot be in the future", "INVALID_TRANSACTION_DATE");
         }
 
-        Car car = null;
-        if (request.getCarId() != null) {
-            car = carRepository.findById(request.getCarId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Car", "id", request.getCarId()));
-        }
-
-        Car scopedCar = car;
-        dataScopeFilter.check(scope -> scope.allowsVehicle(scopedCar, null), null, null);
-
         FinancialTransaction transaction = financialTransactionMapper.toEntity(request);
-        if (car != null) {
-            transaction.setCar(car);
-        }
+        applyVehicle(transaction, request);
 
         FinancialTransaction saved = financialTransactionRepository.save(transaction);
 
@@ -111,6 +105,7 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
         }
 
         financialTransactionMapper.updateEntityFromRequest(request, transaction);
+        applyVehicle(transaction, request);
         FinancialTransaction updated = financialTransactionRepository.save(transaction);
 
         auditService.log(AuditCategory.FINANCIAL_TRANSACTION, id, "UPDATE", AuditLevel.CRITICAL,
@@ -357,6 +352,32 @@ public class FinancialTransactionServiceImpl implements FinancialTransactionServ
                 .last(page.isLast())
                 .first(page.isFirst())
                 .build();
+    }
+
+    /**
+     * Links the car or the motorcycle from the request (never both), which must be in the employee's scope.
+     * Without one, a new row belongs to no vehicle (rent, salaries) and an existing row keeps its own.
+     */
+    private void applyVehicle(FinancialTransaction transaction, FinancialTransactionRequest request) {
+        if (request.getCarId() != null && request.getMotorcycleId() != null) {
+            throw new BusinessException("Transaction can only reference one vehicle (car or motorcycle)",
+                    "MULTIPLE_VEHICLES");
+        }
+        if (request.getCarId() != null) {
+            Car car = carRepository.findById(request.getCarId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Car", "id", request.getCarId()));
+            dataScopeFilter.check(scope -> scope.allowsVehicle(car, null), null, null);
+            transaction.setCar(car);
+            transaction.setMotorcycle(null);
+            transaction.setVehicleType(VehicleType.CAR);
+        } else if (request.getMotorcycleId() != null) {
+            Motorcycle motorcycle = motorcycleRepository.findById(request.getMotorcycleId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Motorcycle", "id", request.getMotorcycleId()));
+            dataScopeFilter.check(scope -> scope.allowsVehicle(null, motorcycle), null, null);
+            transaction.setMotorcycle(motorcycle);
+            transaction.setCar(null);
+            transaction.setVehicleType(VehicleType.MOTORCYCLE);
+        }
     }
 
     private Employee resolveCurrentEmployee() {

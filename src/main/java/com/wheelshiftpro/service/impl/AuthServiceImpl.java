@@ -1,5 +1,8 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.service.notifications.PushDeviceService;
+import com.wheelshiftpro.service.RefreshTokenService;
+import com.wheelshiftpro.dto.request.LogoutRequest;
 import com.wheelshiftpro.dto.request.ChangePasswordRequest;
 import com.wheelshiftpro.dto.request.LoginRequest;
 import com.wheelshiftpro.dto.request.UpdateMyProfileRequest;
@@ -59,9 +62,11 @@ public class AuthServiceImpl implements AuthService {
     private final EmployeeRepository employeeRepository;
     private final AuditService auditService;
     private final LoginAttemptService loginAttemptService;
+    private final RefreshTokenService refreshTokenService;
+    private final PushDeviceService pushDeviceService;
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional(rollbackFor = Exception.class)
     public AuthResponse login(LoginRequest request, String clientIp) {
         String email = request.getEmail();
         loginAttemptService.checkAllowed(email, clientIp);
@@ -100,8 +105,42 @@ public class AuthServiceImpl implements AuthService {
         response.setAccessToken(jwt);
         response.setTokenType("Bearer");
         response.setMessage("Login successful");
+        if (request.isRememberMe()) {
+            addRefreshToken(response, refreshTokenService.issue(employee));
+        }
         log.info("Login successful for employee {}", employee.getId());
         return response;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, noRollbackFor = SessionExpiredException.class)
+    public AuthResponse refresh(String refreshToken) {
+        RefreshTokenService.Issued next = refreshTokenService.rotate(refreshToken);
+        Employee employee = next.employee();
+        String jwt = jwtTokenProvider.generateTokenFromEmployeeId(employee.getId(), employee.getEmail(),
+                employee.getTokenVersion());
+        AuthResponse response = buildSession(employee, jwt);
+        response.setAccessToken(jwt);
+        response.setTokenType("Bearer");
+        addRefreshToken(response, next);
+        log.debug("Session refreshed for employee {}", employee.getId());
+        return response;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void logout(LogoutRequest request) {
+        if (StringUtils.hasText(request.getRefreshToken())) {
+            refreshTokenService.revoke(request.getRefreshToken());
+        }
+        if (StringUtils.hasText(request.getPushToken())) {
+            pushDeviceService.unregisterToken(request.getPushToken());
+        }
+    }
+
+    private static void addRefreshToken(AuthResponse response, RefreshTokenService.Issued issued) {
+        response.setRefreshToken(issued.token());
+        response.setRefreshTokenExpiresAt(issued.expiresAt());
     }
 
     @Override
@@ -142,6 +181,9 @@ public class AuthServiceImpl implements AuthService {
         response.setAccessToken(jwt);
         response.setTokenType("Bearer");
         response.setMessage("Password changed. Sessions on other devices have been signed out.");
+        if (request.isRememberMe()) {
+            addRefreshToken(response, refreshTokenService.issue(saved));
+        }
         return response;
     }
 

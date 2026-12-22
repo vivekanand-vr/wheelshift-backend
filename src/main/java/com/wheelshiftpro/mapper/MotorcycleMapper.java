@@ -1,5 +1,6 @@
 package com.wheelshiftpro.mapper;
 
+import com.wheelshiftpro.security.PurchasePriceAccess;
 import com.wheelshiftpro.dto.request.MotorcycleRequest;
 import com.wheelshiftpro.dto.response.MotorcycleResponse;
 import com.wheelshiftpro.entity.Motorcycle;
@@ -16,7 +17,7 @@ import java.util.List;
  */
 @Mapper(uses = FileIdMappings.class, componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE,
         nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE,
-        imports = { FileUrlBuilder.class })
+        imports = { FileUrlBuilder.class, PurchasePriceAccess.class })
 public interface MotorcycleMapper {
 
     /**
@@ -30,7 +31,8 @@ public interface MotorcycleMapper {
     @Mapping(target = "modelYear", source = "motorcycleModel.year")
     @Mapping(target = "storageLocationId", source = "storageLocation.id")
     @Mapping(target = "storageLocationName", source = "storageLocation.name")
-    @Mapping(target = "profitMargin", expression = "java(entity.calculateProfitMargin())")
+    @Mapping(target = "purchasePrice", expression = "java(PurchasePriceAccess.redact(entity.getPurchasePrice()))")
+    @Mapping(target = "profitMargin", expression = "java(PurchasePriceAccess.redact(entity.calculateProfitMargin()))")
     @Mapping(target = "powerToWeightRatio", expression = "java(entity.getPowerToWeightRatio())")
     @Mapping(target = "ageInYears", expression = "java(entity.getAgeInYears())")
     @Mapping(target = "isInsuranceExpired", expression = "java(entity.isInsuranceExpired())")

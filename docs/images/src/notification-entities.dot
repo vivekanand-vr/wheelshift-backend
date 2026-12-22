@@ -19,7 +19,7 @@ digraph NotificationEntities {
       <tr><td bgcolor="#fef3c7" align="center"><b>notification_templates</b>  ·  NotificationTemplate    </td></tr>
       <tr><td align="left">id  <font color="#64748b">PK</font></td></tr>
       <tr><td align="left" port="name">name  <font color="#64748b">= eventType.getTemplateName()</font></td></tr>
-      <tr><td align="left">channel  <font color="#64748b">IN_APP | EMAIL</font></td></tr>
+      <tr><td align="left">channel  <font color="#64748b">IN_APP | EMAIL | PUSH</font></td></tr>
       <tr><td align="left">subject</td></tr>
       <tr><td align="left">content  <font color="#64748b">{{var}} placeholders</font></td></tr>
       <tr><td align="left">variables  <font color="#64748b">JSON array</font></td></tr>

@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.enums.PaymentMethod;
 import com.wheelshiftpro.enums.notifications.NotificationEventType;
 import com.wheelshiftpro.enums.rbac.RoleType;
 import com.wheelshiftpro.service.notifications.ActiveRecipients;
@@ -63,6 +64,8 @@ public class ReservationServiceImpl implements ReservationService {
     private final ReservationRepository reservationRepository;
     private static final List<ReservationStatus> ACTIVE_STATUSES =
             List.of(ReservationStatus.PENDING, ReservationStatus.CONFIRMED);
+
+    private static final BigDecimal DEFAULT_COMMISSION_RATE = BigDecimal.valueOf(5.0);
 
     private final CarRepository carRepository;
     private final MotorcycleRepository motorcycleRepository;
@@ -303,19 +306,23 @@ public class ReservationServiceImpl implements ReservationService {
         LocalDateTime startTime = LocalDateTime.now();
         LocalDateTime endTime = startTime.plusDays(daysUntilExpiry);
         Optional<ScopeContext> scope = dataScopeFilter.restriction();
-        List<Reservation> reservations = scope.isEmpty()
-                ? reservationRepository.findReservationsExpiringSoon(startTime, endTime)
-                : reservationRepository.findAll(statusIs(ReservationStatus.CONFIRMED)
-                        .and((r, q, cb) -> cb.between(r.get("expiryDate"), startTime, endTime))
-                        .and(scopeSpec(scope.get())));
         Pageable pageable = PageRequests.of(page, size, Sort.by("expiryDate"));
-        Page<Reservation> reservationsPage = new org.springframework.data.domain.PageImpl<>(reservations, pageable, reservations.size());
+        Specification<Reservation> expiring = statusIs(ReservationStatus.CONFIRMED)
+                .and((r, q, cb) -> cb.between(r.get("expiryDate"), startTime, endTime));
+        Page<Reservation> reservationsPage = reservationRepository.findAll(
+                scope.map(s -> expiring.and(scopeSpec(s))).orElse(expiring), pageable);
 
         return buildPageResponse(reservationsPage);
     }
 
     @Override
     public SaleResponse convertToSale(Long reservationId, Long employeeId) {
+        return convertToSale(reservationId, employeeId, null, null, null);
+    }
+
+    @Override
+    public SaleResponse convertToSale(Long reservationId, Long employeeId, BigDecimal agreedPrice,
+                                      BigDecimal commissionRate, PaymentMethod paymentMethod) {
         log.debug("Converting reservation ID: {} to sale", reservationId);
 
         Reservation reservation = reservationRepository.findById(reservationId)
@@ -351,6 +358,9 @@ public class ReservationServiceImpl implements ReservationService {
         } else {
             throw new BusinessException("Reservation has no valid vehicle associated", "NO_VEHICLE");
         }
+        if (agreedPrice != null) {
+            salePrice = agreedPrice; // the negotiated price; the listed selling price is only the default
+        }
 
         // Build SaleRequest from reservation
         SaleRequest saleRequest = SaleRequest.builder()
@@ -360,7 +370,8 @@ public class ReservationServiceImpl implements ReservationService {
                 .employeeId(employeeId)
                 .saleDate(LocalDateTime.now())
                 .salePrice(salePrice)
-                .commissionRate(BigDecimal.valueOf(5.0)) // Default 5% commission
+                .commissionRate(commissionRate != null ? commissionRate : DEFAULT_COMMISSION_RATE)
+                .paymentMethod(paymentMethod)
                 .build();
 
         // Create the sale (all sale creation side effects handled by SaleService)

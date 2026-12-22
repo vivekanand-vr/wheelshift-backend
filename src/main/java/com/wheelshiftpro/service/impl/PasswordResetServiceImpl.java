@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service.impl;
 
+import com.wheelshiftpro.utils.SecretTokens;
 import com.wheelshiftpro.entity.Employee;
 import com.wheelshiftpro.entity.PasswordResetToken;
 import com.wheelshiftpro.enums.AuditCategory;
@@ -21,13 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.LocalDateTime;
-import java.util.Base64;
-import java.util.HexFormat;
 import java.util.concurrent.Executor;
 
 @Service
@@ -36,7 +31,6 @@ import java.util.concurrent.Executor;
 public class PasswordResetServiceImpl implements PasswordResetService {
 
     static final String INVALID_TOKEN = "INVALID_RESET_TOKEN";
-    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final PasswordResetTokenRepository tokenRepository;
     private final EmployeeRepository employeeRepository;
@@ -136,9 +130,7 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     /** Replaces the employee's open links with a new one; returns the raw token (stored only as a hash). */
     private String issue(Employee employee, PasswordResetToken.Purpose purpose, LocalDateTime expiresAt) {
         tokenRepository.deleteByEmployeeId(employee.getId());
-        byte[] bytes = new byte[32];
-        RANDOM.nextBytes(bytes);
-        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        String token = SecretTokens.generate();
         tokenRepository.save(PasswordResetToken.builder()
                 .employee(employee)
                 .tokenHash(hash(token))
@@ -185,11 +177,6 @@ public class PasswordResetServiceImpl implements PasswordResetService {
     }
 
     static String hash(String token) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 not available", e);
-        }
+        return SecretTokens.hash(token);
     }
 }

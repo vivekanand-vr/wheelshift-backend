@@ -11,7 +11,7 @@ digraph NotificationProcessing {
     s1 [label="1  Persist NotificationEvent\nevent_type, entity, payload, severity", fillcolor="#dbeafe"];
     s2 [label="2  Read recipientType + recipientId\nfrom the payload", fillcolor="#dbeafe"];
     s3 [label="3  Preference check\nenabled? severity ≥ threshold?", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
-    s4 [label="4  Persist NotificationJob (IN_APP)\nstatus PENDING, or SCHEDULED if DIGEST\ndedup_key = eventId-type-id-channel", fillcolor="#dbeafe"];
+    s4 [label="4  Persist NotificationJob (IN_APP, and\nPUSH if a phone is registered)\nstatus PENDING, or SCHEDULED if DIGEST\ndedup_key = eventId-type-id-channel", fillcolor="#dbeafe"];
     skip [label="No job", shape=note, fillcolor="#f8fafc"];
     s1 -> s2 -> s3;
     s3 -> s4 [label=" yes"];
@@ -19,7 +19,7 @@ digraph NotificationProcessing {
   }
 
   prod [label="NotificationKafkaProducer.publishJob()\n@Async on notificationExecutor\nrenders the template (latest version, locale en)\nkey = recipientId", fillcolor="#ffedd5"];
-  kafka [label="Kafka\nnotification.jobs.inapp  (3 partitions)\nnotification.jobs.email  (3 partitions, no consumer yet)", shape=cylinder, fillcolor="#ffedd5"];
+  kafka [label="Kafka\nnotification.jobs.inapp  (3 partitions)\nnotification.jobs.email  (3 partitions → SMTP)\nnotification.jobs.push  (3 partitions → Firebase → phone)", shape=cylinder, fillcolor="#ffedd5"];
   cons [label="NotificationKafkaConsumer.consumeInApp()\ngroup notification-inapp-consumer-group · manual ack", fillcolor="#ffedd5"];
   quiet [label="In the recipient's\nquiet hours?", shape=diamond, fillcolor="#fef3c7", margin="0.1,0.05"];
   resched [label="status = SCHEDULED\nscheduled_for = quiet-hours end\nack (digest scheduler delivers later)", fillcolor="#fef3c7"];

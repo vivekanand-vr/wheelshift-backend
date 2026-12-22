@@ -160,6 +160,11 @@ services:
       # Kafka Configuration
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       
+      # AI Service (container started by the wheelshift-ai repository)
+      AI_SERVICE_BASE_URL: http://wheelshift-ai:8000
+      # No value: taken from the shell or .env. Must equal API_KEY of the AI service
+      AI_SERVICE_API_KEY:
+      
       # Application Configuration
       SPRING_PROFILES_ACTIVE: dev
       SERVER_PORT: 8080
