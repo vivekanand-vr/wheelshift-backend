@@ -1,5 +1,6 @@
 package com.wheelshiftpro.mapper;
 
+import com.wheelshiftpro.security.PurchasePriceAccess;
 import com.wheelshiftpro.dto.request.CarRequest;
 import com.wheelshiftpro.dto.response.CarResponse;
 import com.wheelshiftpro.entity.Car;
@@ -14,13 +15,17 @@ import java.util.List;
  * Simplified after merging CarDetailedSpecs and CarFeature into Car entity.
  */
 @Mapper(uses = FileIdMappings.class, componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE, nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE, imports = {
-        FileUrlBuilder.class })
+        FileUrlBuilder.class, PurchasePriceAccess.class })
 public interface CarMapper {
 
     @Mapping(target = "carModelId", source = "carModel.id")
     @Mapping(target = "carModelMake", source = "carModel.make")
     @Mapping(target = "carModelModel", source = "carModel.model")
     @Mapping(target = "carModelVariant", source = "carModel.variant")
+    @Mapping(target = "fuelType", source = "carModel.fuelType")
+    @Mapping(target = "transmissionType", source = "carModel.transmissionType")
+    @Mapping(target = "bodyType", source = "carModel.bodyType")
+    @Mapping(target = "purchasePrice", expression = "java(PurchasePriceAccess.redact(car.getPurchasePrice()))")
     @Mapping(target = "storageLocationId", source = "storageLocation.id")
     @Mapping(target = "storageLocationName", source = "storageLocation.name")
     

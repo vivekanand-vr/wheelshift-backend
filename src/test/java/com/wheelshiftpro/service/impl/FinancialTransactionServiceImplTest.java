@@ -53,6 +53,9 @@ class FinancialTransactionServiceImplTest {
     private CarRepository carRepository;
 
     @Mock
+    private com.wheelshiftpro.repository.MotorcycleRepository motorcycleRepository;
+
+    @Mock
     private EmployeeRepository employeeRepository;
 
     @Mock
@@ -219,6 +222,7 @@ class FinancialTransactionServiceImplTest {
         void happyPath() {
             setUpAuthenticatedEmployee(1L);
             transaction.setTransactionType(TransactionType.REPAIR);
+            when(carRepository.findById(1L)).thenReturn(Optional.of(car));
             when(financialTransactionRepository.findById(1L)).thenReturn(Optional.of(transaction));
             when(financialTransactionRepository.save(transaction)).thenReturn(transaction);
             when(financialTransactionMapper.toResponse(transaction)).thenReturn(new FinancialTransactionResponse());

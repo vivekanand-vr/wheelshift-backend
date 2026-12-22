@@ -44,7 +44,7 @@ Every claim below was checked against the code at the baseline commit.
 |------|----------|
 | No organisation/tenant/dealership entity, column, or property | A case-insensitive search for `tenant`, `organisation`, `organization`, `org_id` and `dealership_id` across `src/main` (Java, SQL, properties) finds nothing |
 | All entities share one keyspace | `entity/*.java`, `entity/rbac/*.java`, `entity/notifications/*`. `BaseEntity` only carries `createdAt`/`updatedAt` |
-| Database is MySQL, schema managed by Flyway V1–V42 | `application.properties` (`jdbc:mysql://…/wheelshift_db`, `spring.flyway.locations=classpath:db/migration`, `ddl-auto=validate`) |
+| Database is MySQL, schema managed by Flyway V1–V47 | `application.properties` (`jdbc:mysql://…/wheelshift_db`, `spring.flyway.locations=classpath:db/migration`, `ddl-auto=validate`) |
 | Stack: Spring Boot 4.0.3 (Hibernate 7), jjwt 0.12.3 | `pom.xml` |
 | Multi-tenancy is listed only as a "Suggested" feature, worded as "multiple dealership **branches**" | `docs/PRODUCT_DOCUMENTATION.md` §3 (#38) and §10. That wording mixes up branches (which scopes already handle) with tenants |
 
@@ -52,7 +52,7 @@ Every claim below was checked against the code at the baseline commit.
 
 | Fact | Evidence |
 |------|----------|
-| The JWT carries only `sub` (employee id) and `email`. It lasts 24 h, with no refresh token and no tenant claim | `security/JwtTokenProvider.java` |
+| The JWT carries only `sub` (employee id) and `email`. It lasts 24 h and has no tenant claim; neither do the mobile app's refresh tokens (`refresh_tokens`, V46), so both need the tenant | `security/JwtTokenProvider.java` |
 | The principal is reloaded from the DB on every request, so roles and permissions apply immediately | `security/JwtAuthenticationFilter.java`, `docs/rbac/README.md` §2 |
 | Tokens cannot be revoked. A deactivated employee keeps a working token for up to 24 h | `docs/rbac/README.md` §10 #4, `docs/IMPLEMENTATION_STATUS.md` "Known gaps" |
 | Auth endpoints are login, me, change password, update profile, validate-session and logout. There is **no forgot/reset password, invitation or email verification** | `controller/AuthController.java` |
@@ -573,7 +573,7 @@ Child tables (`employee_roles`, `event_attendees`, movements, inspections) could
 
 ### 9.4 Flyway migrations
 
-The numbers start at V43 because `V42__Notification_Delivery_Retries.sql` is the latest existing migration (this plan was first numbered from V28). Renumber at merge time if more migrations land.
+The numbers below start at V43, but V43–V47 are taken since December 22, 2026: add 5 to each. Renumber at merge time if more migrations land.
 
 | Migration | Content |
 |-----------|---------|

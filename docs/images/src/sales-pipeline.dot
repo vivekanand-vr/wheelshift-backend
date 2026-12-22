@@ -10,7 +10,7 @@ digraph SalesPipeline {
 
   client -> inquiry [label=" POST /inquiries"];
   inquiry -> resv [label=" POST /inquiries/{id}/convert-to-reservation\n{depositAmount, expiryDate?, notes?}"];
-  resv -> sale [label=" POST /reservations/{id}/convert-to-sale\n{employeeId?}  [CONFIRMED & depositPaid]"];
+  resv -> sale [label=" POST /reservations/{id}/convert-to-sale\n{employeeId?, salePrice?, …}  [CONFIRMED & depositPaid]"];
   client -> resv [label=" POST /reservations (direct)", style=dashed];
   client -> sale [label=" POST /sales (direct)", style=dashed, constraint=false];
 

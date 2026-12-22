@@ -1,6 +1,7 @@
 # WheelShift Pro — Frontend Implementation Plan & API Contract
 
-**Status:** v2.2 — December 5, 2026 (backend contract finalised on `master`; permission-based authorization with a fixed catalog, RBAC escalation guards; data scopes in every module, repeat reservations, sale delete rule)
+**Status:** v2.3 — December 22, 2026 (vehicle summaries, optional vehicle, combined filters, refresh tokens, push notifications, purchase price for administrators only; before: backend contract finalised on `master`; permission-based authorization with a fixed catalog, RBAC escalation guards; data scopes in every module, repeat reservations, sale delete rule)
+**Scope:** the web app. The mobile app is a separate native app that uses the same API; §3.6 and §3.9 mark what only it needs.
 **Audience:** frontend developers, with backend developers as reviewers
 **Source of truth:** the running API's OpenAPI spec (`/api-docs`, exported to `docs/api/openapi.json`) and this document. Where older docs disagree, the code wins.
 
@@ -44,7 +45,7 @@ The app shell, authentication and API client already exist in the frontend. This
 | Area | State |
 |------|-------|
 | Endpoints | ~308 REST endpoints across 31 controllers under `/api/v1` (Appendix B; the permission each one checks: [rbac/README.md](./rbac/README.md) §5) |
-| Auth | Stateless JWT (HS256), `Authorization: Bearer <token>`, 24 h expiry, no refresh token. Self-service password and profile endpoints. |
+| Auth | Stateless JWT (HS256), `Authorization: Bearer <token>`, 24 h expiry. Refresh tokens for the mobile app (§3.6). Self-service password and profile endpoints. |
 | Authorization | Every endpoint checks a permission (`@PreAuthorize("hasAuthority('cars:write')")`; permissions come from the employee's roles plus custom grants — catalog and matrix in [rbac/README.md](./rbac/README.md) §4–5); ownership checks on personal resources; `allowedActions` on detail responses |
 | Real-time | SSE at `GET /api/v1/notifications/stream/me` (header auth or one-time ticket), heartbeat every 25 s |
 | Files | Upload via `POST /files/upload`. Every `*Url` in responses is a signed, expiring URL that works directly in `<img>`. |
@@ -100,7 +101,7 @@ Sort fields are entity property names (`createdAt`, `sellingPrice`, `client.name
 
 ### 3.4 Filtering & search
 
-Each module exposes `GET /{resource}/search` with optional typed filters (e.g. cars: `status, storageLocationId, brand, model, minYear, maxYear, minPrice, maxPrice`). Dates in filters are `yyyy-MM-dd`.
+Each module exposes `GET /{resource}/search` with optional typed filters (e.g. cars: `vin, status, storageLocationId, brand, model, minYear, maxYear, minPrice, maxPrice`; motorcycles: the same plus `searchTerm`). Dates in filters are `yyyy-MM-dd`.
 
 Convention: list screens use **only** `/search` with all filters optional and keep filters in the URL query string. Shortcut endpoints (`/status/{status}`, `/client/{id}`, `/location/{id}`) are for embedded lists on detail pages.
 
@@ -158,7 +159,9 @@ Errors are **not** enveloped. They use an RFC 7807-style body:
 
 - `permissions` is the **effective** set (the permissions of the employee's roles plus their custom grants) and is exactly what the server checks. Gate menus, routes and buttons on permission codes (e.g. show "Inquiries" when `permissions` contains `inquiries:read`), not on role names, so custom grants work without frontend changes. The catalog and the endpoint → permission table are in [rbac/README.md](./rbac/README.md) §4–5.
 - `accessToken`/`tokenType` are only present on login. Use `tokenExpiresAt` for a "session expires in 5 min" warning.
-- Self-service: `PUT /auth/me/password {currentPassword, newPassword}` (409 `INVALID_CURRENT_PASSWORD` / `PASSWORD_UNCHANGED`) and `PUT /auth/me/profile {name, phone?, profileImageId?}`, which returns the refreshed session. Existing tokens stay valid after a password change.
+- Self-service: `PUT /auth/me/password {currentPassword, newPassword}` (409 `INVALID_CURRENT_PASSWORD` / `PASSWORD_UNCHANGED`) and `PUT /auth/me/profile {name, phone?, profileImageId?}`, which returns the refreshed session. A password change signs out every other session; use the `accessToken` in the answer from then on.
+- **Mobile app only:** `rememberMe: true` on login (and on the password change) also returns `refreshToken` and `refreshTokenExpiresAt` (30 days). When the access token expires, call `POST /auth/refresh {refreshToken}`: it returns a whole new session including the next refresh token. Each token works once, so store the new one before using it, and run one refresh at a time. `401 SESSION_EXPIRED` means: log in again. Keep the token in the Keychain / Keystore. On sign-out call `POST /auth/logout {refreshToken, pushToken}`. A browser should not ask for a refresh token.
+- **Purchase price:** `purchasePrice` and `profitMargin` are missing unless `permissions` contains `inventory:value` (administrators). Hide the column, and do not offer to sort by it (`403 PURCHASE_PRICE_RESTRICTED`).
 - UI gating is cosmetic: the server enforces every role and ownership rule.
 
 ### 3.7 Dates, money, IDs
@@ -192,6 +195,8 @@ Two ways to open `GET /api/v1/notifications/stream/me`:
 
 Stream events: `connected` once on subscribe; `notification` with a `NotificationJobMessage` JSON payload (`id` = `jobId`, `eventId, eventType, entityType, entityId, recipientType, recipientId, channel, severity, title, message, payload, occurredAt, createdAt`; no `status`; inbox list items use `NotificationJobResponse`); a `:heartbeat` comment every 25 s (ignored by EventSource listeners). On `notification`, invalidate the unread-count and list queries and toast severity ≥ `WARN`. Reconnect with backoff, and fall back to polling `GET /notifications/me/unread-count` every 60 s after three failures.
 
+**Mobile app:** push notifications through Firebase instead of SSE. Register the phone with `POST /notifications/me/devices {token, platform, deviceName?}` after every sign-in, on app start, after a password change and when Firebase issues a new token; list and remove phones with `GET` / `DELETE /notifications/me/devices[/{id}]`. The message data holds `notificationId, eventType, entityType, entityId, severity`; on open, call `PUT /notifications/{notificationId}/read`, which also marks the inbox item read.
+
 Inbox endpoints (all derive the recipient from the token): `GET /notifications/me` (paged), `/me/unread-count`, `/me/stats`, `PUT /me/read-all`, `PUT /notifications/{id}/read`. Preferences: `GET/PUT /notifications/preferences/me`.
 
 ### 3.10 Action endpoints take JSON bodies
@@ -203,7 +208,7 @@ Inbox endpoints (all derive the recipient from the token): `GET /notifications/m
 | `PUT /{inquiries,tasks}/{id}/assign` | `{ "employeeId": 7 }` |
 | `PUT /reservations/{id}/deposit-status` | `{ "depositPaid": true }` |
 | `POST /inquiries/{id}/convert-to-reservation` | `{ "depositAmount": 5000, "expiryDate"?: "…Z", "notes"?: "…" }` (vehicle comes from the inquiry; expiry defaults to 7 days) |
-| `POST /reservations/{id}/convert-to-sale` | `{ "employeeId"?: 7 }` (defaults to the current user) |
+| `POST /reservations/{id}/convert-to-sale` | `{ "employeeId"?: 7, "salePrice"?: 24000, "commissionRate"?: 3, "paymentMethod"?: "CASH" }` (defaults: current user, listed price, 5 %, none) |
 
 The older query-parameter forms still work but are deprecated; do not use them.
 
@@ -285,7 +290,7 @@ The core module. Build cars fully, then reuse the components for motorcycles thr
 
 | Screen | Endpoints | Roles |
 |--------|-----------|-------|
-| Inventory list (table/grid) with filters | `GET /cars/search`, `GET /motorcycles/search`, `/motorcycles/price-range` | Auth |
+| Inventory list (table/grid) with filters | `GET /cars/search`, `GET /motorcycles/search` (same filters, freely combined) | Auth |
 | Detail: gallery, specs, status, location, documents | `GET /cars/{id}` / `GET /motorcycles/{id}` (includes `allowedActions`) | Auth |
 | Movement history tab | `GET /cars/{id}/movements`, `GET /motorcycles/{id}/movements` | Auth |
 | Inspections tab | see Phase 3 | Auth |
@@ -301,6 +306,7 @@ UI rules (see [vehicle status diagram](images/vehicle-status-fsm.png)):
 - VIN is exactly 17 characters; VIN and registration are unique per vehicle type. Year 1980–2100. Mileage, engine cc and prices ≥ 0.
 - Only offer storage locations with free capacity.
 - Show the status and move actions that `allowedActions` lists. `RESERVED` and `SOLD` are never manual choices, and `SOLD` vehicles are read-only.
+- Purchase price and margin: administrators only (§3.6). A store manager enters the purchase price when adding a vehicle; leave it out of the edit form (omitting it keeps the value).
 - `features` is a key/value map; edit it with a repeater.
 - Similar vehicles: when `similaritiesAvailable=false`, hide the panel quietly. Show `score` as "% match" and `reason` as a tooltip.
 
@@ -319,7 +325,7 @@ Acceptance: an SM adds a car with images, moves it and sets it to maintenance; t
 | Delete | `DELETE /…/{id}` | SA, AD |
 | Vehicle detail tab + latest badge | `/car-inspections/car/{carId}`, `/car/{carId}/latest`; motorcycles `/motorcycle/{id}`, `/latest` | Auth |
 
-UI rules: inspection date cannot be in the future. Inspector defaults to the current user for INSPECTOR role. Photos via the file flow (§3.8). Note: `/car-inspections/requiring-inspection` currently always returns an empty page (Appendix C).
+UI rules: inspection date cannot be in the future. Inspector defaults to the current user for INSPECTOR role. Photos via the file flow (§3.8).
 
 ---
 
@@ -354,7 +360,7 @@ UI rules: email is unique. Delete is blocked by open inquiries or active reserva
 | Delete | `DELETE /inquiries/{id}` | SA, AD |
 | Statistics | `GET /inquiries/statistics` → `{totalInquiries, statusCounts}` | SA, AD, SL, SM |
 
-UI rules: exactly one vehicle (car **or** motorcycle). Client must be ACTIVE. `RESPONDED` requires response text. Convert needs the vehicle AVAILABLE and deposit > 0 (works for cars and motorcycles); on success, navigate to the new reservation. Batch-score the visible page after it loads; hide the score column when `aiAvailable=false`.
+UI rules: exactly one vehicle (car **or** motorcycle). Client must be ACTIVE. Filters `assignedEmployeeId` ("Mine") and `followUpBy` (open leads due by that day); `followUpDate` on create and edit. Rows carry a `vehicle` summary (make, model, year, price, photo), as reservations, sales, transactions and events do, so no extra call per row. `RESPONDED` requires response text. Convert needs the vehicle AVAILABLE and deposit > 0 (works for cars and motorcycles); on success, navigate to the new reservation. Batch-score the visible page after it loads; hide the score column when `aiAvailable=false`.
 
 Acceptance: a SALES user creates a lead, sees its score, responds, converts it to a reservation, and the vehicle shows `RESERVED`.
 
@@ -370,13 +376,13 @@ Acceptance: a SALES user creates a lead, sees its score, responds, converts it t
 
 | Screen | Endpoints | Roles |
 |--------|-----------|-------|
-| List + status tabs | `GET /reservations`, `/status/{status}` | SA, AD, SL, FI |
-| Expiring soon / active | `GET /reservations/expiring`, `/active` | SA, AD, SL, FI |
-| Detail: expiry countdown, deposit, vehicle, client | `GET /reservations/{id}` (with `allowedActions`) | SA, AD, SL, FI |
+| List + status tabs | `GET /reservations`, `/status/{status}` | SA, AD, SL, FI, SM |
+| Expiring soon / active | `GET /reservations/expiring`, `/active` | SA, AD, SL, FI, SM |
+| Detail: expiry countdown, deposit, vehicle, client | `GET /reservations/{id}` (with `allowedActions`) | SA, AD, SL, FI, SM |
 | Create / edit | `POST /reservations`, `PUT /{id}` | SA, AD, SL |
 | Deposit | `PUT /reservations/{id}/deposit-status {depositPaid}` | SA, AD, SL, FI |
 | Cancel | `POST /reservations/{id}/cancel` | SA, AD, SL |
-| Convert → sale | `POST /reservations/{id}/convert-to-sale {employeeId?}` → `SaleResponse` | SA, AD, SL |
+| Convert → sale | `POST /reservations/{id}/convert-to-sale {employeeId?, salePrice?, commissionRate?, paymentMethod?}` → `SaleResponse` | SA, AD, SL |
 
 UI rules: one active (`PENDING`/`CONFIRMED`) reservation per vehicle (`409 RESERVATION_EXISTS`); a vehicle whose earlier reservation was cancelled or expired can be reserved again, so show the reservation history on the vehicle page rather than assuming one reservation; expiry in the future; deposit ≥ 0. Show "Convert to sale" disabled with a checklist (CONFIRMED + deposit paid) when `CONVERT_TO_SALE` is not in `allowedActions`. Expiry runs server-side, so refetch on focus.
 
@@ -385,7 +391,7 @@ UI rules: one active (`PENDING`/`CONFIRMED`) reservation per vehicle (`409 RESER
 | Screen | Endpoints | Roles |
 |--------|-----------|-------|
 | List + date range | `GET /sales`, `/sales/date-range` | SA, AD, SL, FI |
-| Detail with linked ledger entry | `GET /sales/{id}`, `GET /financial-transactions/sale/{saleId}` (currently fails, Appendix C) | sale: SA, AD, SL, FI · ledger: SA, AD, FI |
+| Detail with linked ledger entry | `GET /sales/{id}`, `GET /financial-transactions/sale/{saleId}` | sale: SA, AD, SL, FI · ledger: SA, AD, FI |
 | Create (direct) | `POST /sales` | SA, AD, SL |
 | Edit | `PUT /sales/{id}` | SA, AD |
 | Delete | `DELETE /sales/{id}` | SA |
@@ -408,7 +414,7 @@ Acceptance: full path inquiry → reservation → deposit paid → sale in the U
 | Edit | `PUT /financial-transactions/{id}` | SA, FI |
 | Delete | `DELETE /financial-transactions/{id}` | SA |
 
-UI rules: amount > 0, date not in the future, vehicle optional (overhead). `SALE` transactions are read-only and created only by sales, so hide `SALE` from the create form. Payment-method breakdowns come from `salesByPaymentMethod`; do not use the transaction payment-method filter (Appendix C).
+UI rules: amount > 0, date not in the future, vehicle optional (overhead). `SALE` transactions are read-only and created only by sales, so hide `SALE` from the create form. Payment-method breakdowns come from `salesByPaymentMethod`.
 
 ---
 
@@ -428,7 +434,7 @@ UI rules: amount > 0, date not in the future, vehicle optional (overhead). `SALE
 | Delete | `DELETE /tasks/{id}` | SA, AD, SM |
 | Stats widget | `GET /tasks/statistics` → `{totalTasks, overdueTasks, statusCounts, priorityCounts}` | SA, AD, SM |
 
-UI rules: only allow drops that appear in the task's `allowedActions` (fetch the detail on drag start, or apply the diagram's rules). The server does not yet enforce transitions, so the UI is the guard for now. Show "+N more" using `totals`. DONE tasks cannot be deleted. Use optimistic moves with rollback.
+UI rules: only allow drops that appear in the task's `allowedActions` (fetch the detail on drag start, or apply the diagram's rules). The server refuses other moves with 403. Show "+N more" using `totals`. DONE tasks cannot be deleted. Use optimistic moves with rollback.
 
 #### 7b. Calendar
 
@@ -440,7 +446,7 @@ UI rules: only allow drops that appear in the task's `allowedActions` (fetch the
 | Create / edit modal | `POST /events`, `PUT /events/{id}` — `{type, title, startTime, endTime, carId|motorcycleId?, clientId?, attendeeIds[]?, location?, notes?}` | SA, AD, SM, SL |
 | Delete | `DELETE /events/{id}` | SA, AD, SM, SL |
 
-UI rules: end after start; car XOR motorcycle; up to 50 attendees (`<EmployeePicker multiple>`). On update, omitting `attendeeIds` keeps attendees and `[]` clears them. A `TEST_DRIVE` event on an AVAILABLE vehicle reserves it, so warn before saving.
+UI rules: end after start; car XOR motorcycle; up to 50 attendees (`<EmployeePicker multiple>`). On update, omitting `attendeeIds` keeps attendees and `[]` clears them. The vehicle is optional, and no event type changes its status. Use type `INSPECTION` with the inspector as attendee to plan inspections: the inspector dashboard counts them.
 
 ---
 
@@ -520,7 +526,7 @@ Playwright journeys (§8), accessibility pass, route-level code splitting, virtu
 | Inspections | ✅ | ✅ | 👁 | ✅ | 👁 | ✏️ create |
 | CRM › Clients | ✅ | ✅ | ✅ | 👁 | 👁 | 👁 |
 | CRM › Inquiries | ✅ | ✅ | ✅ | — | — | 👁 |
-| Sales › Reservations | ✅ | ✅ | ✅ | — | ✏️ deposit | — |
+| Sales › Reservations | ✅ | ✅ | ✅ | — | ✏️ deposit | 👁 |
 | Sales › Sales | ✅ | ✅ | ✅ | — | 👁 | — |
 | Finance | ✅ | ✅ | — | — | ✅ | — |
 | Tasks | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -592,7 +598,7 @@ The backend enforces all of these; the UI pre-empts them so users rarely see a 4
 | Reservation create/cancel/deposit | reservations, vehicles, client detail, dashboard |
 | Sale create/delete or convert-to-sale | sales, reservations, vehicles, clients, finance, locations, dashboard |
 | Ledger write | finance, dashboard |
-| Task / event write | tasks board + lists / calendar, dashboard; TEST_DRIVE also vehicles |
+| Task / event write | tasks board + lists / calendar, dashboard |
 | Own roles or profile changed | session (`/auth/me`) |
 | SSE `notification` | notifications (list, unread count) |
 
@@ -707,11 +713,12 @@ Generated from the controllers. All paths are relative to `/api/v1`. Roles: SA/A
 | Method | Path | Roles | Body |
 |---|---|---|---|
 | POST | `/auth/login` | public | `LoginRequest` |
+| POST | `/auth/refresh` | public (refresh token in the body) | `RefreshTokenRequest` |
 | GET | `/auth/me` | token (401 if anonymous) |  |
 | PUT | `/auth/me/password` | token (401 if anonymous) | `ChangePasswordRequest` |
 | PUT | `/auth/me/profile` | token (401 if anonymous) | `UpdateMyProfileRequest` |
 | GET | `/auth/validate-session` | public |  |
-| POST | `/auth/logout` | public |  |
+| POST | `/auth/logout` | public | `LogoutRequest` (optional) |
 
 </details>
 
@@ -1018,12 +1025,12 @@ Generated from the controllers. All paths are relative to `/api/v1`. Roles: SA/A
 |---|---|---|---|
 | POST | `/reservations` | SA, AD, SL | `ReservationRequest` |
 | PUT | `/reservations/{id}` | SA, AD, SL | `ReservationRequest` |
-| GET | `/reservations/{id}` | SA, AD, SL, FI |  |
-| GET | `/reservations` | SA, AD, SL, FI |  |
-| GET | `/reservations/status/{status}` | SA, AD, SL, FI |  |
-| GET | `/reservations/client/{clientId}` | SA, AD, SL, FI |  |
-| GET | `/reservations/active` | SA, AD, SL, FI |  |
-| GET | `/reservations/expiring` | SA, AD, SL, FI |  |
+| GET | `/reservations/{id}` | SA, AD, SL, FI, SM |  |
+| GET | `/reservations` | SA, AD, SL, FI, SM |  |
+| GET | `/reservations/status/{status}` | SA, AD, SL, FI, SM |  |
+| GET | `/reservations/client/{clientId}` | SA, AD, SL, FI, SM |  |
+| GET | `/reservations/active` | SA, AD, SL, FI, SM |  |
+| GET | `/reservations/expiring` | SA, AD, SL, FI, SM |  |
 | POST | `/reservations/{id}/convert-to-sale` | SA, AD, SL | `ConvertToSaleRequest` |
 | POST | `/reservations/{id}/cancel` | SA, AD, SL |  |
 | PUT | `/reservations/{id}/deposit-status` | SA, AD, SL, FI | `DepositStatusRequest` |
@@ -1100,6 +1107,9 @@ Generated from the controllers. All paths are relative to `/api/v1`. Roles: SA/A
 | GET | `/notifications/me/unread-count` | Auth |  |
 | GET | `/notifications/me/stats` | Auth |  |
 | PUT | `/notifications/me/read-all` | Auth |  |
+| POST | `/notifications/me/devices` | Auth | `RegisterPushDeviceRequest` |
+| GET | `/notifications/me/devices` | Auth |  |
+| DELETE | `/notifications/me/devices/{id}` | Auth |  |
 | POST | `/notifications/stream-ticket` | Auth |  |
 | GET | `/notifications/stream/me` | Auth |  |
 | GET | `/notifications/recipient/{recipientType}/{recipientId}` | Auth |  |
@@ -1225,16 +1235,12 @@ Plan around these until they are fixed on the backend:
 
 | Area | Behaviour | Frontend workaround |
 |------|-----------|---------------------|
-| Car search | `GET /cars/search?vin=` ignores `vin` | Filter by VIN on the current page, or use the motorcycle-style `exists` check pattern when one is added |
-| Ledger payment method / by sale | `GET /financial-transactions/payment-method/{m}`, `GET /financial-transactions/sale/{saleId}` and the `paymentMethod` / `saleId` search filters fail at runtime (transactions have no `paymentMethod` or `sale` attribute) | Use `salesByPaymentMethod` from `/financial-transactions/summary`; on the sale detail, skip the linked-ledger panel (or load `GET /financial-transactions/type/SALE` and match the vehicle on the client) until the by-sale query is fixed |
-| Task transitions | `PUT /tasks/{id}/status` accepts any transition from any signed-in user | Restrict drops to the task's `allowedActions` |
-| Token revocation | Deactivated employees and password changes do not invalidate existing tokens (up to 24 h) | None needed in UI; show `ACCOUNT_INACTIVE` on next login |
-| Inspection queue | `/car-inspections/requiring-inspection` always returns an empty page | Show the list of latest inspections instead |
-| Event reminders | Sent to managers (SM/AD/SA), not to event attendees | Attendees rely on the calendar view |
-| Data scopes (now enforced everywhere) | LOCATION, ASSIGNMENT and DEPARTMENT scopes apply in every module: lists, searches, `totalElements`, statistics, totals and dashboards only contain in-scope records, and by-id calls outside the scope return 403 `DATA_SCOPE_DENIED` (module table: [rbac/README.md §6](rbac/README.md#6-data-scopes-by-module)) | Not a limitation any more: show totals as returned, never compute "company-wide" numbers on the client, and treat a 403 `DATA_SCOPE_DENIED` from a link or deep link as "no access" |
-| Record ACLs | A grant extends `GET`/`PUT /{id}` for cars, clients, inquiries, reservations, sales and transactions (a READ grant also overrides the data scope for those records); not applied to lists; delete stays role-only | Show an ACL tab only on those six record types |
-| Vehicle create validation | `POST /cars` and `POST /motorcycles` validate only the `OnCreate` group, so VIN length, year and price rules are not checked on create | Validate those fields in the form |
-| Admin role escalation | Any ADMIN can assign `SUPER_ADMIN` (including to themselves) and edit their own data scopes; the backend has no guard (security gap) | Hide `SUPER_ADMIN` in the role picker and own-scope editing for non-SA users (UI only; the server still allows it) |
-| Car status endpoint | `PUT /cars/{id}/status` only blocks SOLD changes and MAINTENANCE→RESERVED; AVAILABLE⇄RESERVED is accepted | Offer only the statuses in `allowedActions` |
+| Data scopes | LOCATION, ASSIGNMENT and DEPARTMENT scopes apply in every module: lists, totals, statistics and dashboards only contain in-scope records, and by-id calls outside the scope return 403 `DATA_SCOPE_DENIED` ([rbac/README.md §6](rbac/README.md#6-data-scopes-by-module)) | Show totals as returned, never compute "company-wide" numbers on the client, and treat a 403 from a link as "no access" |
+| Record ACLs | A grant extends `GET`/`PUT /{id}` for cars, clients, inquiries, reservations, sales and transactions; not applied to lists; delete stays role-only | Show an ACL tab only on those six record types |
+| One vehicle's records | No filter for the leads, reservations or transactions of a single vehicle | No such tabs on the vehicle page |
+| Dashboards | `avgInspectionTime`, `overduePayments`, `overdueAmount`, `pendingCount`, `pendingAmount`, `pendingTransfers`, `avgMaintenanceTime`, `actionUrl` and `quickActions.items` have no data source | Leave those widgets out |
+| Ledger purchase rows | Finance sees the amount of `PURCHASE` transactions, which is a vehicle's purchase price | None; the ledger needs it |
+
+The limitations listed here before (VIN filter, ledger payment-method filters, task transitions, token revocation, inspection queue, event reminders, validation on create, role escalation, car status endpoint) are fixed.
 
 *Keep this plan in sync with `docs/IMPLEMENTATION_STATUS.md`. Regenerate Appendix B when controllers change.*

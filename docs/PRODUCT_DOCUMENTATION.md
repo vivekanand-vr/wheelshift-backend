@@ -72,13 +72,13 @@ The platform is designed for **multi-user dealership teams**, providing each rol
 | 22 | Audit Logging | Security |
 | 23 | AI Similar Vehicle Recommendations | AI / Platform |
 | 24 | AI Lead Scoring | AI / Platform |
+| 25 | Email and Push Notifications (SMTP, Firebase) | Platform |
 
 ### Planned
 
 | # | Feature | Category | Status |
 |---|---------|----------|--------|
-| 25 | Frontend Web Application (React/Next.js) | Product | 🚧 In Progress |
-| 26 | Email Notifications (SMTP) | Platform | 📋 Planned |
+| 26 | Frontend Web Application (React/Next.js) | Product | 🚧 In Progress |
 | 27 | Real-Time Dashboard Updates (notifications already stream over SSE) | Platform | 📋 Planned |
 | 28 | Export Reports (PDF / Excel) | Platform | 📋 Planned |
 | 29 | Two-Factor Authentication (2FA) | Security | 📋 Planned |
@@ -110,7 +110,7 @@ Track every car from purchase to sale.
 - Add cars with full details — VIN, registration, model, year, color, mileage, engine specs
 - Manage status: Available, Reserved, Sold, Maintenance (staff switch between Available and Maintenance manually; Reserved and Sold are set by the reservation and sale workflows, and sold cars become read-only)
 - Assign cars to storage locations with live capacity validation
-- Track purchase price, selling price, and margin
+- Track purchase price, selling price, and margin (purchase price and margin are visible to administrators only)
 - Store extended specifications: doors, seats, cargo capacity, acceleration, top speed
 - Add features as a flexible list (e.g., sunroof, ABS, parking sensors)
 - Attach photos (primary + gallery) and documents (RC, insurance)
@@ -363,7 +363,7 @@ Automated, event-driven notifications to keep the team informed.
 - Quiet hours support — no notifications outside configured working hours
 - Digest mode — batch notifications into periodic summaries
 
-**Planned Channels:** Email (SMTP)
+**Other channels:** email (SMTP) and push notifications to the mobile app (Firebase); each is only logged until its credentials are configured
 
 **Automatic Notification Triggers:**
 - Inquiry assigned to an employee
@@ -420,7 +420,7 @@ WheelShift Pro uses **JSON Web Token (JWT)** based authentication.
 2. Credentials are verified and a signed JWT (HS256) is returned together with the employee's roles, effective permissions and data scopes
 3. The client includes the token via `Authorization: Bearer <token>` on every request
 4. The token carries the employee's identity and roles — no server-side session required
-5. Token expiry is configurable (default: 24 hours, `JWT_EXPIRATION_MS`); there is no refresh token
+5. Token expiry is configurable (default: 24 hours, `JWT_EXPIRATION_MS`). The mobile app can stay signed in with a refresh token (30 days, renewed on use)
 6. On logout, the client discards the token
 
 Wrong email and wrong password produce the same error (no account enumeration). Valid credentials on an inactive or suspended account are refused with a distinct "account inactive" error.
@@ -491,7 +491,7 @@ The backend is a single Spring Boot application. Requests pass through the secur
 
 ## 8. Database Overview
 
-The database has **30+ tables** managed through Flyway versioned migrations (V1–V42).
+The database has **30+ tables** managed through Flyway versioned migrations (V1–V47).
 
 | Group | Tables |
 |-------|--------|
@@ -565,7 +565,6 @@ Interactive API documentation: `http://localhost:8080/swagger-ui.html` (OpenAPI 
 
 | Feature | Details |
 |---------|---------|
-| **Email Notifications** | SMTP-based email delivery for all notification events |
 | **Real-Time Updates** | Live dashboard updates (notifications already stream in real time over SSE) |
 | **Export Reports** | Download dashboards and reports as PDF or Excel |
 | **Two-Factor Authentication** | TOTP-based 2FA for all employee accounts |

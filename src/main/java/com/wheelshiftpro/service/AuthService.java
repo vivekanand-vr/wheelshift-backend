@@ -23,6 +23,18 @@ public interface AuthService {
     AuthResponse login(LoginRequest request, String clientIp);
 
     /**
+     * Exchanges a refresh token for a new session: a fresh access token and the next refresh token. The one used
+     * stops working.
+     *
+     * @throws com.wheelshiftpro.exception.SessionExpiredException (401) when the refresh token is unknown, used,
+     *         expired or revoked, or the account is no longer active: the employee has to log in again
+     */
+    AuthResponse refresh(String refreshToken);
+
+    /** Ends one device's session: its refresh token and its push registration, whichever is given. */
+    void logout(com.wheelshiftpro.dto.request.LogoutRequest request);
+
+    /**
      * Builds the session context for the authenticated employee: profile, roles,
      * effective permissions (role + custom), data scopes and token expiry.
      *

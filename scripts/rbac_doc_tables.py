@@ -105,7 +105,7 @@ MODULE = {'Car': 'Cars', 'Motorcycle': 'Motorcycles', 'CarModel': 'Vehicle model
           'StorageLocation': 'Storage locations', 'CarInspection': 'Inspections', 'MotorcycleInspection': 'Inspections',
           'Client': 'Clients', 'Inquiry': 'Inquiries', 'LeadScoring': 'Inquiries', 'Reservation': 'Reservations', 'Sale': 'Sales',
           'FinancialTransaction': 'Financial transactions', 'Employee': 'Employees', 'Task': 'Tasks', 'Event': 'Events',
-          'FileStorage': 'Files', 'Dashboard': 'Dashboards', 'Notification': 'Notifications', 'NotificationPreference': 'Notifications',
+          'FileStorage': 'Files', 'Dashboard': 'Dashboards', 'Notification': 'Notifications', 'PushDevice': 'Notifications', 'NotificationPreference': 'Notifications',
           'NotificationTemplate': 'Notifications', 'AuditLog': 'Audit logs', 'Meta': 'Reference data', 'Recommendation': 'Recommendations',
           'Auth': 'Authentication', 'Role': 'RBAC administration', 'Permission': 'RBAC administration', 'EmployeeRole': 'RBAC administration',
           'EmployeePermission': 'RBAC administration', 'DataScope': 'RBAC administration', 'ResourceACL': 'RBAC administration'}
@@ -129,7 +129,7 @@ def endpoints_table():
         mod = MODULE[ep['controller'][:-len('Controller')]]
         p, acl = gate(ep['expr'])
         if ep['expr'] is None:
-            p = {'login': 'public', 'downloadFileWithSignature': 'public (signed, expiring URL)'}.get(ep['method'], 'signed-in (self-service, token checked in the controller)')
+            p = {'login': 'public', 'refresh': 'public (refresh token in the body)', 'logout': 'public', 'forgotPassword': 'public', 'resetPassword': 'public (token from the email)', 'validateSession': 'public', 'downloadFileWithSignature': 'public (signed, expiring URL)'}.get(ep['method'], 'signed-in (self-service, token checked in the controller)')
         roles = ''
         if p.startswith('`'):
             names = [n for n, c in code.items() if f'`{c}`' == p]

@@ -30,8 +30,9 @@ import java.util.Map;
  *
  * Topics:
  *   notification.jobs.inapp  — IN_APP jobs
- *   notification.jobs.email  — EMAIL jobs (ready when email is implemented)
- *   notification.jobs.inapp.DLT — IN_APP records that still failed after the retries (inspect / replay by hand)
+ *   notification.jobs.email  — EMAIL jobs
+ *   notification.jobs.push   — PUSH jobs (mobile app)
+ *   <topic>.DLT              — records that still failed after the retries (inspect / replay by hand)
  */
 @Configuration
 @EnableKafka
@@ -40,11 +41,14 @@ public class KafkaConfig {
     // ── Topic name constants ─────────────────────────────────────────────────
     public static final String TOPIC_INAPP  = "notification.jobs.inapp";
     public static final String TOPIC_EMAIL  = "notification.jobs.email";
+    public static final String TOPIC_PUSH   = "notification.jobs.push";
     public static final String GROUP_INAPP  = "notification-inapp-consumer-group";
     public static final String GROUP_EMAIL  = "notification-email-consumer-group";
+    public static final String GROUP_PUSH   = "notification-push-consumer-group";
     public static final String DLT_SUFFIX   = ".DLT";
     public static final String TOPIC_INAPP_DLT = TOPIC_INAPP + DLT_SUFFIX;
     public static final String TOPIC_EMAIL_DLT = TOPIC_EMAIL + DLT_SUFFIX;
+    public static final String TOPIC_PUSH_DLT = TOPIC_PUSH + DLT_SUFFIX;
 
     @Value("${spring.kafka.bootstrap-servers:localhost:9092}")
     private String bootstrapServers;
@@ -143,6 +147,16 @@ public class KafkaConfig {
     @Bean
     public NewTopic emailTopic() {
         return topic(TOPIC_EMAIL);
+    }
+
+    @Bean
+    public NewTopic pushTopic() {
+        return topic(TOPIC_PUSH);
+    }
+
+    @Bean
+    public NewTopic pushDeadLetterTopic() {
+        return topic(TOPIC_PUSH_DLT);
     }
 
     // ── Producer ─────────────────────────────────────────────────────────────

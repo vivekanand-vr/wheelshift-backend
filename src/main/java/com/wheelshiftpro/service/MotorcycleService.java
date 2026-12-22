@@ -56,7 +56,10 @@ public interface MotorcycleService {
     /**
      * Search motorcycles
      */
-    PageResponse<MotorcycleResponse> searchMotorcycles(String searchTerm, int page, int size);
+    PageResponse<MotorcycleResponse> searchMotorcycles(String searchTerm, String vin, MotorcycleStatus status,
+                                                       Long locationId, String make, String model,
+                                                       Integer minYear, Integer maxYear,
+                                                       BigDecimal minPrice, BigDecimal maxPrice, int page, int size);
 
     /**
      * Get motorcycles by price range

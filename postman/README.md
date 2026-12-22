@@ -76,8 +76,8 @@ overwritten with the real id from every login response.
     (`isoNow`, `isoMinus2h`, `isoPlus7d`, …) and dates (`today`, `lastMonth`, …).
 - **Role pre-request**: a request that uses `{{token_<ROLE>}}` calls `wsAuth.ensureRole('<ROLE>')`. This logs that role
   in only if `token_<ROLE>` is missing or about to expire, then stores `token_<ROLE>` and `tokenExpiresAt_<ROLE>`.
-- **No refresh endpoint**: the API is stateless JWT. `AuthResponse` has `accessToken`, `tokenType` and
-  `tokenExpiresAt`, but no refresh token. `refreshToken` stays empty and "refresh" means logging in again.
+- **Refresh tokens** are only used by the *Refresh token (mobile app)* folder of `01 - Auth`. The helper itself logs in
+  again when a token expires.
 - **Collection test script** (runs after every request):
   - Checks that responses are JSON. Requests tagged `[binary]` are skipped.
   - Logs `HTTP status / code / detail / field errors` for every 4xx/5xx.

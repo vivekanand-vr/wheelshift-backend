@@ -79,6 +79,7 @@ The ticket is accepted **only** on `GET /api/v1/notifications/stream/me` and onl
     "password": "password"
   }
   ```
+  Add `"rememberMe": true` (mobile app) to also get `refreshToken` and `refreshTokenExpiresAt`; see [Refresh the Session](#refresh-the-session-mobile-app).
 - **Success Response** (`200`):
   ```json
   {
@@ -153,9 +154,11 @@ The ticket is accepted **only** on `GET /api/v1/notifications/stream/me` and onl
   ```json
   {
     "currentPassword": "old-password",
-    "newPassword": "new-password-8-to-128-chars"
+    "newPassword": "new-password-8-to-128-chars",
+    "rememberMe": true
   }
   ```
+  `rememberMe` is optional; the mobile app sends `true` to get a new refresh token, because the change ends every earlier one.
 - **Success Response**: `200` `ApiResponse<AuthResponse>` with message `"Password changed successfully"`: the refreshed session **with a new `accessToken`**. Replace the stored token with it.
 - **Error Responses**:
   - `409 INVALID_CURRENT_PASSWORD` - Current password is incorrect
@@ -218,8 +221,15 @@ The ticket is accepted **only** on `GET /api/v1/notifications/stream/me` and onl
   }
   ```
 
+### Refresh the Session (mobile app)
+- **URL**: `POST /api/v1/auth/refresh` (public: the refresh token is the credential)
+- **Body**: `{ "refreshToken": "..." }`
+- **Success Response**: `200` `ApiResponse<AuthResponse>`: the whole session as after login, with a new `accessToken`, a new `refreshToken` and `refreshTokenExpiresAt`. Store the new refresh token before using the session; the old one is used up.
+- **Error Responses**: `401 SESSION_EXPIRED` when the token is unknown, expired, already used, revoked, or the account is no longer active: show the login screen. `422 VALIDATION_ERROR` when it is missing.
+
 ### Logout
 - **URL**: `POST /api/v1/auth/logout`
+- **Body** (optional, mobile app): `{ "refreshToken": "...", "pushToken": "..." }`. Ends this device's session on the server and stops push notifications to this phone.
 - **Headers**: 
   ```
   Authorization: Bearer <jwt_token>
@@ -239,7 +249,7 @@ The ticket is accepted **only** on `GET /api/v1/notifications/stream/me` and onl
 - **URL**: `POST /api/v1/auth/logout-all`
 - **Headers**: `Authorization: Bearer <jwt_token>`
 - **Success Response**: `200` `ApiResponse<Void>` with message `"Signed out of all sessions"`.
-- Revokes every access token of the employee, on every device, including the one used for this call (`401 TOKEN_REVOKED` afterwards). Log in again to continue. Audited as `LOGOUT_ALL_SESSIONS` (`HIGH`).
+- Revokes every access and refresh token of the employee, and stops push notifications to their phones until they sign in there again, on every device, including the one used for this call (`401 TOKEN_REVOKED` afterwards). Log in again to continue. Audited as `LOGOUT_ALL_SESSIONS` (`HIGH`).
 - **Error Responses**: `401 SESSION_EXPIRED` - Not authenticated
 
 ## Token Management
@@ -251,7 +261,7 @@ The system uses JWT tokens with the following configuration:
 - **Token Expiration**: 24 hours (86400000 ms) - configurable via `jwt.expiration` (env `JWT_EXPIRATION_MS`)
 - **Algorithm**: HS256 (HMAC with SHA-256)
 - **Token Format**: Bearer token in Authorization header
-- **Refresh Tokens**: Not supported; the client re-authenticates after expiry
+- **Refresh Tokens**: for the mobile app, on request (`rememberMe: true` at login). Valid 30 days (`auth.refresh-token.ttl-days`, env `REFRESH_TOKEN_TTL_DAYS`), renewed on every use, usable once. Only the SHA-256 hash is stored (`refresh_tokens`). Reusing a token more than 30 s after it was replaced (`auth.refresh-token.reuse-grace-seconds`) ends the session of that device, as the token may have been stolen. The web app does not ask for one and re-authenticates after expiry
 - **Claims**:
   - `sub`: Employee ID
   - `email`: Employee email address

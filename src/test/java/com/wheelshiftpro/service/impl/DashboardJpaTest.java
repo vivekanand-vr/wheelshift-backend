@@ -165,6 +165,7 @@ class DashboardJpaTest {
 
     @AfterEach
     void rollback() {
+        com.wheelshiftpro.security.RbacTestSupport.clear();
         em.getTransaction().rollback();
         em.close();
     }
@@ -275,6 +276,119 @@ class DashboardJpaTest {
         assertThat(finance.getProfitability().getAvgProfitPerVehicle()).isEqualByComparingTo("1500");
         assertThat(finance.getProfitability().getBestPerformingCategory()).isEqualTo("SEDAN");
         assertThat(finance.getProfitability().getVehicleProfitability()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("inspector: vehicles without an inspection in the last year, in total and per location; own appointments")
+    void inspectionQueue() {
+        Motorcycle lapsed = moto(em.createQuery("FROM MotorcycleModel", MotorcycleModel.class).getSingleResult(),
+                MotorcycleStatus.AVAILABLE, "5000", "4000", 500);
+        persist(MotorcycleInspection.builder().motorcycle(lapsed).inspector(e1)
+                .inspectionDate(LocalDate.now().minusDays(400)).overallCondition("GOOD").passed(true).build());
+        inspectionEvent(e1, LocalDate.now().atTime(12, 0));
+        inspectionEvent(e2, LocalDate.now().atTime(12, 0));
+        inspectionEvent(e1, LocalDate.now().plusDays(20).atTime(12, 0));
+        em.flush();
+        em.clear();
+
+        InspectorDashboardResponse inspector = dashboard.getInspectorDashboard(e1.getId());
+
+        // the available car, two uninspected motorcycles in stock and the lapsed one (sold vehicles do not count)
+        assertThat(inspector.getInspectionQueue().getPendingInspections()).isEqualTo(4);
+        assertThat(inspector.getInspectionQueue().getOverdue()).isEqualTo(1);
+        assertThat(inspector.getInspectionQueue().getScheduledToday()).isEqualTo(1);
+        assertThat(inspector.getInspectionQueue().getScheduledThisWeek()).isEqualTo(1);
+        assertThat(inspector.getLocationSummary())
+                .extracting(InspectorDashboardResponse.LocationSummary::getLocationName,
+                        InspectorDashboardResponse.LocationSummary::getPendingInspections)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("North", 1L),
+                        org.assertj.core.groups.Tuple.tuple("Yard", 3L));
+        assertThat(dashboard.getAdminDashboard(e1.getId()).getAlerts().getInspectionsDue()).isEqualTo(4);
+    }
+
+    private void inspectionEvent(Employee attendee, LocalDateTime at) {
+        persist(com.wheelshiftpro.entity.Event.builder().type("INSPECTION").startTime(at)
+                .attendees(new java.util.HashSet<>(Set.of(em.getReference(Employee.class, attendee.getId())))).build());
+    }
+
+    @Test
+    @DisplayName("sales: own open leads due today or late, and up to Sunday")
+    void followUps() {
+        LocalDate today = LocalDate.now();
+        LocalDate sunday = today.with(java.time.DayOfWeek.SUNDAY);
+        lead(e1, com.wheelshiftpro.enums.InquiryStatus.OPEN, today);
+        lead(e1, com.wheelshiftpro.enums.InquiryStatus.IN_PROGRESS, today.minusDays(3));
+        lead(e1, com.wheelshiftpro.enums.InquiryStatus.OPEN, sunday);
+        lead(e1, com.wheelshiftpro.enums.InquiryStatus.OPEN, sunday.plusDays(1));
+        lead(e1, com.wheelshiftpro.enums.InquiryStatus.OPEN, null);
+        lead(e1, com.wheelshiftpro.enums.InquiryStatus.CLOSED, today);
+        lead(e2, com.wheelshiftpro.enums.InquiryStatus.OPEN, today);
+        em.flush();
+        em.clear();
+
+        SalesDashboardResponse sales = dashboard.getSalesDashboard(e1.getId());
+
+        assertThat(sales.getPipeline().getFollowUpToday()).isEqualTo(today.equals(sunday) ? 3 : 2);
+        assertThat(sales.getPipeline().getFollowUpThisWeek()).isEqualTo(3);
+        assertThat(sales.getQuickActions().getFollowUpsDue()).isEqualTo(sales.getPipeline().getFollowUpToday());
+    }
+
+    private void lead(Employee assignee, com.wheelshiftpro.enums.InquiryStatus status, LocalDate followUp) {
+        persist(com.wheelshiftpro.entity.Inquiry.builder().client(em.getReference(Client.class, client.getId()))
+                .assignedEmployee(em.getReference(Employee.class, assignee.getId())).status(status)
+                .followUpDate(followUp).build());
+    }
+
+    @Test
+    @DisplayName("store manager: turnover from purchase to sale, by category")
+    void turnover() {
+        StoreManagerDashboardResponse.LocationPerformance performance =
+                dashboard.getStoreManagerDashboard(e1.getId()).getPerformance();
+
+        assertThat(performance.getAvgTurnoverDays()).isEqualTo(130.0); // car 200 days, motorcycle 60 days
+        assertThat(performance.getFastestMovingCategory()).isEqualTo("MOTORCYCLE");
+        assertThat(performance.getSlowestMovingCategory()).isEqualTo("SEDAN");
+    }
+
+    @Test
+    @DisplayName("finance: active reservations with an unpaid deposit")
+    void unpaidDeposits() {
+        deposit(com.wheelshiftpro.enums.ReservationStatus.CONFIRMED, "500", false);
+        deposit(com.wheelshiftpro.enums.ReservationStatus.PENDING, "500", null);
+        deposit(com.wheelshiftpro.enums.ReservationStatus.CONFIRMED, "500", true);
+        deposit(com.wheelshiftpro.enums.ReservationStatus.CONFIRMED, null, false);
+        deposit(com.wheelshiftpro.enums.ReservationStatus.CANCELLED, "500", false);
+        em.flush();
+        em.clear();
+
+        assertThat(dashboard.getFinanceDashboard(e1.getId()).getAging().getPendingDeposits()).isEqualTo(2);
+    }
+
+    private void deposit(com.wheelshiftpro.enums.ReservationStatus status, String amount, Boolean paid) {
+        persist(com.wheelshiftpro.entity.Reservation.builder().client(em.getReference(Client.class, client.getId()))
+                .status(status).reservationDate(LocalDateTime.now()).expiryDate(LocalDateTime.now().plusDays(5))
+                .depositAmount(amount == null ? null : new BigDecimal(amount)).depositPaid(paid).build());
+    }
+
+    @Test
+    @DisplayName("purchase price, and the profit that reveals it, reach administrators only")
+    void purchasePriceForAdministratorsOnly() {
+        com.wheelshiftpro.security.RbacTestSupport.authenticate(
+                com.wheelshiftpro.security.RbacTestSupport.employee(9L, com.wheelshiftpro.enums.rbac.RoleType.FINANCE));
+        FinanceDashboardResponse finance = dashboard.getFinanceDashboard(e1.getId());
+        assertThat(finance.getProfitability().getVehicleProfitability()).isNotEmpty().allSatisfy(v -> {
+            assertThat(v.getPurchasePrice()).isNull();
+            assertThat(v.getProfit()).isNull();
+            assertThat(v.getMargin()).isNull();
+            assertThat(v.getSellingPrice()).isNotNull();
+        });
+
+        com.wheelshiftpro.security.RbacTestSupport.authenticate(
+                com.wheelshiftpro.security.RbacTestSupport.employee(1L, com.wheelshiftpro.enums.rbac.RoleType.ADMIN));
+        assertThat(dashboard.getFinanceDashboard(e1.getId()).getProfitability().getVehicleProfitability())
+                .allSatisfy(v -> assertThat(v.getPurchasePrice()).isNotNull());
+        assertThat(dashboard.getAdminDashboard(e1.getId()).getInventory().getAgingInventory())
+                .allSatisfy(v -> assertThat(v.getPurchasePrice()).isNotNull());
     }
 
     @Test

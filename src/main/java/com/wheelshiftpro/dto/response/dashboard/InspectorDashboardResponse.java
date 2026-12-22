@@ -32,9 +32,12 @@ public class InspectorDashboardResponse {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class InspectionQueue {
+        /** Vehicles in stock with no inspection in the last year. */
         private Long pendingInspections;
+        /** INSPECTION calendar events the inspector attends. */
         private Long scheduledToday;
         private Long scheduledThisWeek;
+        /** Pending vehicles that were inspected before, more than a year ago. */
         private Long overdue;
     }
 

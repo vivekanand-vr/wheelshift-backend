@@ -9,10 +9,11 @@ Everything an operator needs to run WheelShift Pro backend in production. For th
 | Component | Required | Notes |
 |---|---|---|
 | **Backend** (this repo) | yes | Spring Boot 4.0.3, Java 17, one container from the `production` stage of the [Dockerfile](../../Dockerfile). Port 8080. Stateless: scale horizontally (scheduled jobs are protected by ShedLock in Redis). |
-| **MySQL 8.0** | yes | Schema is created and migrated by Flyway at startup (42 migrations, `V1`–`V42`). |
+| **MySQL 8.0** | yes | Schema is created and migrated by Flyway at startup (47 migrations, `V1`–`V47`). |
 | **Redis 7** | yes | Cache, scheduler locks (ShedLock), login rate limits, SSE fan-out. The `prod` profile connects with **TLS on** (`spring.data.redis.ssl.enabled=true`). |
 | **Kafka** (3+ brokers, TLS + SASL) | yes | Notification delivery only. A managed service is recommended. See [KAFKA.md](KAFKA.md). |
 | **Object storage** (S3 or S3-compatible) | recommended | `FILE_STORAGE_TYPE=s3` is the prod default. `local` needs a persistent volume at `/app/uploads`. |
+| **Firebase project** | for the mobile app | Without `FCM_CREDENTIALS_FILE` push notifications are only logged. |
 | **SMTP server** | recommended | Without `SPRING_MAIL_HOST` emails are only logged, so password reset and invitations will not reach anybody. |
 | **AI service** (separate repo/service) | optional | Similar-vehicle recommendations and lead scoring. If it is down or `AI_SERVICE_ENABLED=false` those endpoints degrade, nothing else is affected. |
 | **Reverse proxy / load balancer with TLS** | yes | Terminates HTTPS and forwards `X-Forwarded-For` / `X-Forwarded-Proto` (login rate limits are per client IP). |
@@ -60,6 +61,8 @@ for the **first start**, log in, then **remove them**. They are used only while 
 | `FILE_URL_SIGNING_SECRET` | `JWT_SECRET` | Signs file download URLs. Set separately to rotate independently. |
 | `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT` (587), `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` | empty | SMTP. `SPRING_MAIL_SMTP_AUTH` / `SPRING_MAIL_STARTTLS` default `true`. |
 | `NOTIFICATION_EMAIL_FROM` | `no-reply@wheelshift.local` | Set to a real, SPF/DKIM-aligned address. |
+| `FCM_CREDENTIALS_FILE` | empty | Path of the Firebase service-account JSON file, for push notifications to the mobile app. Empty: pushes are only logged. Mount it as a secret; startup fails if it cannot be read. |
+| `REFRESH_TOKEN_TTL_DAYS` | `30` | Days a phone can go unused before its user must log in again. |
 | `APP_FRONTEND_URL` | `http://localhost:3000` | Base of the links in reset-password and invitation emails. |
 | `FORWARD_HEADERS_STRATEGY` | `native` | Use `none` if the app is exposed without a proxy. |
 | `AI_SERVICE_BASE_URL`, `AI_SERVICE_API_KEY`, `AI_SERVICE_ENABLED` | localhost:8000 / **see §6** / true | The key must match the AI service's `API_KEY`. |
@@ -121,7 +124,7 @@ docker run -d --name wheelshift-backend -p 8080:8080 \
 | Metrics | `GET /actuator/prometheus` needs an `Authorization: Bearer <JWT>` of an authorised employee. Use a dedicated low-privilege service account for the scraper, or expose it only on an internal network. |
 | Logs | Plain text on stdout and `logs/` (rolling, `wheelshiftpro.log` and `error.log`). In prod the root level is `WARN` and `com.wheelshiftpro` is `INFO`. Every request carries a correlation id. |
 | Scheduled jobs | Event reminders (hourly), overdue tasks (08:00), reservation expiry (5 min), storage capacity (hourly), notification digest (hourly) and the notification republish job (1 min). Locked in Redis so only one instance runs each. Disable all with `wheelshift.scheduling.enabled=false`. |
-| Notifications | Kafka topics `notification.jobs.inapp` / `.email` (+ `.DLT`). Messages that keep failing land in the `.DLT` topics and must be inspected and replayed by hand. Jobs in `FAILED` state are visible through the notification API. |
+| Notifications | Kafka topics `notification.jobs.inapp` / `.email` / `.push` (+ `.DLT`). Messages that keep failing land in the `.DLT` topics and must be inspected and replayed by hand. Jobs in `FAILED` state are visible through the notification API. |
 | API docs | Swagger UI at `/swagger-ui.html`, OpenAPI at `/api-docs`. Consider blocking them at the proxy in production. |
 | Switching storage to S3 later | Run `scripts/migrate-uploads-to-s3.sh <uploads-dir> <bucket>`, then set `FILE_STORAGE_TYPE=s3` (see [S3 guide](../file-handling/S3_MIGRATION_GUIDE.md)). |
 | Rotating secrets | `JWT_SECRET`: all sessions end. `FILE_URL_SIGNING_SECRET`: issued file URLs stop working. DB / Redis / Kafka credentials: update the variables and restart. |
@@ -134,7 +137,7 @@ docker run -d --name wheelshift-backend -p 8080:8080 \
 | Fails with `Could not resolve placeholder 'DB_URL'` (or `REDIS_HOST`, `JWT_SECRET`, `CORS_ALLOWED_ORIGINS`...) | A required variable is missing. |
 | `jwt.secret ... must be at least 32 bytes` / `public default` | Set `JWT_SECRET` (`openssl rand -hex 32`). |
 | `KafkaProductionGuard` refuses to start | Replicas < 3, min-insync < 2, or a plaintext protocol. See KAFKA.md. |
-| Start fails creating topics | The Kafka principal lacks `Create` on `notification.*`: grant it, or pre-create the four topics. |
+| Start fails creating topics | The Kafka principal lacks `Create` on `notification.*`: grant it, or pre-create the six topics. |
 | Endless `UNKNOWN_TOPIC_OR_PARTITION` warnings | The topics do not exist and the broker has auto-create off. The `KafkaAdmin` bean in `KafkaConfig` creates them at startup; check the app can reach the broker and has `Create`. |
 | Flyway error 1419 on V19 | `log_bin_trust_function_creators` (see §4). |
 | Redis `SSL`/connection errors | The prod profile expects TLS. For a plain Redis set `SPRING_DATA_REDIS_SSL_ENABLED=false`. |

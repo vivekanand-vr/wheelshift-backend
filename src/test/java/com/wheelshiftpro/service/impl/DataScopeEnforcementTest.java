@@ -204,12 +204,11 @@ class DataScopeEnforcementTest {
 
             service.getAllMotorcycles(0, 20, "createdAt", "desc");
             service.getMotorcyclesByPriceRange(java.math.BigDecimal.ZERO, java.math.BigDecimal.TEN, 0, 20);
-            service.searchMotorcycles("yamaha", 0, 20);
+            service.searchMotorcycles("yamaha", null, null, null, null, null, null, null, null, null, 0, 20);
 
             verify(motorcycleRepository, org.mockito.Mockito.times(3)).findAll(any(Specification.class), any(Pageable.class));
             verify(motorcycleRepository, never()).findAll(any(Pageable.class));
             verify(motorcycleRepository, never()).findByPriceRange(any(), any(), any());
-            verify(motorcycleRepository, never()).searchMotorcycles(any(), any());
         }
 
         @Test

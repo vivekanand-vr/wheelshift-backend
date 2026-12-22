@@ -25,6 +25,7 @@ public interface SaleMapper {
     @Mapping(target = "employeeName", source = "employee.name")
     @Mapping(target = "saleDocumentIds", expression = "java(FileUrlBuilder.splitToList(entity.getSaleDocumentIds()))")
     @Mapping(target = "saleDocumentUrls", expression = "java(FileUrlBuilder.buildFileUrls(entity.getSaleDocumentIds()))")
+    @Mapping(target = "vehicle", expression = "java(VehicleSummaries.of(entity.getCar(), entity.getMotorcycle()))")
     SaleResponse toResponse(Sale entity);
 
     List<SaleResponse> toResponseList(List<Sale> entities);

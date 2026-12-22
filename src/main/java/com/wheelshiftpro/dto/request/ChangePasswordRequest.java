@@ -22,4 +22,7 @@ public class ChangePasswordRequest {
     @NotBlank(message = "New password is required")
     @Size(min = 8, max = 128, message = "New password must be between 8 and 128 characters")
     private String newPassword;
+
+    /** True to also get a {@code refreshToken} (mobile app). Leave it out in a browser. */
+    private boolean rememberMe;
 }

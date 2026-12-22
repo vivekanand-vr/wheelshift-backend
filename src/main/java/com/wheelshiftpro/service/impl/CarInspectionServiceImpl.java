@@ -245,7 +245,7 @@ public class CarInspectionServiceImpl implements CarInspectionService {
      * Cars in stock (not SOLD) with no inspection on or after {@code cutoff}: never inspected, or last inspected
      * before it. Oldest stock first.
      */
-    static Specification<Car> requiringInspection(LocalDate cutoff) {
+    public static Specification<Car> requiringInspection(LocalDate cutoff) {
         return (root, query, cb) -> {
             var recent = query.subquery(Long.class);
             var inspection = recent.from(CarInspection.class);

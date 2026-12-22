@@ -110,7 +110,8 @@ public class NotificationKafkaProducer {
     private String resolveTopicForChannel(com.wheelshiftpro.enums.notifications.NotificationChannel channel) {
         return switch (channel) {
             case EMAIL  -> KafkaConfig.TOPIC_EMAIL;
-            default     -> KafkaConfig.TOPIC_INAPP;
+            case PUSH   -> KafkaConfig.TOPIC_PUSH;
+            case IN_APP -> KafkaConfig.TOPIC_INAPP;
         };
     }
 

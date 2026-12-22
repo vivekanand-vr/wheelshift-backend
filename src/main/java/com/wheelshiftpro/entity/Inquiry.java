@@ -1,5 +1,6 @@
 package com.wheelshiftpro.entity;
 
+import java.time.LocalDate;
 import com.wheelshiftpro.enums.InquiryStatus;
 import com.wheelshiftpro.enums.VehicleType;
 import jakarta.persistence.*;
@@ -69,6 +70,10 @@ public class Inquiry extends BaseEntity {
 
     @Column(name = "response_date")
     private LocalDateTime responseDate;
+
+    /** Next planned contact with the client (V45); null = none planned. */
+    @Column(name = "follow_up_date")
+    private LocalDate followUpDate;
 
     @Column(name = "attachment_file_ids", columnDefinition = "TEXT")
     private String attachmentFileIds;

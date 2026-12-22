@@ -25,6 +25,7 @@ public interface InquiryMapper {
     @Mapping(target = "assignedEmployeeName", source = "assignedEmployee.name")
     @Mapping(target = "attachmentFileIds", expression = "java(FileUrlBuilder.splitToList(entity.getAttachmentFileIds()))")
     @Mapping(target = "attachmentFileUrls", expression = "java(FileUrlBuilder.buildFileUrls(entity.getAttachmentFileIds()))")
+    @Mapping(target = "vehicle", expression = "java(VehicleSummaries.of(entity.getCar(), entity.getMotorcycle()))")
     InquiryResponse toResponse(Inquiry entity);
 
     List<InquiryResponse> toResponseList(List<Inquiry> entities);
@@ -44,6 +45,8 @@ public interface InquiryMapper {
     @Mapping(target = "motorcycle", ignore = true)
     @Mapping(target = "client", ignore = true)
     @Mapping(target = "assignedEmployee", ignore = true)
+    @Mapping(target = "status", ignore = true) // changed through the transition rules in the service
+    @Mapping(target = "responseDate", ignore = true)
     @Mapping(target = "attachmentFileIds", source = "attachmentFileIds", qualifiedByName = "joinFileIds")
     void updateEntityFromRequest(InquiryRequest request, @MappingTarget Inquiry entity);
 }

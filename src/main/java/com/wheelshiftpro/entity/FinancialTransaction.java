@@ -12,10 +12,9 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
- * Entity representing a financial transaction linked to a Car or Motorcycle.
- * Tracks all monetary activities including purchases, repairs, deposits, sales,
- * and fees. Exactly one of {@code car} / {@code motorcycle} must be non-null
- * per row (enforced by the DB-level constraint {@code chk_ft_one_vehicle}).
+ * Entity representing a financial transaction. Tracks all monetary activities including purchases,
+ * repairs, deposits, sales, and fees. A row belongs to a car, a motorcycle or neither (overheads such as
+ * rent and salaries), never both (enforced in FinancialTransactionServiceImpl).
  */
 @Entity
 @Table(name = "financial_transactions", indexes = {
@@ -53,11 +52,10 @@ public class FinancialTransaction extends BaseEntity {
     @Column(name = "transaction_file_ids", columnDefinition = "TEXT")
     private String transactionFileIds;
 
-    @NotNull(message = "Vehicle type is required")
+    /** Type of the linked vehicle; null without one. */
     @Enumerated(EnumType.STRING)
-    @Column(name = "vehicle_type", length = 20, nullable = false)
-    @Builder.Default
-    private VehicleType vehicleType = VehicleType.CAR;
+    @Column(name = "vehicle_type", length = 20)
+    private VehicleType vehicleType;
 
     @NotNull(message = "Transaction type is required")
     @Enumerated(EnumType.STRING)

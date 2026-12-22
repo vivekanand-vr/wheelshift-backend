@@ -104,11 +104,20 @@ public class InquiryServiceImpl implements InquiryService {
             Car car = carRepository.findById(request.getCarId())
                     .orElseThrow(() -> new ResourceNotFoundException("Car", "id", request.getCarId()));
             inquiry.setCar(car);
+            inquiry.setVehicleType(VehicleType.CAR);
         }
         if (request.getMotorcycleId() != null) {
             Motorcycle motorcycle = motorcycleRepository.findById(request.getMotorcycleId())
                     .orElseThrow(() -> new ResourceNotFoundException("Motorcycle", "id", request.getMotorcycleId()));
             inquiry.setMotorcycle(motorcycle);
+            inquiry.setVehicleType(VehicleType.MOTORCYCLE);
+        }
+        if (request.getAssignedEmployeeId() != null) {
+            inquiry.setAssignedEmployee(employeeRepository.findById(request.getAssignedEmployeeId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", request.getAssignedEmployeeId())));
+        }
+        if (hasText(inquiry.getResponse())) {
+            inquiry.setResponseDate(LocalDateTime.now());
         }
 
         Inquiry saved = inquiryRepository.save(inquiry);
@@ -132,15 +141,28 @@ public class InquiryServiceImpl implements InquiryService {
 
         assertInquiryInScope(inquiry);
 
-        // Validate assignedEmployeeId if it's being updated
-        if (request.getAssignedEmployeeId() != null &&
-                !employeeRepository.existsById(request.getAssignedEmployeeId())) {
-            throw new ResourceNotFoundException("Employee", "id", request.getAssignedEmployeeId());
+        Long previousAssigneeId = inquiry.getAssignedEmployee() != null ? inquiry.getAssignedEmployee().getId() : null;
+        if (request.getAssignedEmployeeId() != null && !request.getAssignedEmployeeId().equals(previousAssigneeId)) {
+            inquiry.setAssignedEmployee(employeeRepository.findById(request.getAssignedEmployeeId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Employee", "id", request.getAssignedEmployeeId())));
         }
 
-        Long previousAssigneeId = inquiry.getAssignedEmployee() != null ? inquiry.getAssignedEmployee().getId() : null;
+        String previousResponse = inquiry.getResponse();
+        InquiryStatus previousStatus = inquiry.getStatus();
         inquiryMapper.updateEntityFromRequest(request, inquiry);
+        if (hasText(inquiry.getResponse()) && !inquiry.getResponse().equals(previousResponse)) {
+            inquiry.setResponseDate(LocalDateTime.now());
+        }
+        // A status in the body follows the same rules as PUT /inquiries/{id}/status (the mapper ignores it)
+        boolean statusChange = request.getStatus() != null && request.getStatus() != previousStatus;
+        if (statusChange) {
+            applyStatus(inquiry, request.getStatus());
+        }
         Inquiry updated = inquiryRepository.save(inquiry);
+        if (statusChange) {
+            auditService.log(AuditCategory.INQUIRY, id, "STATUS_CHANGE", AuditLevel.HIGH,
+                    resolveCurrentEmployee(), "From " + previousStatus + " to " + request.getStatus());
+        }
 
         auditService.log(AuditCategory.INQUIRY, id, "UPDATE", AuditLevel.REGULAR,
                 resolveCurrentEmployee(), "Inquiry updated");
@@ -210,10 +232,11 @@ public class InquiryServiceImpl implements InquiryService {
     @Override
     @Transactional(readOnly = true)
     public PageResponse<InquiryResponse> searchInquiries(Long clientId, InquiryStatus status,
+                                                         Long assignedEmployeeId, LocalDate followUpBy,
                                                          LocalDate startDate, LocalDate endDate,
                                                          int page, int size) {
-        log.debug("Searching inquiries with filters - clientId: {}, status: {}, startDate: {}, endDate: {}",
-                clientId, status, startDate, endDate);
+        log.debug("Searching inquiries with filters - clientId: {}, status: {}, assignee: {}, followUpBy: {}, "
+                + "startDate: {}, endDate: {}", clientId, status, assignedEmployeeId, followUpBy, startDate, endDate);
 
         Pageable pageable = PageRequests.of(page, size, Sort.by("createdAt").descending());
 
@@ -226,6 +249,17 @@ public class InquiryServiceImpl implements InquiryService {
 
         if (status != null) {
             spec = spec.and((root, query, cb) -> cb.equal(root.get("status"), status));
+        }
+
+        if (assignedEmployeeId != null) {
+            spec = spec.and(ScopeSpecifications.assignedTo("assignedEmployee", assignedEmployeeId));
+        }
+
+        if (followUpBy != null) {
+            // Open leads to contact by that day, overdue ones included (the dashboard's follow-up counts)
+            spec = spec.and((root, query, cb) -> cb.and(
+                    cb.lessThanOrEqualTo(root.get("followUpDate"), followUpBy),
+                    root.get("status").in(InquiryStatus.OPEN, InquiryStatus.IN_PROGRESS)));
         }
 
         if (startDate != null) {
@@ -286,17 +320,8 @@ public class InquiryServiceImpl implements InquiryService {
 
         assertInquiryInScope(inquiry);
 
-        // Validate status transitions
-        InquiryStatus currentStatus = inquiry.getStatus();
-        validateInquiryStatusTransition(currentStatus, status);
-
-        // If transitioning to RESPONDED, response text must be present
-        if (status == InquiryStatus.RESPONDED && (inquiry.getResponse() == null || inquiry.getResponse().trim().isEmpty())) {
-            throw new BusinessException("response text is required when status is RESPONDED", "RESPONSE_REQUIRED");
-        }
-
         InquiryStatus previousStatus = inquiry.getStatus();
-        inquiry.setStatus(status);
+        applyStatus(inquiry, status);
         Inquiry updated = inquiryRepository.save(inquiry);
 
         auditService.log(AuditCategory.INQUIRY, id, "STATUS_CHANGE", AuditLevel.HIGH,
@@ -328,7 +353,8 @@ public class InquiryServiceImpl implements InquiryService {
 
         // Determine vehicle type and validate availability
         Long vehicleId;
-        VehicleType vehicleType = inquiry.getVehicleType();
+        // The linked vehicle decides: older motorcycle inquiries were stored with the default type CAR
+        VehicleType vehicleType = inquiry.getMotorcycle() != null ? VehicleType.MOTORCYCLE : inquiry.getVehicleType();
         
         if (vehicleType == VehicleType.CAR) {
             if (inquiry.getCar() == null) {
@@ -451,6 +477,19 @@ public class InquiryServiceImpl implements InquiryService {
 
     private Specification<Inquiry> withScope(Specification<Inquiry> spec) {
         return dataScopeFilter.restriction().map(scope -> spec.and(scopeSpec(scope))).orElse(spec);
+    }
+
+    /** Changes the status if the transition is allowed; RESPONDED also needs the response text. */
+    private void applyStatus(Inquiry inquiry, InquiryStatus status) {
+        validateInquiryStatusTransition(inquiry.getStatus(), status);
+        if (status == InquiryStatus.RESPONDED && !hasText(inquiry.getResponse())) {
+            throw new BusinessException("response text is required when status is RESPONDED", "RESPONSE_REQUIRED");
+        }
+        inquiry.setStatus(status);
+    }
+
+    private static boolean hasText(String text) {
+        return text != null && !text.isBlank();
     }
 
     private void validateInquiryStatusTransition(InquiryStatus from, InquiryStatus to) {

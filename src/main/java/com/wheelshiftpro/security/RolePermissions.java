@@ -19,7 +19,8 @@ import static com.wheelshiftpro.enums.rbac.PermissionCode.*;
  * the startup synchroniser mirrors it into {@code role_permissions} so database listings match.
  *
  * <p>SUPER_ADMIN holds every permission. The sets of the other roles reproduce exactly the endpoint access
- * the roles had when endpoints were gated with {@code hasAnyRole(...)} (see
+ * the roles had when endpoints were gated with {@code hasAnyRole(...)}, plus {@code reservations:read} for
+ * STORE_MANAGER, who is notified about reservations (see
  * {@code EndpointAccessMatrixTest} and {@code src/test/resources/rbac/endpoint-roles-baseline.csv}).
  * Changing a set changes what that role can do on the server and in {@code allowedActions}.
  */
@@ -71,7 +72,7 @@ public final class RolePermissions {
                 CARS_READ, CARS_WRITE, MOTORCYCLES_READ, MOTORCYCLES_WRITE,
                 INVENTORY_STATISTICS, VEHICLE_MODELS_READ, STORAGE_READ, STORAGE_UPDATE,
                 INSPECTIONS_READ, INSPECTIONS_CREATE, CLIENTS_READ, INQUIRIES_READ,
-                LEAD_SCORING_READ, EMPLOYEES_LOOKUP, TASKS_READ, TASKS_WRITE,
+                LEAD_SCORING_READ, RESERVATIONS_READ, EMPLOYEES_LOOKUP, TASKS_READ, TASKS_WRITE,
                 TASKS_ASSIGN, TASKS_DELETE, TASKS_STATISTICS, EVENTS_READ,
                 EVENTS_WRITE, EVENTS_DELETE, FILES_READ, FILES_UPLOAD,
                 FILES_ARCHIVE, DASHBOARDS_STORE_MANAGER));

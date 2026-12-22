@@ -893,7 +893,7 @@ Keep this list minimal — e.g. file downloads are public only through signed UR
 
 ### Current Employee
 
-The JWT (HS256, 24 h, no refresh token) carries the **employee id** as its subject; `JwtAuthenticationFilter` resolves it to an `EmployeeUserDetails` principal. Don't read the token or `Authentication.getName()` yourself — use `security/CurrentEmployee`:
+The JWT (HS256, 24 h; the mobile app renews it with a refresh token) carries the **employee id** as its subject; `JwtAuthenticationFilter` resolves it to an `EmployeeUserDetails` principal. Don't read the token or `Authentication.getName()` yourself — use `security/CurrentEmployee`:
 
 ```java
 Long me = CurrentEmployee.requireId();               // 401 SESSION_EXPIRED if anonymous

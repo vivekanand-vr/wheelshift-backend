@@ -1,0 +1,2356 @@
+{
+  "_about": {
+    "purpose": "Mock data for design prototypes. Fictional records in the shape of the API's `data` payload; see docs/design/DATA_CONTRACT.md.",
+    "today": "2026-12-22",
+    "signedInAs": "Sales Manager (id 2): allowedActions and notifications are this person's view",
+    "notes": [
+      "Lists hold the bare records. The real API wraps them in {success, message, data, timestamp}, with data.content for paged lists.",
+      "Dashboard totals describe a larger dealership than the few records listed here.",
+      "allowedActions is only returned by detail endpoints, for cars, motorcycles, inquiries, reservations and tasks.",
+      "Image URLs are placeholders.",
+      "purchasePrice (and a motorcycle's profitMargin) is only returned to administrators, so the vehicles here do not have it; adminOnlyVehicleFields holds what an administrator gets in addition.",
+      "A transaction or event without a vehicle has no vehicle fields (transaction 6, event 4)."
+    ],
+    "adminOnlyVehicleFields": {
+      "cars": [
+        {
+          "id": 1,
+          "purchasePrice": 342000
+        },
+        {
+          "id": 2,
+          "purchasePrice": 458000
+        },
+        {
+          "id": 3,
+          "purchasePrice": 495000
+        },
+        {
+          "id": 4,
+          "purchasePrice": 575000
+        },
+        {
+          "id": 5,
+          "purchasePrice": 290000
+        }
+      ],
+      "motorcycles": [
+        {
+          "id": 1,
+          "purchasePrice": 59000,
+          "profitMargin": 19000
+        },
+        {
+          "id": 2,
+          "purchasePrice": 63000,
+          "profitMargin": 19000
+        },
+        {
+          "id": 3,
+          "purchasePrice": 118000,
+          "profitMargin": 28000
+        }
+      ]
+    }
+  },
+  "session": {
+    "employeeId": 2,
+    "name": "Sales Manager",
+    "email": "sales.manager@wheelshift.com",
+    "position": "Sales Manager",
+    "status": "ACTIVE",
+    "roles": [
+      "SALES"
+    ],
+    "permissions": [
+      "cars:read",
+      "clients:read",
+      "clients:write",
+      "dashboards:sales",
+      "employees:lookup",
+      "events:delete",
+      "events:read",
+      "events:write",
+      "files:read",
+      "files:upload",
+      "inquiries:assign",
+      "inquiries:convert",
+      "inquiries:read",
+      "inquiries:write",
+      "inspections:read",
+      "lead-scoring:read",
+      "motorcycles:read",
+      "reservations:convert",
+      "reservations:deposit",
+      "reservations:read",
+      "reservations:write",
+      "sales:create",
+      "sales:read",
+      "storage:read",
+      "tasks:read",
+      "tasks:write",
+      "vehicle-models:read"
+    ],
+    "dataScopes": [],
+    "tokenExpiresAt": "2026-12-23T03:12:00Z"
+  },
+  "employees": [
+    {
+      "id": 1,
+      "name": "Admin User",
+      "email": "admin@wheelshift.com",
+      "phone": "+91-98450-10001",
+      "position": "System Administrator",
+      "department": "IT",
+      "joinDate": "2024-01-01",
+      "status": "ACTIVE",
+      "lastLogin": "2026-12-22T03:11:00Z",
+      "roles": [
+        "ADMIN"
+      ],
+      "createdAt": "2024-01-01T00:00:00Z",
+      "updatedAt": "2024-01-01T00:00:00Z"
+    },
+    {
+      "id": 2,
+      "name": "Sales Manager",
+      "email": "sales.manager@wheelshift.com",
+      "phone": "+91-98450-20002",
+      "position": "Sales Manager",
+      "department": "Sales",
+      "joinDate": "2024-01-15",
+      "status": "ACTIVE",
+      "lastLogin": "2026-12-22T03:12:00Z",
+      "roles": [
+        "SALES"
+      ],
+      "createdAt": "2024-01-15T00:00:00Z",
+      "updatedAt": "2024-01-15T00:00:00Z"
+    },
+    {
+      "id": 3,
+      "name": "Inspector Lead",
+      "email": "inspector@wheelshift.com",
+      "phone": "+91-98450-30003",
+      "position": "Chief Inspector",
+      "department": "Quality",
+      "joinDate": "2024-02-01",
+      "status": "ACTIVE",
+      "lastLogin": "2026-12-22T03:13:00Z",
+      "roles": [
+        "INSPECTOR"
+      ],
+      "createdAt": "2024-02-01T00:00:00Z",
+      "updatedAt": "2024-02-01T00:00:00Z"
+    },
+    {
+      "id": 4,
+      "name": "Finance Officer",
+      "email": "finance@wheelshift.com",
+      "phone": "+91-98450-40004",
+      "position": "Finance Officer",
+      "department": "Finance",
+      "joinDate": "2024-02-15",
+      "status": "ACTIVE",
+      "lastLogin": "2026-12-22T03:14:00Z",
+      "roles": [
+        "FINANCE"
+      ],
+      "createdAt": "2024-02-15T00:00:00Z",
+      "updatedAt": "2024-02-15T00:00:00Z"
+    },
+    {
+      "id": 5,
+      "name": "Store Manager",
+      "email": "store@wheelshift.com",
+      "phone": "+91-98450-50005",
+      "position": "Store Manager",
+      "department": "Operations",
+      "joinDate": "2024-03-01",
+      "status": "ACTIVE",
+      "lastLogin": "2026-12-22T03:15:00Z",
+      "roles": [
+        "STORE_MANAGER"
+      ],
+      "createdAt": "2024-03-01T00:00:00Z",
+      "updatedAt": "2024-03-01T00:00:00Z"
+    }
+  ],
+  "employeeLookup": [
+    {
+      "id": 1,
+      "name": "Admin User",
+      "position": "System Administrator",
+      "status": "ACTIVE",
+      "roles": [
+        "ADMIN"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Sales Manager",
+      "position": "Sales Manager",
+      "status": "ACTIVE",
+      "roles": [
+        "SALES"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Inspector Lead",
+      "position": "Chief Inspector",
+      "status": "ACTIVE",
+      "roles": [
+        "INSPECTOR"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Finance Officer",
+      "position": "Finance Officer",
+      "status": "ACTIVE",
+      "roles": [
+        "FINANCE"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Store Manager",
+      "position": "Store Manager",
+      "status": "ACTIVE",
+      "roles": [
+        "STORE_MANAGER"
+      ]
+    }
+  ],
+  "storageLocations": [
+    {
+      "id": 1,
+      "name": "MG Road Hub",
+      "address": "12 Brigade Road, MG Road, Bangalore 560001",
+      "contactPerson": "Rajesh Kumar",
+      "contactNumber": "+91-98450-11111",
+      "totalCapacity": 100,
+      "currentCarCount": 38,
+      "currentMotorcycleCount": 22,
+      "currentVehicleCount": 60,
+      "availableCapacity": 40,
+      "createdAt": "2024-01-01T00:00:00Z",
+      "updatedAt": "2026-12-20T09:30:00Z"
+    },
+    {
+      "id": 2,
+      "name": "Hebbal Branch",
+      "address": "45 Bellary Road, Hebbal, Bangalore 560024",
+      "contactPerson": "Priya Nair",
+      "contactNumber": "+91-98450-22222",
+      "totalCapacity": 60,
+      "currentCarCount": 34,
+      "currentMotorcycleCount": 18,
+      "currentVehicleCount": 52,
+      "availableCapacity": 8,
+      "createdAt": "2024-01-01T00:00:00Z",
+      "updatedAt": "2026-12-20T09:30:00Z"
+    },
+    {
+      "id": 3,
+      "name": "Electronic City Storage",
+      "address": "78 Phase 1 Main Road, Electronic City, Bangalore 560100",
+      "contactPerson": "Suresh Babu",
+      "contactNumber": "+91-98450-33333",
+      "totalCapacity": 80,
+      "currentCarCount": 12,
+      "currentMotorcycleCount": 8,
+      "currentVehicleCount": 20,
+      "availableCapacity": 60,
+      "createdAt": "2024-01-01T00:00:00Z",
+      "updatedAt": "2026-12-20T09:30:00Z"
+    },
+    {
+      "id": 4,
+      "name": "Whitefield Facility",
+      "address": "22 ITPL Main Road, Whitefield, Bangalore 560066",
+      "contactPerson": "Kavitha Reddy",
+      "contactNumber": "+91-98450-44444",
+      "totalCapacity": 50,
+      "currentCarCount": 31,
+      "currentMotorcycleCount": 19,
+      "currentVehicleCount": 50,
+      "availableCapacity": 0,
+      "createdAt": "2024-01-01T00:00:00Z",
+      "updatedAt": "2026-12-20T09:30:00Z"
+    }
+  ],
+  "carModels": [
+    {
+      "id": 1,
+      "make": "Maruti Suzuki",
+      "model": "Alto K10",
+      "variant": "Vxi",
+      "emissionNorm": "BS VI",
+      "fuelType": "PETROL",
+      "bodyType": "Hatchback",
+      "gears": 5,
+      "transmissionType": "MANUAL",
+      "exShowroomPrice": 434000,
+      "createdAt": "2024-01-01T00:00:00Z",
+      "updatedAt": "2024-01-01T00:00:00Z"
+    },
+    {
+      "id": 2,
+      "make": "Hyundai",
+      "model": "Santro",
+      "variant": "Sportz Mt",
+      "emissionNorm": "BS IV",
+      "fuelType": "PETROL",
+      "bodyType": "Hatchback",
+      "gears": 5,
+      "transmissionType": "MANUAL",
+      "exShowroomPrice": 540990,
+      "createdAt": "2024-01-01T00:00:00Z",
+      "updatedAt": "2024-01-01T00:00:00Z"
+    },
+    {
+      "id": 3,
+      "make": "Tata",
+      "model": "Tiago",
+      "variant": "Revotron Xt",
+      "emissionNorm": "BS VI",
+      "fuelType": "PETROL",
+      "bodyType": "Hatchback",
+      "gears": 5,
+      "transmissionType": "MANUAL",
+      "exShowroomPrice": 615000,
+      "createdAt": "2024-01-01T00:00:00Z",
+      "updatedAt": "2024-01-01T00:00:00Z"
+    },
+    {
+      "id": 4,
+      "make": "Renault",
+      "model": "Triber",
+      "variant": "Rxt",
+      "emissionNorm": "BS VI",
+      "fuelType": "PETROL",
+      "bodyType": "MUV",
+      "gears": 5,
+      "transmissionType": "MANUAL",
+      "exShowroomPrice": 749000,
+      "createdAt": "2024-01-01T00:00:00Z",
+      "updatedAt": "2024-01-01T00:00:00Z"
+    }
+  ],
+  "motorcycleModels": [
+    {
+      "id": 1,
+      "make": "Hero",
+      "model": "Splendor +",
+      "variant": "Self Cast",
+      "year": 2021,
+      "engineCapacity": 97,
+      "fuelType": "PETROL",
+      "transmissionType": "MANUAL",
+      "vehicleType": "MOTORCYCLE",
+      "exShowroomPrice": 76000,
+      "isActive": true,
+      "fullName": "Hero Splendor + Self Cast",
+      "createdAt": "2024-01-01T00:00:00Z",
+      "updatedAt": "2024-01-01T00:00:00Z"
+    },
+    {
+      "id": 2,
+      "make": "TVS",
+      "model": "Jupiter",
+      "variant": "ZX",
+      "year": 2021,
+      "engineCapacity": 110,
+      "fuelType": "PETROL",
+      "transmissionType": "AUTOMATIC",
+      "vehicleType": "SCOOTER",
+      "exShowroomPrice": 89000,
+      "isActive": true,
+      "fullName": "TVS Jupiter ZX",
+      "createdAt": "2024-01-01T00:00:00Z",
+      "updatedAt": "2024-01-01T00:00:00Z"
+    },
+    {
+      "id": 3,
+      "make": "Royal Enfield",
+      "model": "Classic 350",
+      "variant": "Gunmetal Grey",
+      "year": 2019,
+      "engineCapacity": 346,
+      "fuelType": "PETROL",
+      "transmissionType": "MANUAL",
+      "vehicleType": "CRUISER",
+      "exShowroomPrice": 193000,
+      "isActive": true,
+      "fullName": "Royal Enfield Classic 350 Gunmetal Grey",
+      "createdAt": "2024-01-01T00:00:00Z",
+      "updatedAt": "2024-01-01T00:00:00Z"
+    }
+  ],
+  "cars": [
+    {
+      "id": 1,
+      "carModelId": 1,
+      "carModelMake": "Maruti Suzuki",
+      "carModelModel": "Alto K10",
+      "carModelVariant": "Vxi",
+      "fuelType": "PETROL",
+      "transmissionType": "MANUAL",
+      "bodyType": "Hatchback",
+      "vinNumber": "C2026DV0000000002",
+      "registrationNumber": "MH12AB1002",
+      "year": 2021,
+      "color": "Speedy Blue",
+      "mileageKm": 15500,
+      "engineCc": 998,
+      "status": "AVAILABLE",
+      "storageLocationId": 1,
+      "storageLocationName": "MG Road Hub",
+      "purchaseDate": "2026-11-28",
+      "sellingPrice": 389000,
+      "doors": 5,
+      "seats": 5,
+      "features": {
+        "Power windows": "Front",
+        "Alloy wheels": "Yes"
+      },
+      "primaryImageUrl": "https://placehold.co/960x640?text=Maruti+Suzuki+Alto+K10",
+      "galleryImageUrls": [
+        "https://placehold.co/960x640?text=Alto+K10+front",
+        "https://placehold.co/960x640?text=Alto+K10+rear",
+        "https://placehold.co/960x640?text=Alto+K10+interior"
+      ],
+      "createdAt": "2026-11-28T08:00:00Z",
+      "updatedAt": "2026-12-01T09:30:00Z",
+      "allowedActions": [
+        "CREATE_RESERVATION",
+        "CREATE_INQUIRY"
+      ]
+    },
+    {
+      "id": 2,
+      "carModelId": 2,
+      "carModelMake": "Hyundai",
+      "carModelModel": "Santro",
+      "carModelVariant": "Sportz Mt",
+      "fuelType": "PETROL",
+      "transmissionType": "MANUAL",
+      "bodyType": "Hatchback",
+      "vinNumber": "C2026DV0000000004",
+      "registrationNumber": "DL01CD2001",
+      "year": 2021,
+      "color": "Typhoon Silver",
+      "mileageKm": 19000,
+      "engineCc": 1086,
+      "status": "RESERVED",
+      "storageLocationId": 2,
+      "storageLocationName": "Hebbal Branch",
+      "purchaseDate": "2026-10-05",
+      "sellingPrice": 519000,
+      "doors": 5,
+      "seats": 5,
+      "features": {
+        "Infotainment": "7-inch touchscreen"
+      },
+      "primaryImageUrl": "https://placehold.co/960x640?text=Hyundai+Santro",
+      "galleryImageUrls": [
+        "https://placehold.co/960x640?text=Santro+front",
+        "https://placehold.co/960x640?text=Santro+rear",
+        "https://placehold.co/960x640?text=Santro+interior"
+      ],
+      "createdAt": "2026-10-05T08:00:00Z",
+      "updatedAt": "2026-12-18T09:30:00Z",
+      "allowedActions": [
+        "CREATE_INQUIRY"
+      ]
+    },
+    {
+      "id": 3,
+      "carModelId": 3,
+      "carModelMake": "Tata",
+      "carModelModel": "Tiago",
+      "carModelVariant": "Revotron Xt",
+      "fuelType": "PETROL",
+      "transmissionType": "MANUAL",
+      "bodyType": "Hatchback",
+      "vinNumber": "C2026DV0000000006",
+      "registrationNumber": "DL01CD2003",
+      "year": 2022,
+      "color": "Pure Silver",
+      "mileageKm": 9800,
+      "engineCc": 1199,
+      "status": "AVAILABLE",
+      "storageLocationId": 2,
+      "storageLocationName": "Hebbal Branch",
+      "purchaseDate": "2026-09-14",
+      "sellingPrice": 555000,
+      "doors": 5,
+      "seats": 5,
+      "features": {
+        "Airbags": "2",
+        "Warranty": "Until 2027"
+      },
+      "createdAt": "2026-09-14T08:00:00Z",
+      "updatedAt": "2026-12-02T09:30:00Z",
+      "allowedActions": [
+        "CREATE_RESERVATION",
+        "CREATE_INQUIRY"
+      ]
+    },
+    {
+      "id": 4,
+      "carModelId": 4,
+      "carModelMake": "Renault",
+      "carModelModel": "Triber",
+      "carModelVariant": "Rxt",
+      "fuelType": "PETROL",
+      "transmissionType": "MANUAL",
+      "bodyType": "MUV",
+      "vinNumber": "C2026DV0000000014",
+      "registrationNumber": "TN09GH4004",
+      "year": 2022,
+      "color": "Metal Mustard",
+      "mileageKm": 24000,
+      "engineCc": 999,
+      "status": "MAINTENANCE",
+      "storageLocationId": 4,
+      "storageLocationName": "Whitefield Facility",
+      "purchaseDate": "2026-11-02",
+      "sellingPrice": 648000,
+      "doors": 5,
+      "seats": 7,
+      "features": {
+        "Third row": "Removable"
+      },
+      "primaryImageUrl": "https://placehold.co/960x640?text=Renault+Triber",
+      "galleryImageUrls": [
+        "https://placehold.co/960x640?text=Triber+front",
+        "https://placehold.co/960x640?text=Triber+rear",
+        "https://placehold.co/960x640?text=Triber+interior"
+      ],
+      "createdAt": "2026-11-02T08:00:00Z",
+      "updatedAt": "2026-12-15T09:30:00Z",
+      "allowedActions": [
+        "CREATE_INQUIRY"
+      ]
+    },
+    {
+      "id": 5,
+      "carModelId": 1,
+      "carModelMake": "Maruti Suzuki",
+      "carModelModel": "Alto K10",
+      "carModelVariant": "Vxi",
+      "fuelType": "PETROL",
+      "transmissionType": "MANUAL",
+      "bodyType": "Hatchback",
+      "vinNumber": "C2026DV0000000001",
+      "registrationNumber": "MH12AB1001",
+      "year": 2020,
+      "color": "Pearl White",
+      "mileageKm": 28800,
+      "engineCc": 998,
+      "status": "SOLD",
+      "storageLocationId": 1,
+      "storageLocationName": "MG Road Hub",
+      "purchaseDate": "2026-08-10",
+      "sellingPrice": 335000,
+      "doors": 5,
+      "seats": 5,
+      "features": {},
+      "primaryImageUrl": "https://placehold.co/960x640?text=Maruti+Suzuki+Alto+K10",
+      "galleryImageUrls": [
+        "https://placehold.co/960x640?text=Alto+K10+front",
+        "https://placehold.co/960x640?text=Alto+K10+rear",
+        "https://placehold.co/960x640?text=Alto+K10+interior"
+      ],
+      "createdAt": "2026-08-10T08:00:00Z",
+      "updatedAt": "2026-12-12T09:30:00Z",
+      "allowedActions": []
+    }
+  ],
+  "motorcycles": [
+    {
+      "id": 1,
+      "vinNumber": "M2026DV0000000002",
+      "registrationNumber": "MH12AC5002",
+      "motorcycleModelId": 1,
+      "motorcycleModelFullName": "Hero Splendor + Self Cast",
+      "make": "Hero",
+      "model": "Splendor +",
+      "variant": "Self Cast",
+      "modelYear": 2021,
+      "color": "Black Red",
+      "mileageKm": 22000,
+      "manufactureYear": 2021,
+      "registrationDate": "2021-05-20",
+      "status": "AVAILABLE",
+      "storageLocationId": 1,
+      "storageLocationName": "MG Road Hub",
+      "purchaseDate": "2026-11-30",
+      "sellingPrice": 78000,
+      "minimumPrice": 68000,
+      "previousOwners": 1,
+      "insuranceExpiryDate": "2027-05-19",
+      "pollutionCertificateExpiry": "2027-05-19",
+      "isFinanced": false,
+      "isAccidental": false,
+      "description": "Best-selling commuter, low mileage.",
+      "primaryImageUrl": "https://placehold.co/960x640?text=Hero+Splendor++",
+      "kerbWeightKg": 112,
+      "maxPowerBhp": 7.9,
+      "absAvailable": false,
+      "hasElectricStart": true,
+      "hasKickStart": true,
+      "ageInYears": 5,
+      "isInsuranceExpired": false,
+      "isPollutionCertificateExpired": false,
+      "fullIdentification": "Hero Splendor + Self Cast - MH12AC5002",
+      "createdAt": "2026-11-30T08:00:00Z",
+      "updatedAt": "2026-12-03T09:30:00Z",
+      "allowedActions": [
+        "CREATE_RESERVATION",
+        "CREATE_INQUIRY"
+      ]
+    },
+    {
+      "id": 2,
+      "vinNumber": "M2026DV0000000005",
+      "registrationNumber": "MH12AC5005",
+      "motorcycleModelId": 2,
+      "motorcycleModelFullName": "TVS Jupiter ZX",
+      "make": "TVS",
+      "model": "Jupiter",
+      "variant": "ZX",
+      "modelYear": 2021,
+      "color": "Matte Grey",
+      "mileageKm": 18000,
+      "manufactureYear": 2021,
+      "registrationDate": "2021-05-20",
+      "status": "INSPECTION_PENDING",
+      "storageLocationId": 1,
+      "storageLocationName": "MG Road Hub",
+      "purchaseDate": "2026-12-10",
+      "sellingPrice": 82000,
+      "minimumPrice": 72000,
+      "previousOwners": 1,
+      "insuranceExpiryDate": "2026-07-13",
+      "pollutionCertificateExpiry": "2026-07-13",
+      "isFinanced": false,
+      "isAccidental": false,
+      "description": "Spacious under-seat storage and a comfortable city ride.",
+      "primaryImageUrl": "https://placehold.co/960x640?text=TVS+Jupiter",
+      "kerbWeightKg": 109,
+      "maxPowerBhp": 7.8,
+      "hasUsbCharging": true,
+      "hasLedLights": true,
+      "ageInYears": 5,
+      "isInsuranceExpired": true,
+      "isPollutionCertificateExpired": true,
+      "fullIdentification": "TVS Jupiter ZX - MH12AC5005",
+      "createdAt": "2026-12-10T08:00:00Z",
+      "updatedAt": "2026-12-03T09:30:00Z",
+      "allowedActions": [
+        "CREATE_INQUIRY"
+      ]
+    },
+    {
+      "id": 3,
+      "vinNumber": "M2026DV0000000009",
+      "registrationNumber": "KA05EG7009",
+      "motorcycleModelId": 3,
+      "motorcycleModelFullName": "Royal Enfield Classic 350 Gunmetal Grey",
+      "make": "Royal Enfield",
+      "model": "Classic 350",
+      "variant": "Gunmetal Grey",
+      "modelYear": 2019,
+      "color": "Gunmetal Grey",
+      "mileageKm": 31000,
+      "manufactureYear": 2019,
+      "registrationDate": "2019-05-20",
+      "status": "AVAILABLE",
+      "storageLocationId": 3,
+      "storageLocationName": "Electronic City Storage",
+      "purchaseDate": "2026-09-20",
+      "sellingPrice": 146000,
+      "minimumPrice": 132000,
+      "previousOwners": 2,
+      "insuranceExpiryDate": "2027-02-10",
+      "pollutionCertificateExpiry": "2027-02-10",
+      "isFinanced": true,
+      "isAccidental": false,
+      "description": "Iconic retro cruiser with a single-cylinder engine.",
+      "primaryImageUrl": "https://placehold.co/960x640?text=Royal+Enfield+Classic+350",
+      "kerbWeightKg": 195,
+      "maxPowerBhp": 19.1,
+      "absAvailable": true,
+      "coolingSystem": "AIR_COOLED",
+      "fuelTankCapacity": 13.5,
+      "ageInYears": 7,
+      "isInsuranceExpired": false,
+      "isPollutionCertificateExpired": false,
+      "fullIdentification": "Royal Enfield Classic 350 Gunmetal Grey - KA05EG7009",
+      "createdAt": "2026-09-20T08:00:00Z",
+      "updatedAt": "2026-12-03T09:30:00Z",
+      "allowedActions": [
+        "CREATE_RESERVATION",
+        "CREATE_INQUIRY"
+      ]
+    }
+  ],
+  "similarCars": {
+    "sourceCarId": 1,
+    "similaritiesAvailable": true,
+    "similarCars": [
+      {
+        "id": 3,
+        "make": "Tata",
+        "model": "Tiago",
+        "variant": "Revotron Xt",
+        "year": 2022,
+        "color": "Pure Silver",
+        "mileageKm": 9800,
+        "sellingPrice": 555000,
+        "status": "AVAILABLE",
+        "storageLocationName": "Hebbal Branch",
+        "score": 0.87,
+        "reason": "Similar price, age and body type"
+      },
+      {
+        "id": 2,
+        "make": "Hyundai",
+        "model": "Santro",
+        "variant": "Sportz Mt",
+        "year": 2021,
+        "color": "Typhoon Silver",
+        "mileageKm": 19000,
+        "sellingPrice": 519000,
+        "status": "RESERVED",
+        "storageLocationName": "Hebbal Branch",
+        "score": 0.81,
+        "reason": "Same body type and similar mileage"
+      }
+    ]
+  },
+  "vehicleMovements": [
+    {
+      "id": 2,
+      "vehicleType": "CAR",
+      "vehicleId": 4,
+      "fromLocationId": 1,
+      "fromLocationName": "MG Road Hub",
+      "toLocationId": 4,
+      "toLocationName": "Whitefield Facility",
+      "movedAt": "2026-12-15T06:40:00Z",
+      "movedById": 5,
+      "movedByName": "Store Manager"
+    },
+    {
+      "id": 1,
+      "vehicleType": "CAR",
+      "vehicleId": 2,
+      "fromLocationId": 3,
+      "fromLocationName": "Electronic City Storage",
+      "toLocationId": 2,
+      "toLocationName": "Hebbal Branch",
+      "movedAt": "2026-12-06T11:05:00Z",
+      "movedById": 5,
+      "movedByName": "Store Manager"
+    }
+  ],
+  "carInspections": [
+    {
+      "id": 2,
+      "carId": 4,
+      "carVin": "C2026DV0000000014",
+      "inspectionDate": "2026-12-14",
+      "inspectorId": 3,
+      "inspectorName": "Inspector Lead",
+      "exteriorCondition": "Small dent on the left rear door",
+      "interiorCondition": "Clean, seats in good shape",
+      "mechanicalCondition": "Front suspension noise, worn brake pads",
+      "electricalCondition": "All working",
+      "accidentHistory": "None found",
+      "requiredRepairs": "Brake pads, suspension bush",
+      "estimatedRepairCost": 9000,
+      "inspectionPass": false,
+      "inspectionImageUrls": [
+        "https://placehold.co/960x640?text=Brake+pads",
+        "https://placehold.co/960x640?text=Rear+door+dent"
+      ],
+      "createdAt": "2026-12-14T09:30:00Z",
+      "updatedAt": "2026-12-14T09:30:00Z"
+    },
+    {
+      "id": 1,
+      "carId": 1,
+      "carVin": "C2026DV0000000002",
+      "inspectionDate": "2026-12-01",
+      "inspectorId": 3,
+      "inspectorName": "Inspector Lead",
+      "exteriorCondition": "Good, original paint",
+      "interiorCondition": "Good",
+      "mechanicalCondition": "Good",
+      "electricalCondition": "Good",
+      "estimatedRepairCost": 0,
+      "inspectionPass": true,
+      "createdAt": "2026-12-01T09:30:00Z",
+      "updatedAt": "2026-12-01T09:30:00Z"
+    }
+  ],
+  "motorcycleInspections": [
+    {
+      "id": 1,
+      "motorcycleId": 1,
+      "motorcycleVin": "M2026DV0000000002",
+      "inspectionDate": "2026-12-03",
+      "inspectorId": 3,
+      "inspectorName": "Inspector Lead",
+      "overallCondition": "GOOD",
+      "engineCondition": "EXCELLENT",
+      "transmissionCondition": "GOOD",
+      "suspensionCondition": "GOOD",
+      "brakeCondition": "FAIR",
+      "tyreCondition": "GOOD",
+      "electricalCondition": "GOOD",
+      "bodyCondition": "GOOD",
+      "hasAccidentHistory": false,
+      "requiresRepair": true,
+      "estimatedRepairCost": 650,
+      "repairNotes": "Replace rear brake shoes",
+      "passed": true,
+      "createdAt": "2026-12-03T09:30:00Z",
+      "updatedAt": "2026-12-03T09:30:00Z"
+    }
+  ],
+  "clients": [
+    {
+      "id": 1,
+      "name": "Rahul Sharma",
+      "email": "rahul.sharma@example.com",
+      "phone": "+91-98765-11111",
+      "location": "Mumbai",
+      "status": "ACTIVE",
+      "totalPurchases": 1,
+      "lastPurchase": "2026-12-12",
+      "createdAt": "2026-06-01T08:00:00Z",
+      "updatedAt": "2026-12-12T09:30:00Z"
+    },
+    {
+      "id": 2,
+      "name": "Priya Patel",
+      "email": "priya.patel@example.com",
+      "phone": "+91-98765-22222",
+      "location": "Delhi",
+      "status": "ACTIVE",
+      "totalPurchases": 0,
+      "createdAt": "2026-06-01T08:00:00Z",
+      "updatedAt": "2026-12-12T09:30:00Z"
+    },
+    {
+      "id": 3,
+      "name": "Vikram Singh",
+      "email": "vikram.singh@example.com",
+      "phone": "+91-98765-33333",
+      "location": "Bangalore",
+      "status": "ACTIVE",
+      "totalPurchases": 2,
+      "lastPurchase": "2026-06-15",
+      "createdAt": "2026-06-01T08:00:00Z",
+      "updatedAt": "2026-12-12T09:30:00Z"
+    },
+    {
+      "id": 4,
+      "name": "Anjali Gupta",
+      "email": "anjali.gupta@example.com",
+      "phone": "+91-98765-44444",
+      "location": "Chennai",
+      "status": "ACTIVE",
+      "totalPurchases": 0,
+      "createdAt": "2026-06-01T08:00:00Z",
+      "updatedAt": "2026-12-12T09:30:00Z"
+    },
+    {
+      "id": 5,
+      "name": "Pooja Nair",
+      "email": "pooja.nair@example.com",
+      "phone": "+91-98765-55555",
+      "location": "Pune",
+      "status": "INACTIVE",
+      "totalPurchases": 0,
+      "createdAt": "2026-06-01T08:00:00Z",
+      "updatedAt": "2026-12-12T09:30:00Z"
+    }
+  ],
+  "inquiries": [
+    {
+      "id": 1,
+      "carId": 1,
+      "carVin": "C2026DV0000000002",
+      "vehicle": {
+        "type": "CAR",
+        "id": 1,
+        "vinNumber": "C2026DV0000000002",
+        "registrationNumber": "MH12AB1002",
+        "make": "Maruti Suzuki",
+        "model": "Alto K10",
+        "variant": "Vxi",
+        "year": 2021,
+        "color": "Speedy Blue",
+        "sellingPrice": 389000,
+        "status": "AVAILABLE",
+        "primaryImageUrl": "https://placehold.co/960x640?text=Maruti+Suzuki+Alto+K10"
+      },
+      "clientId": 4,
+      "clientName": "Anjali Gupta",
+      "clientEmail": "anjali.gupta@example.com",
+      "inquiryType": "VEHICLE_INFO",
+      "message": "Could you share the service history and any past accident record? Looking for a second car for my parents.",
+      "status": "OPEN",
+      "createdAt": "2026-12-22T04:15:00Z",
+      "updatedAt": "2026-12-22T04:15:00Z",
+      "allowedActions": [
+        "EDIT",
+        "ASSIGN",
+        "CHANGE_STATUS:IN_PROGRESS",
+        "CHANGE_STATUS:CLOSED",
+        "CONVERT_TO_RESERVATION",
+        "SCORE_LEAD"
+      ]
+    },
+    {
+      "id": 2,
+      "carId": 3,
+      "carVin": "C2026DV0000000006",
+      "vehicle": {
+        "type": "CAR",
+        "id": 3,
+        "vinNumber": "C2026DV0000000006",
+        "registrationNumber": "DL01CD2003",
+        "make": "Tata",
+        "model": "Tiago",
+        "variant": "Revotron Xt",
+        "year": 2022,
+        "color": "Pure Silver",
+        "sellingPrice": 555000,
+        "status": "AVAILABLE"
+      },
+      "clientId": 2,
+      "clientName": "Priya Patel",
+      "clientEmail": "priya.patel@example.com",
+      "assignedEmployeeId": 2,
+      "assignedEmployeeName": "Sales Manager",
+      "inquiryType": "TEST_DRIVE",
+      "message": "The Tiago looks like a solid step up. Can a test drive be arranged at the Hebbal branch on a weekday?",
+      "status": "IN_PROGRESS",
+      "followUpDate": "2026-12-22",
+      "createdAt": "2026-12-20T09:30:00Z",
+      "updatedAt": "2026-12-20T09:30:00Z",
+      "allowedActions": [
+        "EDIT",
+        "ASSIGN",
+        "CHANGE_STATUS:CLOSED",
+        "CONVERT_TO_RESERVATION",
+        "SCORE_LEAD"
+      ]
+    },
+    {
+      "id": 3,
+      "carId": 2,
+      "carVin": "C2026DV0000000004",
+      "vehicle": {
+        "type": "CAR",
+        "id": 2,
+        "vinNumber": "C2026DV0000000004",
+        "registrationNumber": "DL01CD2001",
+        "make": "Hyundai",
+        "model": "Santro",
+        "variant": "Sportz Mt",
+        "year": 2021,
+        "color": "Typhoon Silver",
+        "sellingPrice": 519000,
+        "status": "RESERVED",
+        "primaryImageUrl": "https://placehold.co/960x640?text=Hyundai+Santro"
+      },
+      "clientId": 3,
+      "clientName": "Vikram Singh",
+      "clientEmail": "vikram.singh@example.com",
+      "assignedEmployeeId": 2,
+      "assignedEmployeeName": "Sales Manager",
+      "inquiryType": "PRICE_NEGOTIATION",
+      "message": "Is there room on the price if I pay in full this week?",
+      "status": "IN_PROGRESS",
+      "followUpDate": "2026-12-24",
+      "createdAt": "2026-12-16T09:30:00Z",
+      "updatedAt": "2026-12-16T09:30:00Z",
+      "allowedActions": [
+        "EDIT",
+        "ASSIGN",
+        "CHANGE_STATUS:CLOSED",
+        "SCORE_LEAD"
+      ]
+    },
+    {
+      "id": 4,
+      "carId": 4,
+      "carVin": "C2026DV0000000014",
+      "vehicle": {
+        "type": "CAR",
+        "id": 4,
+        "vinNumber": "C2026DV0000000014",
+        "registrationNumber": "TN09GH4004",
+        "make": "Renault",
+        "model": "Triber",
+        "variant": "Rxt",
+        "year": 2022,
+        "color": "Metal Mustard",
+        "sellingPrice": 648000,
+        "status": "MAINTENANCE",
+        "primaryImageUrl": "https://placehold.co/960x640?text=Renault+Triber"
+      },
+      "clientId": 2,
+      "clientName": "Priya Patel",
+      "clientEmail": "priya.patel@example.com",
+      "assignedEmployeeId": 2,
+      "assignedEmployeeName": "Sales Manager",
+      "inquiryType": "FINANCING",
+      "message": "Do you have bank tie-ups? What would the EMI look like at 36 months?",
+      "status": "RESPONDED",
+      "response": "We work with several banks for used vehicle loans. Shall we set up an appointment?",
+      "responseDate": "2026-12-15T06:20:00Z",
+      "createdAt": "2026-12-14T09:30:00Z",
+      "updatedAt": "2026-12-14T09:30:00Z",
+      "allowedActions": [
+        "EDIT",
+        "ASSIGN",
+        "CHANGE_STATUS:CLOSED",
+        "SCORE_LEAD"
+      ]
+    },
+    {
+      "id": 5,
+      "carId": 5,
+      "carVin": "C2026DV0000000001",
+      "vehicle": {
+        "type": "CAR",
+        "id": 5,
+        "vinNumber": "C2026DV0000000001",
+        "registrationNumber": "MH12AB1001",
+        "make": "Maruti Suzuki",
+        "model": "Alto K10",
+        "variant": "Vxi",
+        "year": 2020,
+        "color": "Pearl White",
+        "sellingPrice": 335000,
+        "status": "SOLD",
+        "primaryImageUrl": "https://placehold.co/960x640?text=Maruti+Suzuki+Alto+K10"
+      },
+      "clientId": 1,
+      "clientName": "Rahul Sharma",
+      "clientEmail": "rahul.sharma@example.com",
+      "assignedEmployeeId": 2,
+      "assignedEmployeeName": "Sales Manager",
+      "inquiryType": "PURCHASE",
+      "message": "Ready to buy the Alto if it is still available.",
+      "status": "CLOSED",
+      "response": "The vehicle is ready for you at MG Road Hub.",
+      "responseDate": "2026-12-09T11:00:00Z",
+      "createdAt": "2026-12-09T09:30:00Z",
+      "updatedAt": "2026-12-09T09:30:00Z",
+      "allowedActions": [
+        "SCORE_LEAD"
+      ]
+    }
+  ],
+  "leadScores": [
+    {
+      "clientId": 3,
+      "clientName": "Vikram Singh",
+      "clientEmail": "vikram.singh@example.com",
+      "inquiryType": "PRICE_NEGOTIATION",
+      "inquiryId": 3,
+      "inquiryStatus": "IN_PROGRESS",
+      "assignedEmployeeName": "Sales Manager",
+      "score": 77,
+      "priority": "Hot",
+      "breakdown": {
+        "purchasing_history": 24,
+        "inquiry_type": 18,
+        "reservation_status": 15,
+        "inquiry_frequency": 9,
+        "response_engagement": 5,
+        "vehicle_price_band": 6
+      },
+      "cached": true,
+      "scoredAt": "2026-12-22T05:00:00Z",
+      "aiAvailable": true
+    },
+    {
+      "clientId": 2,
+      "clientName": "Priya Patel",
+      "clientEmail": "priya.patel@example.com",
+      "inquiryType": "TEST_DRIVE",
+      "inquiryId": 2,
+      "inquiryStatus": "IN_PROGRESS",
+      "assignedEmployeeName": "Sales Manager",
+      "score": 46,
+      "priority": "Warm",
+      "breakdown": {
+        "purchasing_history": 0,
+        "inquiry_type": 20,
+        "reservation_status": 0,
+        "inquiry_frequency": 15,
+        "response_engagement": 5,
+        "vehicle_price_band": 6
+      },
+      "cached": true,
+      "scoredAt": "2026-12-22T05:00:00Z",
+      "aiAvailable": true
+    },
+    {
+      "clientId": 2,
+      "clientName": "Priya Patel",
+      "clientEmail": "priya.patel@example.com",
+      "inquiryType": "FINANCING",
+      "inquiryId": 4,
+      "inquiryStatus": "RESPONDED",
+      "assignedEmployeeName": "Sales Manager",
+      "score": 48,
+      "priority": "Warm",
+      "breakdown": {
+        "purchasing_history": 0,
+        "inquiry_type": 15,
+        "reservation_status": 0,
+        "inquiry_frequency": 15,
+        "response_engagement": 10,
+        "vehicle_price_band": 8
+      },
+      "cached": true,
+      "scoredAt": "2026-12-22T05:00:00Z",
+      "aiAvailable": true
+    },
+    {
+      "clientId": 4,
+      "clientName": "Anjali Gupta",
+      "clientEmail": "anjali.gupta@example.com",
+      "inquiryType": "VEHICLE_INFO",
+      "inquiryId": 1,
+      "inquiryStatus": "OPEN",
+      "score": 14,
+      "priority": "Cold",
+      "breakdown": {
+        "purchasing_history": 0,
+        "inquiry_type": 5,
+        "reservation_status": 0,
+        "inquiry_frequency": 5,
+        "response_engagement": 0,
+        "vehicle_price_band": 4
+      },
+      "cached": true,
+      "scoredAt": "2026-12-22T05:00:00Z",
+      "aiAvailable": true
+    }
+  ],
+  "reservations": [
+    {
+      "id": 1,
+      "carId": 2,
+      "carVin": "C2026DV0000000004",
+      "vehicle": {
+        "type": "CAR",
+        "id": 2,
+        "vinNumber": "C2026DV0000000004",
+        "registrationNumber": "DL01CD2001",
+        "make": "Hyundai",
+        "model": "Santro",
+        "variant": "Sportz Mt",
+        "year": 2021,
+        "color": "Typhoon Silver",
+        "sellingPrice": 519000,
+        "status": "RESERVED",
+        "primaryImageUrl": "https://placehold.co/960x640?text=Hyundai+Santro"
+      },
+      "clientId": 3,
+      "clientName": "Vikram Singh",
+      "clientEmail": "vikram.singh@example.com",
+      "reservationDate": "2026-12-18T09:30:00Z",
+      "expiryDate": "2026-12-25T09:30:00Z",
+      "status": "CONFIRMED",
+      "depositAmount": 20000,
+      "depositPaid": true,
+      "notes": "Converted from inquiry ID: 3",
+      "createdAt": "2026-12-18T09:30:00Z",
+      "updatedAt": "2026-12-18T09:30:00Z",
+      "allowedActions": [
+        "EDIT",
+        "CANCEL",
+        "MARK_DEPOSIT_UNPAID",
+        "CONVERT_TO_SALE"
+      ]
+    },
+    {
+      "id": 2,
+      "carId": 5,
+      "carVin": "C2026DV0000000001",
+      "vehicle": {
+        "type": "CAR",
+        "id": 5,
+        "vinNumber": "C2026DV0000000001",
+        "registrationNumber": "MH12AB1001",
+        "make": "Maruti Suzuki",
+        "model": "Alto K10",
+        "variant": "Vxi",
+        "year": 2020,
+        "color": "Pearl White",
+        "sellingPrice": 335000,
+        "status": "SOLD",
+        "primaryImageUrl": "https://placehold.co/960x640?text=Maruti+Suzuki+Alto+K10"
+      },
+      "clientId": 1,
+      "clientName": "Rahul Sharma",
+      "clientEmail": "rahul.sharma@example.com",
+      "reservationDate": "2026-12-10T09:30:00Z",
+      "expiryDate": "2026-12-17T09:30:00Z",
+      "status": "FULFILLED",
+      "depositAmount": 15000,
+      "depositPaid": true,
+      "createdAt": "2026-12-10T09:30:00Z",
+      "updatedAt": "2026-12-10T09:30:00Z",
+      "allowedActions": []
+    },
+    {
+      "id": 3,
+      "motorcycleId": 3,
+      "motorcycleVin": "M2026DV0000000009",
+      "vehicle": {
+        "type": "MOTORCYCLE",
+        "id": 3,
+        "vinNumber": "M2026DV0000000009",
+        "registrationNumber": "KA05EG7009",
+        "make": "Royal Enfield",
+        "model": "Classic 350",
+        "variant": "Gunmetal Grey",
+        "year": 2019,
+        "color": "Gunmetal Grey",
+        "sellingPrice": 146000,
+        "status": "AVAILABLE",
+        "primaryImageUrl": "https://placehold.co/960x640?text=Royal+Enfield+Classic+350"
+      },
+      "clientId": 4,
+      "clientName": "Anjali Gupta",
+      "clientEmail": "anjali.gupta@example.com",
+      "reservationDate": "2026-12-02T09:30:00Z",
+      "expiryDate": "2026-12-09T09:30:00Z",
+      "status": "EXPIRED",
+      "depositAmount": 5000,
+      "depositPaid": false,
+      "createdAt": "2026-12-02T09:30:00Z",
+      "updatedAt": "2026-12-02T09:30:00Z",
+      "allowedActions": []
+    }
+  ],
+  "sales": [
+    {
+      "id": 1,
+      "carId": 5,
+      "carVin": "C2026DV0000000001",
+      "vehicle": {
+        "type": "CAR",
+        "id": 5,
+        "vinNumber": "C2026DV0000000001",
+        "registrationNumber": "MH12AB1001",
+        "make": "Maruti Suzuki",
+        "model": "Alto K10",
+        "variant": "Vxi",
+        "year": 2020,
+        "color": "Pearl White",
+        "sellingPrice": 335000,
+        "status": "SOLD",
+        "primaryImageUrl": "https://placehold.co/960x640?text=Maruti+Suzuki+Alto+K10"
+      },
+      "clientId": 1,
+      "clientName": "Rahul Sharma",
+      "clientEmail": "rahul.sharma@example.com",
+      "employeeId": 2,
+      "employeeName": "Sales Manager",
+      "saleDate": "2026-12-12T10:30:00Z",
+      "salePrice": 328000,
+      "commissionRate": 2,
+      "totalCommission": 6560,
+      "paymentMethod": "ONLINE",
+      "createdAt": "2026-12-12T10:30:00Z",
+      "updatedAt": "2026-12-12T10:30:00Z"
+    }
+  ],
+  "financialTransactions": [
+    {
+      "id": 6,
+      "transactionType": "FEE",
+      "amount": 85000,
+      "transactionDate": "2026-12-20T09:30:00Z",
+      "description": "Yard rent, December",
+      "paymentMethod": "ONLINE",
+      "vendorName": "MG Road Properties",
+      "createdAt": "2026-12-20T09:30:00Z",
+      "updatedAt": "2026-12-20T09:30:00Z"
+    },
+    {
+      "id": 5,
+      "carId": 2,
+      "carVin": "C2026DV0000000004",
+      "vehicle": {
+        "type": "CAR",
+        "id": 2,
+        "vinNumber": "C2026DV0000000004",
+        "registrationNumber": "DL01CD2001",
+        "make": "Hyundai",
+        "model": "Santro",
+        "variant": "Sportz Mt",
+        "year": 2021,
+        "color": "Typhoon Silver",
+        "sellingPrice": 519000,
+        "status": "RESERVED",
+        "primaryImageUrl": "https://placehold.co/960x640?text=Hyundai+Santro"
+      },
+      "transactionType": "DEPOSIT",
+      "amount": 20000,
+      "transactionDate": "2026-12-18T09:30:00Z",
+      "description": "Reservation deposit",
+      "paymentMethod": "ONLINE",
+      "createdAt": "2026-12-18T09:30:00Z",
+      "updatedAt": "2026-12-18T09:30:00Z"
+    },
+    {
+      "id": 4,
+      "carId": 4,
+      "carVin": "C2026DV0000000014",
+      "vehicle": {
+        "type": "CAR",
+        "id": 4,
+        "vinNumber": "C2026DV0000000014",
+        "registrationNumber": "TN09GH4004",
+        "make": "Renault",
+        "model": "Triber",
+        "variant": "Rxt",
+        "year": 2022,
+        "color": "Metal Mustard",
+        "sellingPrice": 648000,
+        "status": "MAINTENANCE",
+        "primaryImageUrl": "https://placehold.co/960x640?text=Renault+Triber"
+      },
+      "transactionType": "REPAIR",
+      "amount": 8500,
+      "transactionDate": "2026-12-15T09:30:00Z",
+      "description": "Brake pads and front suspension bush",
+      "paymentMethod": "CASH",
+      "vendorName": "Sai Auto Works",
+      "createdAt": "2026-12-15T09:30:00Z",
+      "updatedAt": "2026-12-15T09:30:00Z"
+    },
+    {
+      "id": 3,
+      "carId": 5,
+      "carVin": "C2026DV0000000001",
+      "vehicle": {
+        "type": "CAR",
+        "id": 5,
+        "vinNumber": "C2026DV0000000001",
+        "registrationNumber": "MH12AB1001",
+        "make": "Maruti Suzuki",
+        "model": "Alto K10",
+        "variant": "Vxi",
+        "year": 2020,
+        "color": "Pearl White",
+        "sellingPrice": 335000,
+        "status": "SOLD",
+        "primaryImageUrl": "https://placehold.co/960x640?text=Maruti+Suzuki+Alto+K10"
+      },
+      "transactionType": "SALE",
+      "amount": 328000,
+      "transactionDate": "2026-12-12T10:30:00Z",
+      "description": "Sale transaction for car VIN: C2026DV0000000001",
+      "paymentMethod": "ONLINE",
+      "saleId": 1,
+      "createdAt": "2026-12-12T10:30:00Z",
+      "updatedAt": "2026-12-12T10:30:00Z"
+    },
+    {
+      "id": 2,
+      "motorcycleId": 2,
+      "motorcycleVin": "M2026DV0000000005",
+      "vehicle": {
+        "type": "MOTORCYCLE",
+        "id": 2,
+        "vinNumber": "M2026DV0000000005",
+        "registrationNumber": "MH12AC5005",
+        "make": "TVS",
+        "model": "Jupiter",
+        "variant": "ZX",
+        "year": 2021,
+        "color": "Matte Grey",
+        "sellingPrice": 82000,
+        "status": "INSPECTION_PENDING",
+        "primaryImageUrl": "https://placehold.co/960x640?text=TVS+Jupiter"
+      },
+      "transactionType": "PURCHASE",
+      "amount": 63000,
+      "transactionDate": "2026-12-10T09:30:00Z",
+      "description": "Purchase from owner",
+      "paymentMethod": "CHEQUE",
+      "vendorName": "Private seller",
+      "createdAt": "2026-12-10T09:30:00Z",
+      "updatedAt": "2026-12-10T09:30:00Z"
+    },
+    {
+      "id": 1,
+      "carId": 4,
+      "carVin": "C2026DV0000000014",
+      "vehicle": {
+        "type": "CAR",
+        "id": 4,
+        "vinNumber": "C2026DV0000000014",
+        "registrationNumber": "TN09GH4004",
+        "make": "Renault",
+        "model": "Triber",
+        "variant": "Rxt",
+        "year": 2022,
+        "color": "Metal Mustard",
+        "sellingPrice": 648000,
+        "status": "MAINTENANCE",
+        "primaryImageUrl": "https://placehold.co/960x640?text=Renault+Triber"
+      },
+      "transactionType": "PURCHASE",
+      "amount": 575000,
+      "transactionDate": "2026-11-02T09:30:00Z",
+      "description": "Purchase from owner",
+      "paymentMethod": "ONLINE",
+      "vendorName": "Private seller",
+      "createdAt": "2026-11-02T09:30:00Z",
+      "updatedAt": "2026-11-02T09:30:00Z"
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Call Priya Patel about the test drive",
+      "description": "Offer Wednesday or Thursday afternoon.",
+      "status": "TODO",
+      "assigneeId": 2,
+      "assigneeName": "Sales Manager",
+      "createdById": 1,
+      "createdByName": "Admin User",
+      "dueDate": "2026-12-23T11:00:00Z",
+      "priority": "HIGH",
+      "tags": [
+        "follow-up"
+      ],
+      "createdAt": "2026-12-15T09:30:00Z",
+      "updatedAt": "2026-12-15T09:30:00Z",
+      "allowedActions": [
+        "EDIT",
+        "CHANGE_STATUS:IN_PROGRESS"
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Photograph new arrivals at MG Road Hub",
+      "description": "Front, rear, interior and odometer for each vehicle.",
+      "status": "IN_PROGRESS",
+      "assigneeId": 3,
+      "assigneeName": "Inspector Lead",
+      "createdById": 5,
+      "createdByName": "Store Manager",
+      "dueDate": "2026-12-20T12:00:00Z",
+      "priority": "MEDIUM",
+      "tags": [
+        "photos",
+        "inventory"
+      ],
+      "createdAt": "2026-12-15T09:30:00Z",
+      "updatedAt": "2026-12-15T09:30:00Z",
+      "allowedActions": []
+    },
+    {
+      "id": 3,
+      "title": "Check the Triber repair invoice",
+      "description": "Compare with the inspection estimate.",
+      "status": "REVIEW",
+      "assigneeId": 4,
+      "assigneeName": "Finance Officer",
+      "createdById": 1,
+      "createdByName": "Admin User",
+      "dueDate": "2026-12-24T12:00:00Z",
+      "priority": "LOW",
+      "tags": [
+        "finance"
+      ],
+      "createdAt": "2026-12-15T09:30:00Z",
+      "updatedAt": "2026-12-15T09:30:00Z",
+      "allowedActions": []
+    },
+    {
+      "id": 4,
+      "title": "Update capacity for Whitefield",
+      "description": "",
+      "status": "DONE",
+      "assigneeId": 5,
+      "assigneeName": "Store Manager",
+      "createdById": 1,
+      "createdByName": "Admin User",
+      "dueDate": "2026-12-14T12:00:00Z",
+      "priority": "LOW",
+      "tags": [],
+      "createdAt": "2026-12-15T09:30:00Z",
+      "updatedAt": "2026-12-15T09:30:00Z",
+      "allowedActions": []
+    }
+  ],
+  "events": [
+    {
+      "id": 1,
+      "type": "VIEWING",
+      "carId": 3,
+      "carVin": "C2026DV0000000006",
+      "vehicle": {
+        "type": "CAR",
+        "id": 3,
+        "vinNumber": "C2026DV0000000006",
+        "registrationNumber": "DL01CD2003",
+        "make": "Tata",
+        "model": "Tiago",
+        "variant": "Revotron Xt",
+        "year": 2022,
+        "color": "Pure Silver",
+        "sellingPrice": 555000,
+        "status": "AVAILABLE"
+      },
+      "title": "Tiago viewing with Priya Patel",
+      "startTime": "2026-12-23T10:00:00Z",
+      "endTime": "2026-12-23T10:45:00Z",
+      "clientId": 2,
+      "clientName": "Priya Patel",
+      "attendees": [
+        {
+          "id": 2,
+          "name": "Sales Manager"
+        }
+      ],
+      "location": "Hebbal Branch",
+      "notes": "Bring the service record.",
+      "createdAt": "2026-12-20T09:30:00Z",
+      "updatedAt": "2026-12-20T09:30:00Z"
+    },
+    {
+      "id": 2,
+      "type": "DELIVERY",
+      "carId": 2,
+      "carVin": "C2026DV0000000004",
+      "vehicle": {
+        "type": "CAR",
+        "id": 2,
+        "vinNumber": "C2026DV0000000004",
+        "registrationNumber": "DL01CD2001",
+        "make": "Hyundai",
+        "model": "Santro",
+        "variant": "Sportz Mt",
+        "year": 2021,
+        "color": "Typhoon Silver",
+        "sellingPrice": 519000,
+        "status": "RESERVED",
+        "primaryImageUrl": "https://placehold.co/960x640?text=Hyundai+Santro"
+      },
+      "title": "Santro handover to Vikram Singh",
+      "startTime": "2026-12-24T05:30:00Z",
+      "endTime": "2026-12-24T06:30:00Z",
+      "clientId": 3,
+      "clientName": "Vikram Singh",
+      "attendees": [
+        {
+          "id": 2,
+          "name": "Sales Manager"
+        },
+        {
+          "id": 5,
+          "name": "Store Manager"
+        }
+      ],
+      "location": "Hebbal Branch",
+      "notes": "Final payment before handover.",
+      "createdAt": "2026-12-20T09:30:00Z",
+      "updatedAt": "2026-12-20T09:30:00Z"
+    },
+    {
+      "id": 3,
+      "type": "MEETING",
+      "motorcycleId": 3,
+      "motorcycleVin": "M2026DV0000000009",
+      "vehicle": {
+        "type": "MOTORCYCLE",
+        "id": 3,
+        "vinNumber": "M2026DV0000000009",
+        "registrationNumber": "KA05EG7009",
+        "make": "Royal Enfield",
+        "model": "Classic 350",
+        "variant": "Gunmetal Grey",
+        "year": 2019,
+        "color": "Gunmetal Grey",
+        "sellingPrice": 146000,
+        "status": "AVAILABLE",
+        "primaryImageUrl": "https://placehold.co/960x640?text=Royal+Enfield+Classic+350"
+      },
+      "title": "Price review: Classic 350",
+      "startTime": "2026-12-26T08:30:00Z",
+      "endTime": "2026-12-26T09:00:00Z",
+      "attendees": [
+        {
+          "id": 1,
+          "name": "Admin User"
+        },
+        {
+          "id": 2,
+          "name": "Sales Manager"
+        }
+      ],
+      "location": "MG Road Hub",
+      "notes": "In stock for three months.",
+      "createdAt": "2026-12-20T09:30:00Z",
+      "updatedAt": "2026-12-20T09:30:00Z"
+    },
+    {
+      "id": 4,
+      "type": "MEETING",
+      "title": "Weekly sales meeting",
+      "startTime": "2026-12-28T04:00:00Z",
+      "endTime": "2026-12-28T04:30:00Z",
+      "attendees": [
+        {
+          "id": 1,
+          "name": "Admin User"
+        },
+        {
+          "id": 2,
+          "name": "Sales Manager"
+        },
+        {
+          "id": 5,
+          "name": "Store Manager"
+        }
+      ],
+      "location": "MG Road Hub",
+      "notes": "Open leads and year-end targets.",
+      "createdAt": "2026-12-20T09:30:00Z",
+      "updatedAt": "2026-12-20T09:30:00Z"
+    }
+  ],
+  "notifications": [
+    {
+      "id": 3,
+      "eventId": 3,
+      "recipientType": "EMPLOYEE",
+      "recipientId": 2,
+      "channel": "IN_APP",
+      "status": "SENT",
+      "severity": "INFO",
+      "title": "New Task Assigned",
+      "message": "Task \"Call Priya Patel about the test drive\" has been assigned to you by Admin User. Due: 2026-12-23",
+      "eventType": "TASK_ASSIGNED",
+      "entityType": "Task",
+      "entityId": 1,
+      "read": false,
+      "sentAt": "2026-12-22T03:45:00Z",
+      "createdAt": "2026-12-22T03:45:00Z",
+      "updatedAt": "2026-12-22T03:45:00Z"
+    },
+    {
+      "id": 2,
+      "eventId": 2,
+      "recipientType": "EMPLOYEE",
+      "recipientId": 2,
+      "channel": "IN_APP",
+      "status": "SENT",
+      "severity": "INFO",
+      "title": "New Inquiry Assigned",
+      "message": "A new inquiry (#2) has been assigned to you by Admin User. Client: Priya Patel",
+      "eventType": "INQUIRY_ASSIGNED",
+      "entityType": "Inquiry",
+      "entityId": 2,
+      "read": false,
+      "sentAt": "2026-12-20T09:30:00Z",
+      "createdAt": "2026-12-20T09:30:00Z",
+      "updatedAt": "2026-12-20T09:30:00Z"
+    },
+    {
+      "id": 1,
+      "eventId": 1,
+      "recipientType": "EMPLOYEE",
+      "recipientId": 2,
+      "channel": "IN_APP",
+      "status": "SENT",
+      "severity": "INFO",
+      "title": "New Sale Recorded",
+      "message": "Sale #1 recorded for Car ID: 5 to Rahul Sharma. Amount: 328000",
+      "eventType": "SALE_COMPLETED",
+      "entityType": "Sale",
+      "entityId": 1,
+      "read": true,
+      "sentAt": "2026-12-12T10:31:00Z",
+      "readAt": "2026-12-12T10:31:00Z",
+      "createdAt": "2026-12-12T10:31:00Z",
+      "updatedAt": "2026-12-12T10:31:00Z"
+    }
+  ],
+  "dashboards": {
+    "ADMIN": {
+      "overview": {
+        "totalCars": 176,
+        "availableCars": 92,
+        "reservedCars": 11,
+        "totalMotorcycles": 94,
+        "availableMotorcycles": 48,
+        "reservedMotorcycles": 6,
+        "totalVehicles": 270,
+        "availableVehicles": 140,
+        "reservedVehicles": 17,
+        "soldCarsThisMonth": 6,
+        "activeInquiries": 23,
+        "activeReservations": 17,
+        "totalEmployees": 14,
+        "activeEmployees": 13
+      },
+      "revenue": {
+        "totalRevenue": 30895000,
+        "monthlyRevenue": 2860000,
+        "ytdRevenue": 30895000,
+        "averageSalePrice": 461119.4,
+        "revenueTrend": [
+          {
+            "month": 1,
+            "monthName": "Jan",
+            "revenue": 1840000,
+            "salesCount": 4
+          },
+          {
+            "month": 2,
+            "monthName": "Feb",
+            "revenue": 2110000,
+            "salesCount": 5
+          },
+          {
+            "month": 3,
+            "monthName": "Mar",
+            "revenue": 1975000,
+            "salesCount": 4
+          },
+          {
+            "month": 4,
+            "monthName": "Apr",
+            "revenue": 2360000,
+            "salesCount": 5
+          },
+          {
+            "month": 5,
+            "monthName": "May",
+            "revenue": 2590000,
+            "salesCount": 6
+          },
+          {
+            "month": 6,
+            "monthName": "Jun",
+            "revenue": 2280000,
+            "salesCount": 5
+          },
+          {
+            "month": 7,
+            "monthName": "Jul",
+            "revenue": 2715000,
+            "salesCount": 6
+          },
+          {
+            "month": 8,
+            "monthName": "Aug",
+            "revenue": 2940000,
+            "salesCount": 6
+          },
+          {
+            "month": 9,
+            "monthName": "Sep",
+            "revenue": 2620000,
+            "salesCount": 6
+          },
+          {
+            "month": 10,
+            "monthName": "Oct",
+            "revenue": 3180000,
+            "salesCount": 7
+          },
+          {
+            "month": 11,
+            "monthName": "Nov",
+            "revenue": 3425000,
+            "salesCount": 7
+          },
+          {
+            "month": 12,
+            "monthName": "Dec",
+            "revenue": 2860000,
+            "salesCount": 6
+          }
+        ]
+      },
+      "inventory": {
+        "byStatus": {
+          "AVAILABLE": 92,
+          "RESERVED": 11,
+          "SOLD": 61,
+          "MAINTENANCE": 12
+        },
+        "motorcyclesByStatus": {
+          "AVAILABLE": 48,
+          "RESERVED": 6,
+          "SOLD": 27,
+          "MAINTENANCE": 5,
+          "INSPECTION_PENDING": 4,
+          "ON_HOLD": 2,
+          "DAMAGED": 1,
+          "TRANSFER_PENDING": 1,
+          "EXPORTED": 0
+        },
+        "byType": {
+          "CAR": 115,
+          "MOTORCYCLE": 67
+        },
+        "totalValue": 52640000,
+        "avgAge": 47.5,
+        "agingInventory": [
+          {
+            "vehicleType": "CAR",
+            "vehicleId": 3,
+            "carId": 3,
+            "vinNumber": "C2026DV0000000006",
+            "make": "Tata",
+            "model": "Tiago",
+            "year": 2022,
+            "daysInInventory": 99,
+            "purchasePrice": 495000
+          },
+          {
+            "vehicleType": "MOTORCYCLE",
+            "vehicleId": 3,
+            "vinNumber": "M2026DV0000000009",
+            "make": "Royal Enfield",
+            "model": "Classic 350",
+            "year": 2019,
+            "daysInInventory": 93,
+            "purchasePrice": 118000
+          }
+        ]
+      },
+      "recentActivities": [
+        {
+          "id": 1,
+          "type": "SALE",
+          "description": "Car C2026DV0000000001 sold",
+          "amount": 328000,
+          "entityType": "SALE",
+          "entityId": "1",
+          "timestamp": "2026-12-12T10:30:00Z",
+          "performedBy": "Sales Manager"
+        }
+      ],
+      "topEmployees": [
+        {
+          "employeeId": 2,
+          "employeeName": "Sales Manager",
+          "position": "Sales Manager",
+          "salesCount": 3,
+          "totalCommission": 24800,
+          "totalRevenue": 1240000
+        }
+      ],
+      "alerts": {
+        "expiringReservations": 3,
+        "inspectionsDue": 12,
+        "locationCapacityWarnings": 1,
+        "details": [
+          {
+            "type": "EXPIRING_RESERVATIONS",
+            "severity": "WARN",
+            "message": "3 reservation(s) expiring soon",
+            "entityType": "RESERVATION"
+          }
+        ]
+      },
+      "notifications": {
+        "unreadCount": 0,
+        "recent": []
+      }
+    },
+    "SALES": {
+      "personalStats": {
+        "activeInquiries": 7,
+        "convertedInquiries": 3,
+        "activeReservations": 4,
+        "salesThisMonth": 3,
+        "commissionEarned": 24800,
+        "conversionRate": 30.0
+      },
+      "pipeline": {
+        "inquiriesByStatus": {
+          "OPEN": 4,
+          "IN_PROGRESS": 3,
+          "RESPONDED": 3,
+          "CLOSED": 18
+        },
+        "followUpToday": 3,
+        "followUpThisWeek": 5
+      },
+      "performance": {
+        "monthlySales": 3,
+        "monthlyTarget": 5,
+        "targetProgress": 60.0,
+        "salesTrend": [
+          {
+            "month": 1,
+            "monthName": "Jan",
+            "revenue": 410000,
+            "salesCount": 1
+          },
+          {
+            "month": 2,
+            "monthName": "Feb",
+            "revenue": 820000,
+            "salesCount": 2
+          },
+          {
+            "month": 3,
+            "monthName": "Mar",
+            "revenue": 395000,
+            "salesCount": 1
+          },
+          {
+            "month": 4,
+            "monthName": "Apr",
+            "revenue": 905000,
+            "salesCount": 2
+          },
+          {
+            "month": 5,
+            "monthName": "May",
+            "revenue": 1260000,
+            "salesCount": 3
+          },
+          {
+            "month": 6,
+            "monthName": "Jun",
+            "revenue": 880000,
+            "salesCount": 2
+          },
+          {
+            "month": 7,
+            "monthName": "Jul",
+            "revenue": 1190000,
+            "salesCount": 3
+          },
+          {
+            "month": 8,
+            "monthName": "Aug",
+            "revenue": 1405000,
+            "salesCount": 3
+          },
+          {
+            "month": 9,
+            "monthName": "Sep",
+            "revenue": 1010000,
+            "salesCount": 2
+          },
+          {
+            "month": 10,
+            "monthName": "Oct",
+            "revenue": 1530000,
+            "salesCount": 3
+          },
+          {
+            "month": 11,
+            "monthName": "Nov",
+            "revenue": 1720000,
+            "salesCount": 4
+          },
+          {
+            "month": 12,
+            "monthName": "Dec",
+            "revenue": 1240000,
+            "salesCount": 3
+          }
+        ],
+        "avgSaleValue": 413333.33
+      },
+      "quickActions": {
+        "pendingResponses": 4,
+        "followUpsDue": 3,
+        "expiringReservations": 1,
+        "items": []
+      },
+      "availableInventory": {
+        "totalAvailable": 140,
+        "byType": {
+          "CAR": 92,
+          "MOTORCYCLE": 48
+        },
+        "newArrivals": 19,
+        "featured": [
+          {
+            "vehicleType": "CAR",
+            "vehicleId": 1,
+            "carId": 1,
+            "vinNumber": "C2026DV0000000002",
+            "make": "Maruti Suzuki",
+            "model": "Alto K10",
+            "year": 2021,
+            "sellingPrice": 389000,
+            "status": "AVAILABLE"
+          },
+          {
+            "vehicleType": "CAR",
+            "vehicleId": 3,
+            "carId": 3,
+            "vinNumber": "C2026DV0000000006",
+            "make": "Tata",
+            "model": "Tiago",
+            "year": 2022,
+            "sellingPrice": 555000,
+            "status": "AVAILABLE"
+          },
+          {
+            "vehicleType": "MOTORCYCLE",
+            "vehicleId": 1,
+            "vinNumber": "M2026DV0000000002",
+            "make": "Hero",
+            "model": "Splendor +",
+            "year": 2021,
+            "sellingPrice": 78000,
+            "status": "AVAILABLE"
+          },
+          {
+            "vehicleType": "MOTORCYCLE",
+            "vehicleId": 3,
+            "vinNumber": "M2026DV0000000009",
+            "make": "Royal Enfield",
+            "model": "Classic 350",
+            "year": 2019,
+            "sellingPrice": 146000,
+            "status": "AVAILABLE"
+          }
+        ]
+      },
+      "notifications": {
+        "unreadCount": 2,
+        "recent": [
+          {
+            "id": 3,
+            "type": "TASK_ASSIGNED",
+            "subject": "New Task Assigned",
+            "body": "Task \"Call Priya Patel about the test drive\" has been assigned to you by Admin User. Due: 2026-12-23",
+            "entityType": "Task",
+            "entityId": "1",
+            "severity": "INFO",
+            "createdAt": "2026-12-22T03:45:00Z",
+            "isRead": false
+          },
+          {
+            "id": 2,
+            "type": "INQUIRY_ASSIGNED",
+            "subject": "New Inquiry Assigned",
+            "body": "A new inquiry (#2) has been assigned to you by Admin User. Client: Priya Patel",
+            "entityType": "Inquiry",
+            "entityId": "2",
+            "severity": "INFO",
+            "createdAt": "2026-12-20T09:30:00Z",
+            "isRead": false
+          },
+          {
+            "id": 1,
+            "type": "SALE_COMPLETED",
+            "subject": "New Sale Recorded",
+            "body": "Sale #1 recorded for Car ID: 5 to Rahul Sharma. Amount: 328000",
+            "entityType": "Sale",
+            "entityId": "1",
+            "severity": "INFO",
+            "createdAt": "2026-12-12T10:31:00Z",
+            "isRead": true
+          }
+        ]
+      }
+    },
+    "INSPECTOR": {
+      "inspectionQueue": {
+        "pendingInspections": 12,
+        "scheduledToday": 1,
+        "scheduledThisWeek": 4,
+        "overdue": 5
+      },
+      "personalStats": {
+        "completedThisMonth": 14,
+        "totalCompleted": 212,
+        "passRate": 81.6,
+        "avgRepairCost": 6420
+      },
+      "vehicleStatus": {
+        "needingInspection": 12,
+        "failedInspections": 9,
+        "inMaintenance": 17
+      },
+      "assignedTasks": {
+        "total": 6,
+        "highPriority": 2,
+        "dueToday": 1
+      },
+      "locationSummary": [
+        {
+          "locationId": 1,
+          "locationName": "MG Road Hub",
+          "vehicleCount": 60,
+          "pendingInspections": 5
+        },
+        {
+          "locationId": 2,
+          "locationName": "Hebbal Branch",
+          "vehicleCount": 52,
+          "pendingInspections": 3
+        },
+        {
+          "locationId": 3,
+          "locationName": "Electronic City Storage",
+          "vehicleCount": 20,
+          "pendingInspections": 1
+        },
+        {
+          "locationId": 4,
+          "locationName": "Whitefield Facility",
+          "vehicleCount": 50,
+          "pendingInspections": 3
+        }
+      ],
+      "recentInspections": [
+        {
+          "inspectionId": 2,
+          "carId": 4,
+          "vinNumber": "C2026DV0000000014",
+          "make": "Renault",
+          "model": "Triber",
+          "inspectionDate": "2026-12-14",
+          "inspectionPass": false,
+          "estimatedRepairCost": 9000
+        },
+        {
+          "inspectionId": 1,
+          "carId": 1,
+          "vinNumber": "C2026DV0000000002",
+          "make": "Maruti Suzuki",
+          "model": "Alto K10",
+          "inspectionDate": "2026-12-01",
+          "inspectionPass": true,
+          "estimatedRepairCost": 0
+        }
+      ],
+      "notifications": {
+        "unreadCount": 0,
+        "recent": []
+      }
+    },
+    "FINANCE": {
+      "financialOverview": {
+        "totalRevenue": 30895000,
+        "totalExpenses": 24350000,
+        "netProfit": 6545000,
+        "profitMargin": 21.18,
+        "cashFlow": 6545000
+      },
+      "transactions": {
+        "completedThisMonth": 38,
+        "recentTransactions": [
+          {
+            "transactionId": 6,
+            "transactionType": "FEE",
+            "amount": 85000,
+            "transactionDate": "2026-12-20T09:30:00Z",
+            "description": "Yard rent, December"
+          },
+          {
+            "transactionId": 5,
+            "transactionType": "DEPOSIT",
+            "amount": 20000,
+            "transactionDate": "2026-12-18T09:30:00Z",
+            "description": "Reservation deposit"
+          },
+          {
+            "transactionId": 4,
+            "transactionType": "REPAIR",
+            "amount": 8500,
+            "transactionDate": "2026-12-15T09:30:00Z",
+            "description": "Brake pads and front suspension bush"
+          },
+          {
+            "transactionId": 3,
+            "transactionType": "SALE",
+            "amount": 328000,
+            "transactionDate": "2026-12-12T10:30:00Z",
+            "description": "Sale transaction for car VIN: C2026DV0000000001"
+          },
+          {
+            "transactionId": 2,
+            "transactionType": "PURCHASE",
+            "amount": 63000,
+            "transactionDate": "2026-12-10T09:30:00Z",
+            "description": "Purchase from owner"
+          },
+          {
+            "transactionId": 1,
+            "transactionType": "PURCHASE",
+            "amount": 575000,
+            "transactionDate": "2026-11-02T09:30:00Z",
+            "description": "Purchase from owner"
+          }
+        ]
+      },
+      "profitability": {
+        "avgProfitPerVehicle": 41200,
+        "avgMargin": 9.4,
+        "bestPerformingCategory": "Hatchback",
+        "vehicleProfitability": [
+          {
+            "carId": 5,
+            "vehicleType": "CAR",
+            "vinNumber": "C2026DV0000000001",
+            "make": "Maruti Suzuki",
+            "model": "Alto K10",
+            "sellingPrice": 328000
+          }
+        ]
+      },
+      "aging": {
+        "pendingDeposits": 4
+      },
+      "budgetTracking": {
+        "totalBudget": 30000000,
+        "spent": 24350000,
+        "remaining": 5650000,
+        "utilizationRate": 81.17
+      },
+      "notifications": {
+        "unreadCount": 0,
+        "recent": []
+      }
+    },
+    "STORE_MANAGER": {
+      "locationOverview": {
+        "totalLocations": 4,
+        "managedLocations": 4,
+        "totalCapacity": 290,
+        "currentOccupancy": 182,
+        "utilizationRate": 62.76
+      },
+      "vehicleDistribution": {
+        "byLocation": {
+          "MG Road Hub": 60,
+          "Hebbal Branch": 52,
+          "Electronic City Storage": 20,
+          "Whitefield Facility": 50
+        },
+        "byStatus": {
+          "AVAILABLE": 92,
+          "RESERVED": 11,
+          "SOLD": 61,
+          "MAINTENANCE": 12
+        },
+        "motorcyclesByStatus": {
+          "AVAILABLE": 48,
+          "RESERVED": 6,
+          "SOLD": 27,
+          "MAINTENANCE": 5,
+          "INSPECTION_PENDING": 4,
+          "ON_HOLD": 2,
+          "DAMAGED": 1,
+          "TRANSFER_PENDING": 1,
+          "EXPORTED": 0
+        },
+        "byType": {
+          "CAR": 115,
+          "MOTORCYCLE": 67
+        }
+      },
+      "movements": {
+        "todayMovements": 3,
+        "thisWeekMovements": 8,
+        "recentMovements": [
+          {
+            "movementId": 2,
+            "vehicleType": "CAR",
+            "vehicleId": 4,
+            "carId": 4,
+            "vinNumber": "C2026DV0000000014",
+            "fromLocation": "MG Road Hub",
+            "toLocation": "Whitefield Facility",
+            "movedAt": "2026-12-15T06:40:00Z",
+            "movedBy": "Store Manager"
+          },
+          {
+            "movementId": 1,
+            "vehicleType": "CAR",
+            "vehicleId": 2,
+            "carId": 2,
+            "vinNumber": "C2026DV0000000004",
+            "fromLocation": "Electronic City Storage",
+            "toLocation": "Hebbal Branch",
+            "movedAt": "2026-12-06T11:05:00Z",
+            "movedBy": "Store Manager"
+          }
+        ]
+      },
+      "capacityAlerts": {
+        "nearFullLocations": 2,
+        "underutilizedLocations": 1,
+        "recommendations": [
+          {
+            "type": "NEAR_FULL",
+            "locationName": "Hebbal Branch",
+            "message": "Location is near capacity",
+            "currentOccupancy": 52,
+            "capacity": 60
+          },
+          {
+            "type": "UNDERUTILIZED",
+            "locationName": "Electronic City Storage",
+            "message": "Location has excess capacity",
+            "currentOccupancy": 20,
+            "capacity": 80
+          },
+          {
+            "type": "NEAR_FULL",
+            "locationName": "Whitefield Facility",
+            "message": "Location is near capacity",
+            "currentOccupancy": 50,
+            "capacity": 50
+          }
+        ]
+      },
+      "maintenanceStatus": {
+        "vehiclesInMaintenance": 17,
+        "byLocation": {
+          "Whitefield Facility": 9,
+          "MG Road Hub": 6,
+          "Hebbal Branch": 2
+        }
+      },
+      "performance": {
+        "avgTurnoverDays": 61.4,
+        "fastestMovingCategory": "Hatchback",
+        "slowestMovingCategory": "MOTORCYCLE"
+      },
+      "notifications": {
+        "unreadCount": 0,
+        "recent": []
+      }
+    }
+  }
+}

@@ -17,7 +17,7 @@ digraph ReservationStatus {
   PENDING -> CONFIRMED [label=" PUT /reservations/{id} {status: CONFIRMED}"];
   PENDING -> PENDING [label=" deposit-status {depositPaid}"];
   CONFIRMED -> CONFIRMED [label=" deposit-status {depositPaid}"];
-  CONFIRMED -> SOLD [label=" convert-to-sale {employeeId?}\n[depositPaid = true]"];
+  CONFIRMED -> SOLD [label=" convert-to-sale {employeeId?, salePrice?, …}\n[depositPaid = true]"];
   PENDING -> CANCELLED [label=" cancel"];
   CONFIRMED -> CANCELLED [label=" cancel"];
   PENDING -> EXPIRED [label=" scheduler [expiryDate < now]", style=dashed];

@@ -1,5 +1,6 @@
 package com.wheelshiftpro.utils;
 
+import com.wheelshiftpro.security.PurchasePriceAccess;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -40,7 +41,9 @@ public final class PageRequests {
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
         Sort requested = parse(SortContextHolder.get());
-        return PageRequest.of(safePage, safeSize, requested.isSorted() ? requested : defaultSort);
+        Sort sort = requested.isSorted() ? requested : defaultSort;
+        PurchasePriceAccess.assertMaySortBy(sort);
+        return PageRequest.of(safePage, safeSize, sort);
     }
 
     static Sort parse(List<String> sortParams) {

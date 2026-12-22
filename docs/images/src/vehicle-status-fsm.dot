@@ -15,7 +15,7 @@ digraph VehicleStatus {
   start -> AVAILABLE [label=" createVehicle [VIN unique, location has capacity]"];
   AVAILABLE -> MAINTENANCE [label=" PUT /status {MAINTENANCE}"];
   MAINTENANCE -> AVAILABLE [label=" PUT /status {AVAILABLE}"];
-  AVAILABLE -> RESERVED [label=" createReservation | convertInquiry\n| TEST_DRIVE event"];
+  AVAILABLE -> RESERVED [label=" createReservation | convertInquiry"];
   RESERVED -> AVAILABLE [label=" cancel | expire (scheduler)"];
   RESERVED -> SOLD [label=" createSale | convertToSale\n[CONFIRMED & deposit paid]"];
   AVAILABLE -> SOLD [label=" createSale (direct)"];

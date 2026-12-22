@@ -26,7 +26,7 @@ public enum PermissionCode {
     MOTORCYCLES_WRITE(Perm.MOTORCYCLES_WRITE, "Vehicles", "Create and update motorcycles, move them, change their status, VIN/registration checks"),
     MOTORCYCLES_DELETE(Perm.MOTORCYCLES_DELETE, "Vehicles", "Delete motorcycles"),
     INVENTORY_STATISTICS(Perm.INVENTORY_STATISTICS, "Vehicles", "Car inventory statistics, motorcycle counts by status and average selling price"),
-    INVENTORY_VALUE(Perm.INVENTORY_VALUE, "Vehicles", "Total inventory value of cars and motorcycles"),
+    INVENTORY_VALUE(Perm.INVENTORY_VALUE, "Vehicles", "Vehicle purchase price and profit, total inventory value of cars and motorcycles"),
     VEHICLE_MODELS_READ(Perm.VEHICLE_MODELS_READ, "Vehicles", "View car and motorcycle models (makes, variants, fuel/body types)"),
     VEHICLE_MODELS_WRITE(Perm.VEHICLE_MODELS_WRITE, "Vehicles", "Create and update car and motorcycle models"),
     VEHICLE_MODELS_DELETE(Perm.VEHICLE_MODELS_DELETE, "Vehicles", "Delete car and motorcycle models"),

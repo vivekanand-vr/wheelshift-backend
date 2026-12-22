@@ -1,5 +1,6 @@
 package com.wheelshiftpro.service.impl.notifications;
 
+import com.wheelshiftpro.repository.notifications.PushDeviceRepository;
 import com.wheelshiftpro.exception.ForbiddenException;
 import com.wheelshiftpro.dto.request.notifications.CreateNotificationEventRequest;
 import com.wheelshiftpro.dto.request.notifications.CreateNotificationJobRequest;
@@ -61,6 +62,7 @@ public class NotificationServiceImpl implements NotificationService {
     private final NotificationKafkaProducer kafkaProducer;
     private final EmployeeRepository employeeRepository;
     private final AuditService auditService;
+    private final PushDeviceRepository pushDeviceRepository;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -140,11 +142,16 @@ public class NotificationServiceImpl implements NotificationService {
                 Long recipientId = Long.parseLong(recipientIdObj.toString());
                 RecipientType recipientType = RecipientType.valueOf(recipientTypeObj.toString());
                 
-                // IN_APP job with preference checks; an EMAIL job too when the recipient opted in to EMAIL
+                // IN_APP job with preference checks; an EMAIL job too when the recipient opted in to EMAIL,
+                // and a PUSH job when they use the mobile app
                 List<NotificationJob> jobs = new java.util.ArrayList<>();
                 createJobForRecipient(event, recipientType, recipientId, NotificationChannel.IN_APP).ifPresent(jobs::add);
                 if (emailEnabled(event, recipientType, recipientId)) {
                     createJobForRecipient(event, recipientType, recipientId, NotificationChannel.EMAIL).ifPresent(jobs::add);
+                }
+                // PUSH needs a phone with the app; registering one is the opt-in, a PUSH preference can turn it off
+                if (recipientType == RecipientType.EMPLOYEE && !pushDeviceRepository.findReachable(recipientId).isEmpty()) {
+                    createJobForRecipient(event, recipientType, recipientId, NotificationChannel.PUSH).ifPresent(jobs::add);
                 }
                 return jobs;
             } catch (Exception e) {
@@ -369,6 +376,17 @@ public class NotificationServiceImpl implements NotificationService {
                     "Notification " + jobId + " marked as read for recipient " + job.getRecipientId());
         }
 
+        // Opened from the phone's push notification: the same item in the inbox is read too
+        if (job.getChannel() == NotificationChannel.PUSH) {
+            jobRepository.findByDedupKey(generateDedupKey(job.getEvent().getId(), job.getRecipientType(),
+                            job.getRecipientId(), NotificationChannel.IN_APP))
+                    .filter(inbox -> inbox.getReadAt() == null)
+                    .ifPresent(inbox -> {
+                        inbox.setReadAt(LocalDateTime.now());
+                        jobRepository.save(inbox);
+                    });
+        }
+
         return mapToJobResponse(job);
     }
     
@@ -502,6 +520,7 @@ public class NotificationServiceImpl implements NotificationService {
                 .title(title)
                 .message(message)
                 .eventType(event.getEventType())
+                .severity(event.getSeverity())
                 .entityType(event.getEntityType())
                 .entityId(event.getEntityId())
                 .build();

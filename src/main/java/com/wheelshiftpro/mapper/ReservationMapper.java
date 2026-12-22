@@ -23,6 +23,7 @@ public interface ReservationMapper {
     @Mapping(target = "clientEmail", source = "client.email")
     @Mapping(target = "reservationDocumentIds", expression = "java(FileUrlBuilder.splitToList(entity.getReservationDocumentIds()))")
     @Mapping(target = "reservationDocumentUrls", expression = "java(FileUrlBuilder.buildFileUrls(entity.getReservationDocumentIds()))")
+    @Mapping(target = "vehicle", expression = "java(VehicleSummaries.of(entity.getCar(), entity.getMotorcycle()))")
     ReservationResponse toResponse(Reservation entity);
 
     List<ReservationResponse> toResponseList(List<Reservation> entities);

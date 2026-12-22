@@ -90,12 +90,22 @@ public class MotorcycleController {
 
     @GetMapping("/search")
     @PreAuthorize("hasAuthority('" + Perm.MOTORCYCLES_READ + "')")
-    @Operation(summary = "Search motorcycles", description = "Search motorcycles by keyword (VIN, registration, make, model)")
+    @Operation(summary = "Search motorcycles", description = "Search motorcycles by any combination of filters, all optional")
     public ResponseEntity<ApiResponse<PageResponse<MotorcycleResponse>>> searchMotorcycles(
-            @Parameter(description = "Search term") @RequestParam String searchTerm,
+            @Parameter(description = "Keyword in VIN, registration number, make or model") @RequestParam(required = false) String searchTerm,
+            @Parameter(description = "VIN filter (partial match)") @RequestParam(required = false) String vin,
+            @Parameter(description = "Status filter") @RequestParam(required = false) MotorcycleStatus status,
+            @Parameter(description = "Storage location filter") @RequestParam(required = false) Long storageLocationId,
+            @Parameter(description = "Brand (make) filter") @RequestParam(required = false) String brand,
+            @Parameter(description = "Model filter") @RequestParam(required = false) String model,
+            @Parameter(description = "Minimum manufacture year") @RequestParam(required = false) Integer minYear,
+            @Parameter(description = "Maximum manufacture year") @RequestParam(required = false) Integer maxYear,
+            @Parameter(description = "Minimum selling price") @RequestParam(required = false) BigDecimal minPrice,
+            @Parameter(description = "Maximum selling price") @RequestParam(required = false) BigDecimal maxPrice,
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Page size") @RequestParam(defaultValue = "20") int size) {
-        PageResponse<MotorcycleResponse> response = motorcycleService.searchMotorcycles(searchTerm, page, size);
+        PageResponse<MotorcycleResponse> response = motorcycleService.searchMotorcycles(searchTerm, vin, status,
+                storageLocationId, brand, model, minYear, maxYear, minPrice, maxPrice, page, size);
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 

@@ -26,6 +26,8 @@ public class FinancialTransactionResponse {
     private String carVin;
     private Long motorcycleId;
     private String motorcycleVin;
+    /** Make, model, price, photo … of the linked vehicle; null without one. */
+    private VehicleSummaryResponse vehicle;
     private TransactionType transactionType;
     private BigDecimal amount;
     private com.wheelshiftpro.enums.PaymentMethod paymentMethod;

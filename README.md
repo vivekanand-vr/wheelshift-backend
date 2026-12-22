@@ -103,6 +103,9 @@ SPRING_MAIL_USERNAME=
 SPRING_MAIL_PASSWORD=
 NOTIFICATION_EMAIL_FROM=no-reply@wheelshift.local
 
+# Push notifications to the mobile app: Firebase service-account file (empty: pushes are only logged)
+FCM_CREDENTIALS_FILE=
+
 # First administrator on a new non-dev installation (remove after the first start)
 BOOTSTRAP_ADMIN_EMAIL=
 BOOTSTRAP_ADMIN_PASSWORD=
@@ -126,7 +129,7 @@ Never hardcode secrets in `application.properties` or any committed file. In pro
 | Language | Java 17 |
 | Build | Maven 3.9+, JaCoCo, OWASP dependency-check |
 | Database | MySQL 8.0 |
-| ORM / Schema | Spring Data JPA (Hibernate) + Flyway (V1–V42) |
+| ORM / Schema | Spring Data JPA (Hibernate) + Flyway (V1–V47) |
 | Mapping | MapStruct 1.5.5 + Lombok |
 | JSON | Jackson 3 (API) with a UTC `…Z` date-time contract |
 | Security | Spring Security 7, JWT (JJWT 0.12), method security on every endpoint |
@@ -179,14 +182,14 @@ Five dashboards — Admin, Sales, Inspector, Finance, Store Manager — and `GET
 - Escalation guards: nobody changes their own access; SUPER_ADMIN/ADMIN roles and anything of a SUPER_ADMIN only by a SUPER_ADMIN; last SUPER_ADMIN protected
 - **Data scopes** enforced in every module, in the query (lists, totals, statistics, dashboards) and on by-id calls: LOCATION by the vehicle's storage location, ASSIGNMENT by owner ("my" inquiries, tasks, sales, events, clients, reservations), DEPARTMENT by the owner's department (include/exclude, fail-closed) — see [docs/rbac/README.md](docs/rbac/README.md) §6; **record ACLs** grant access to a single car, client, inquiry, reservation, sale or transaction
 - Endpoint access is decided by permission (`@PreAuthorize("hasAuthority('cars:write')")` on every method, verified by `EndpointAccessMatrixTest`); record ACLs widen it per record and data scopes narrow what each employee sees
-- Stateless JWT; login never reveals whether an email exists; self-service password and profile updates
+- Stateless JWT, plus refresh tokens for the mobile app; login never reveals whether an email exists; self-service password and profile updates
 - Audit log for every write (REGULAR / HIGH / CRITICAL)
 
 ![Request pipeline](docs/images/request-pipeline.png)
 
 ### Notifications
-- Channels: in-app and email; per-employee preferences (opt-out, severity threshold, quiet hours, digest)
-- Asynchronous delivery through Kafka (`notification.jobs.inapp` / `.email`), manual acknowledgement
+- Channels: in-app, email and push (mobile app, through Firebase); per-employee preferences (opt-out, severity threshold, quiet hours, digest)
+- Asynchronous delivery through Kafka (`notification.jobs.inapp` / `.email` / `.push`), manual acknowledgement
 - Real-time push over SSE: `GET /api/v1/notifications/stream/me`, authenticated by Bearer header or a one-time ticket (`POST /notifications/stream-ticket`) for native `EventSource`; heartbeat every 25 s
 - Typed event catalogue (`NotificationEventType`: `INQUIRY_ASSIGNED`, `TASK_OVERDUE`, `SALE_COMPLETED`, …)
 
@@ -286,6 +289,11 @@ Schema is managed by **Flyway**; migrations run automatically on startup.
 | V40 | `password_reset_tokens` (password reset, invitations) |
 | V41 | Release vehicles left `RESERVED` by expired reservations (data fix) |
 | V42 | `notification_jobs.last_attempt_at` + retry indexes |
+| V43 | Ledger rows without a vehicle (overheads) |
+| V44 | Release cars reserved by test-drive events (data fix) |
+| V45 | `inquiries.follow_up_date` |
+| V46 | `refresh_tokens` (mobile sessions) |
+| V47 | `push_devices` (push notifications) |
 
 Migration files: `src/main/resources/db/migration/`. Manual rollback scripts: `src/main/resources/db/rollbacks/`.
 
@@ -352,7 +360,7 @@ See [postman/README.md](postman/README.md) for import steps and the full Newman 
 | Self-service account (password, profile) | ✅ Complete |
 | Audit logging | ✅ Complete |
 | AI recommendations & lead scoring | ✅ Complete |
-| Database migrations (V42, rollback script for every migration from V27) | ✅ Complete |
+| Database migrations (V47, rollback script for every migration from V27) | ✅ Complete |
 | Docker setup | ✅ Complete |
 | Observability (Actuator, Prometheus, X-Request-Id) | ✅ Complete |
 | Distributed scheduling (ShedLock) | ✅ Complete |
@@ -374,6 +382,7 @@ Known gaps (ACL grants only widen GET/PUT by id; file downloads not checked agai
 | [docs/ONBOARDING.md](docs/ONBOARDING.md) | Two-week onboarding plan for a new maintainer, code map, known gaps |
 | [docs/deployment/KAFKA.md](docs/deployment/KAFKA.md) | Kafka in production (managed service, enforced settings, ACLs) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Architecture, folder conventions, how to add features and migrations |
+| [docs/design/README.md](docs/design/README.md) | Design brief for web and mobile prototypes: roles, flows, screens, field-level data contract, sample data |
 | [docs/FRONTEND_IMPLEMENTATION_PLAN.md](docs/FRONTEND_IMPLEMENTATION_PLAN.md) | API contract, module build order and endpoint index for the frontend |
 | [docs/BUSINESS_LOGIC.md](docs/BUSINESS_LOGIC.md) | Business rules for every operation, with state machine diagrams |
 | [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) | Implementation and test coverage tracker, known gaps |

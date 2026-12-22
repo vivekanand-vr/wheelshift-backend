@@ -91,11 +91,13 @@ public class InquiryController {
     public ResponseEntity<ApiResponse<PageResponse<InquiryResponse>>> searchInquiries(
             @Parameter(description = "Client ID filter") @RequestParam(required = false) Long clientId,
             @Parameter(description = "Inquiry status filter") @RequestParam(required = false) InquiryStatus status,
+            @Parameter(description = "Assigned employee ID filter (\"my leads\")") @RequestParam(required = false) Long assignedEmployeeId,
+            @Parameter(description = "Open or in-progress inquiries with a follow-up date on or before this day") @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate followUpBy,
             @Parameter(description = "Start date filter") @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
             @Parameter(description = "End date filter") @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
             @Parameter(description = "Page number") @RequestParam(defaultValue = "0") int page,
             @Parameter(description = "Page size") @RequestParam(defaultValue = "20") int size) {
-        PageResponse<InquiryResponse> response = inquiryService.searchInquiries(clientId, status, startDate, endDate, page, size);
+        PageResponse<InquiryResponse> response = inquiryService.searchInquiries(clientId, status, assignedEmployeeId, followUpBy, startDate, endDate, page, size);
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 

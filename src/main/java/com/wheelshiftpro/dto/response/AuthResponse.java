@@ -51,4 +51,11 @@ public class AuthResponse {
      */
     private String accessToken;
     private String tokenType;
+
+    /**
+     * Only with {@code rememberMe}: exchange it at {@code POST /auth/refresh} for a new session. Works once; keep the
+     * one from the latest response, in the phone's secure storage.
+     */
+    private String refreshToken;
+    private Instant refreshTokenExpiresAt;
 }

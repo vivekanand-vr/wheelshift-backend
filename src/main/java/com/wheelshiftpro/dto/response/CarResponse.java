@@ -1,5 +1,7 @@
 package com.wheelshiftpro.dto.response;
 
+import com.wheelshiftpro.enums.FuelType;
+import com.wheelshiftpro.enums.TransmissionType;
 import com.wheelshiftpro.enums.CarStatus;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -26,6 +28,9 @@ public class CarResponse {
     private String carModelMake;
     private String carModelModel;
     private String carModelVariant;
+    private FuelType fuelType;
+    private TransmissionType transmissionType;
+    private String bodyType;
     private String vinNumber;
     private String registrationNumber;
     private Integer year;
@@ -36,6 +41,7 @@ public class CarResponse {
     private Long storageLocationId;
     private String storageLocationName;
     private LocalDate purchaseDate;
+    /** Administrators only ({@code inventory:value}); left out for everyone else. */
     private BigDecimal purchasePrice;
     private BigDecimal sellingPrice;
 

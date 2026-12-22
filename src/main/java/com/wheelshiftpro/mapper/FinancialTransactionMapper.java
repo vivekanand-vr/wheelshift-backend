@@ -24,6 +24,7 @@ public interface FinancialTransactionMapper {
     @Mapping(target = "transactionFileIds", expression = "java(FileUrlBuilder.splitToList(transaction.getTransactionFileIds()))")
     @Mapping(target = "transactionFileUrls", expression = "java(FileUrlBuilder.buildFileUrls(transaction.getTransactionFileIds()))")
     @Mapping(target = "saleId", source = "sale.id")
+    @Mapping(target = "vehicle", expression = "java(VehicleSummaries.of(transaction.getCar(), transaction.getMotorcycle()))")
     FinancialTransactionResponse toResponse(FinancialTransaction transaction);
 
     /**
@@ -31,8 +32,8 @@ public interface FinancialTransactionMapper {
      */
     @Mapping(target = "id", ignore = true)
     @Mapping(target = "sale", ignore = true)
-    @Mapping(source = "carId", target = "car.id")
-    @Mapping(source = "motorcycleId", target = "motorcycle.id")
+    @Mapping(target = "car", ignore = true) // set in the service
+    @Mapping(target = "motorcycle", ignore = true)
     @Mapping(target = "transactionFileIds", expression = "java(FileUrlBuilder.joinList(request.getTransactionFileIds()))")
     FinancialTransaction toEntity(FinancialTransactionRequest request);
 
@@ -48,8 +49,8 @@ public interface FinancialTransactionMapper {
     @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
     @Mapping(target = "id", ignore = true)
     @Mapping(target = "sale", ignore = true)
-    @Mapping(source = "carId", target = "car.id")
-    @Mapping(source = "motorcycleId", target = "motorcycle.id")
+    @Mapping(target = "car", ignore = true) // set in the service
+    @Mapping(target = "motorcycle", ignore = true)
     @Mapping(target = "transactionFileIds", source = "transactionFileIds", qualifiedByName = "joinFileIds")
     void updateEntityFromRequest(FinancialTransactionRequest request, @MappingTarget FinancialTransaction transaction);
 }

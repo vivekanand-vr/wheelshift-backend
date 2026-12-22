@@ -24,6 +24,8 @@ public class ReservationResponse {
     private String carVin;
     private Long motorcycleId;
     private String motorcycleVin;
+    /** Make, model, price, photo … of the linked vehicle; null without one. */
+    private VehicleSummaryResponse vehicle;
     private Long clientId;
     private String clientName;
     private String clientEmail;

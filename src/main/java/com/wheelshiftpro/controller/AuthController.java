@@ -57,6 +57,16 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.success("Login successful", response));
     }
 
+    @PostMapping("/refresh")
+    @Operation(summary = "Refresh the session",
+               description = "Exchanges the refreshToken from a login with rememberMe for a new accessToken and refreshToken. "
+                       + "Works once per token: store the new one. 401 SESSION_EXPIRED when it is unknown, used, expired "
+                       + "or revoked; then log in again.")
+    public ResponseEntity<ApiResponse<AuthResponse>> refresh(
+            @Valid @RequestBody com.wheelshiftpro.dto.request.RefreshTokenRequest request) {
+        return ResponseEntity.ok(ApiResponse.success("Session refreshed", authService.refresh(request.getRefreshToken())));
+    }
+
     @PostMapping("/forgot-password")
     @Operation(summary = "Forgot password",
                description = "Emails a single-use reset link (30 minutes) when the address belongs to an active employee. "
@@ -152,8 +162,13 @@ public class AuthController {
 
     @PostMapping("/logout")
     @Operation(summary = "Logout", description = "Logout current user (client should discard JWT token). "
-            + "Only this device: other sessions stay signed in. Use POST /logout-all to revoke every token.")
-    public ResponseEntity<ApiResponse<Void>> logout() {
+            + "Only this device: other sessions stay signed in. Use POST /logout-all to revoke every token. "
+            + "The mobile app sends its refreshToken and pushToken, which stop working.")
+    public ResponseEntity<ApiResponse<Void>> logout(
+            @Valid @RequestBody(required = false) com.wheelshiftpro.dto.request.LogoutRequest request) {
+        if (request != null) {
+            authService.logout(request);
+        }
         SecurityContextHolder.clearContext();
         return ResponseEntity.ok(ApiResponse.<Void>success(
                 "Logout successful. Please discard the JWT token on client side.", null));

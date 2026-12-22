@@ -7,7 +7,7 @@ A two-week plan for a Java/Spring developer who takes over this backend. Deployi
 
 WheelShift Pro is the backend for a used-vehicle (cars and motorcycles) dealership: inventory, storage locations,
 inspections, clients, inquiries, reservations, sales and the finance ledger, tasks and events, role-based
-dashboards, in-app and email notifications, and file storage. One Spring Boot 4 / Java 17 application, MySQL,
+dashboards, in-app, email and push notifications, and file storage. One Spring Boot 4 / Java 17 application, MySQL,
 Redis, Kafka (notifications only), optional AI service. REST API under `/api/v1`, JWT authentication, 20+ controllers.
 
 ```
@@ -81,7 +81,7 @@ You are done with day 1 when you can log in, create a car through Swagger and se
 | `scheduler` | Six `@Scheduled` jobs (reminders, overdue tasks, reservation expiry, storage capacity, digest, republish). |
 | `exception` | `GlobalExceptionHandler`: every error becomes the same `ErrorResponse` shape with a stable `code`. |
 | `client` | HTTP client of the AI service. |
-| `src/main/resources/db/migration` | Flyway `V1`–`V42`. |
+| `src/main/resources/db/migration` | Flyway `V1`–`V47`. |
 | `src/test` | Unit tests, `it/` integration tests on real MySQL (Testcontainers), `ArchitectureRulesTest` (layer rules). |
 
 ## Things that surprise people
