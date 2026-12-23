@@ -169,4 +169,25 @@ class SalesAndLedgerIT extends IntegrationTestBase {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales WHERE car_id = ?", Long.class, f.car().getId()))
                 .isEqualTo(1);
     }
+
+    @Test
+    @DisplayName("deleting a car sale removes it, and the car can be sold again")
+    void carSaleDeleted() {
+        record Fixture(Car car, Client client, Employee seller) {}
+        Fixture f = committed(() -> new Fixture(car(location(10, 1, 0), CarStatus.AVAILABLE, "8000"), client(), employee()));
+        SaleRequest request = new SaleRequest();
+        request.setCarId(f.car().getId());
+        request.setClientId(f.client().getId());
+        request.setEmployeeId(f.seller().getId());
+        request.setSaleDate(LocalDateTime.now().minusMinutes(1));
+        request.setSalePrice(new BigDecimal("9000"));
+
+        saleService.deleteSale(saleService.createSale(request).getId());
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM sales WHERE car_id = ?", Long.class, f.car().getId()))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT status FROM cars WHERE id = ?", String.class, f.car().getId()))
+                .isEqualTo("AVAILABLE");
+        assertThat(saleService.createSale(request).getId()).isNotNull();
+    }
 }

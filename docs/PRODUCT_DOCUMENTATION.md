@@ -491,7 +491,7 @@ The backend is a single Spring Boot application. Requests pass through the secur
 
 ## 8. Database Overview
 
-The database has **30+ tables** managed through Flyway versioned migrations (V1–V47).
+The database has **30+ tables** managed through Flyway versioned migrations (V1–V49).
 
 | Group | Tables |
 |-------|--------|

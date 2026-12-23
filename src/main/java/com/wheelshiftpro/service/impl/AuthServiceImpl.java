@@ -105,7 +105,7 @@ public class AuthServiceImpl implements AuthService {
         response.setAccessToken(jwt);
         response.setTokenType("Bearer");
         response.setMessage("Login successful");
-        if (request.isRememberMe()) {
+        if (Boolean.TRUE.equals(request.getRememberMe())) {
             addRefreshToken(response, refreshTokenService.issue(employee));
         }
         log.info("Login successful for employee {}", employee.getId());
@@ -181,7 +181,7 @@ public class AuthServiceImpl implements AuthService {
         response.setAccessToken(jwt);
         response.setTokenType("Bearer");
         response.setMessage("Password changed. Sessions on other devices have been signed out.");
-        if (request.isRememberMe()) {
+        if (Boolean.TRUE.equals(request.getRememberMe())) {
             addRefreshToken(response, refreshTokenService.issue(saved));
         }
         return response;

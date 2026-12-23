@@ -129,7 +129,7 @@ Never hardcode secrets in `application.properties` or any committed file. In pro
 | Language | Java 17 |
 | Build | Maven 3.9+, JaCoCo, OWASP dependency-check |
 | Database | MySQL 8.0 |
-| ORM / Schema | Spring Data JPA (Hibernate) + Flyway (V1–V47) |
+| ORM / Schema | Spring Data JPA (Hibernate) + Flyway (V1–V49) |
 | Mapping | MapStruct 1.5.5 + Lombok |
 | JSON | Jackson 3 (API) with a UTC `…Z` date-time contract |
 | Security | Spring Security 7, JWT (JJWT 0.12), method security on every endpoint |
@@ -294,6 +294,8 @@ Schema is managed by **Flyway**; migrations run automatically on startup.
 | V45 | `inquiries.follow_up_date` |
 | V46 | `refresh_tokens` (mobile sessions) |
 | V47 | `push_devices` (push notifications) |
+| V48 | `reservations.car_id` nullable (motorcycle reservations) |
+| V49 | Movement history is deleted with its car |
 
 Migration files: `src/main/resources/db/migration/`. Manual rollback scripts: `src/main/resources/db/rollbacks/`.
 
@@ -360,7 +362,7 @@ See [postman/README.md](postman/README.md) for import steps and the full Newman 
 | Self-service account (password, profile) | ✅ Complete |
 | Audit logging | ✅ Complete |
 | AI recommendations & lead scoring | ✅ Complete |
-| Database migrations (V47, rollback script for every migration from V27) | ✅ Complete |
+| Database migrations (V49, rollback script for every migration from V27) | ✅ Complete |
 | Docker setup | ✅ Complete |
 | Observability (Actuator, Prometheus, X-Request-Id) | ✅ Complete |
 | Distributed scheduling (ShedLock) | ✅ Complete |

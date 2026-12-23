@@ -24,5 +24,5 @@ public class LoginRequest {
     private String password;
 
     /** True to also get a {@code refreshToken} (mobile app). Leave it out in a browser. */
-    private boolean rememberMe;
+    private Boolean rememberMe; // not a primitive: Jackson 3 rejects a body that leaves out a primitive (400)
 }

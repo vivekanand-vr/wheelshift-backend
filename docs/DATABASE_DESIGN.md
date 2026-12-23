@@ -800,9 +800,9 @@ Entity → File ID (VARCHAR) → File Metadata Table → S3 Storage Path
 - Application code remains unchanged
 - URLs updated automatically via file_metadata table
 
-## Recent Schema Changes (V15–V47)
+## Recent Schema Changes (V15–V49)
 
-### V28–V47 at a glance (December 2026)
+### V28–V49 at a glance (December 2026)
 
 | Version | Change | Why |
 |---------|--------|-----|
@@ -826,6 +826,8 @@ Entity → File ID (VARCHAR) → File Metadata Table → S3 Storage Path
 | V45 | `inquiries.follow_up_date`, index `idx_inquiry_employee_follow_up` | follow-ups on the sales dashboard and in the lead list |
 | V46 | table `refresh_tokens` | long sessions for the mobile app (only the SHA-256 hash is stored) |
 | V47 | table `push_devices` | phones that receive push notifications |
+| V48 | `reservations.car_id` nullable | motorcycle reservations have no car and could not be saved |
+| V49 | `fk_movement_car` with `ON DELETE CASCADE` | a car that was ever moved could not be deleted (motorcycles already cascade) |
 
 Every migration from V27 on has a script in `src/main/resources/db/rollbacks/` (enforced by `MigrationRollbackCoverageTest`); `MigrationsIT` applies all of them to a fresh MySQL 8.
 
@@ -976,4 +978,4 @@ Every migration from V27 on has a script in `src/main/resources/db/rollbacks/` (
 ---
 
 **Last Updated:** December 22, 2026
-**Version:** 2.9 (V43–V47: optional vehicle on transactions, test-drive repair, follow-up date, refresh tokens, push devices; V28–V42: token revocation, concurrency control, ledger links, workflow notifications, password reset tokens, notification retries; V24–V27: nullable vehicle FKs, event attendees, repeat reservations)
+**Version:** 2.10 (V48–V49: motorcycle reservations, deleting moved cars; V43–V47: optional vehicle on transactions, test-drive repair, follow-up date, refresh tokens, push devices; V28–V42: token revocation, concurrency control, ledger links, workflow notifications, password reset tokens, notification retries; V24–V27: nullable vehicle FKs, event attendees, repeat reservations)

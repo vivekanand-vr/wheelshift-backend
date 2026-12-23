@@ -81,7 +81,7 @@ You are done with day 1 when you can log in, create a car through Swagger and se
 | `scheduler` | Six `@Scheduled` jobs (reminders, overdue tasks, reservation expiry, storage capacity, digest, republish). |
 | `exception` | `GlobalExceptionHandler`: every error becomes the same `ErrorResponse` shape with a stable `code`. |
 | `client` | HTTP client of the AI service. |
-| `src/main/resources/db/migration` | Flyway `V1`–`V47`. |
+| `src/main/resources/db/migration` | Flyway `V1`–`V49`. |
 | `src/test` | Unit tests, `it/` integration tests on real MySQL (Testcontainers), `ArchitectureRulesTest` (layer rules). |
 
 ## Things that surprise people

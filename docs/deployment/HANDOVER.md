@@ -9,7 +9,7 @@ Everything an operator needs to run WheelShift Pro backend in production. For th
 | Component | Required | Notes |
 |---|---|---|
 | **Backend** (this repo) | yes | Spring Boot 4.0.3, Java 17, one container from the `production` stage of the [Dockerfile](../../Dockerfile). Port 8080. Stateless: scale horizontally (scheduled jobs are protected by ShedLock in Redis). |
-| **MySQL 8.0** | yes | Schema is created and migrated by Flyway at startup (47 migrations, `V1`–`V47`). |
+| **MySQL 8.0** | yes | Schema is created and migrated by Flyway at startup (49 migrations, `V1`–`V49`). |
 | **Redis 7** | yes | Cache, scheduler locks (ShedLock), login rate limits, SSE fan-out. The `prod` profile connects with **TLS on** (`spring.data.redis.ssl.enabled=true`). |
 | **Kafka** (3+ brokers, TLS + SASL) | yes | Notification delivery only. A managed service is recommended. See [KAFKA.md](KAFKA.md). |
 | **Object storage** (S3 or S3-compatible) | recommended | `FILE_STORAGE_TYPE=s3` is the prod default. `local` needs a persistent volume at `/app/uploads`. |

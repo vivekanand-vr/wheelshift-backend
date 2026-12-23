@@ -357,6 +357,8 @@ public class SaleServiceImpl implements SaleService {
             Car car = sale.getCar();
             StorageLocationOccupancy.occupy(storageLocationRepository, car.getStorageLocation(), VehicleType.CAR);
             car.setStatus(CarStatus.AVAILABLE);
+            // Car.sale cascades: while the car still points at the sale, the flush would undo the delete below
+            car.setSale(null);
             carRepository.save(car);
             consumed = reservationRepository.findByCarIdAndStatusIn(car.getId(), RESERVATIONS_UNDONE_BY_SALE_DELETE);
         }
