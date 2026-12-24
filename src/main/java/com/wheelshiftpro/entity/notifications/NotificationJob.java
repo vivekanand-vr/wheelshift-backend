@@ -24,7 +24,8 @@ public class NotificationJob {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     
-    @ManyToOne(fetch = FetchType.LAZY)
+    // Eager: the Kafka consumers and the re-publisher read the event outside a transaction
+    @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "event_id", nullable = false)
     private NotificationEvent event;
     
