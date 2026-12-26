@@ -8,6 +8,7 @@ import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.ClientResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
 import com.wheelshiftpro.enums.ClientStatus;
+import com.wheelshiftpro.service.AllowedActionsService;
 import com.wheelshiftpro.service.ClientService;
 import com.wheelshiftpro.security.Perm;
 import io.swagger.v3.oas.annotations.Operation;
@@ -29,6 +30,7 @@ import java.util.List;
 public class ClientController {
 
     private final ClientService clientService;
+    private final AllowedActionsService allowedActionsService;
 
     @PostMapping
     @PreAuthorize("hasAuthority('" + Perm.CLIENTS_WRITE + "')")
@@ -56,6 +58,7 @@ public class ClientController {
     public ResponseEntity<ApiResponse<ClientResponse>> getClientById(
             @Parameter(description = "Client ID") @PathVariable Long id) {
         ClientResponse response = clientService.getClientById(id);
+        response.setAllowedActions(allowedActionsService.forClient(response));
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 

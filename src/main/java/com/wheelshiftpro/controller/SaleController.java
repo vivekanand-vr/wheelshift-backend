@@ -6,6 +6,7 @@ import com.wheelshiftpro.dto.request.SaleRequest;
 import com.wheelshiftpro.dto.response.ApiResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
 import com.wheelshiftpro.dto.response.SaleResponse;
+import com.wheelshiftpro.service.AllowedActionsService;
 import com.wheelshiftpro.service.SaleService;
 import com.wheelshiftpro.security.Perm;
 import io.swagger.v3.oas.annotations.Operation;
@@ -30,6 +31,7 @@ import java.time.LocalDateTime;
 public class SaleController {
 
     private final SaleService saleService;
+    private final AllowedActionsService allowedActionsService;
     private final EmployeeService employeeService;
 
     @PostMapping
@@ -58,6 +60,7 @@ public class SaleController {
     public ResponseEntity<ApiResponse<SaleResponse>> getSaleById(
             @Parameter(description = "Sale ID") @PathVariable Long id) {
         SaleResponse response = saleService.getSaleById(id);
+        response.setAllowedActions(allowedActionsService.forSale(response));
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 

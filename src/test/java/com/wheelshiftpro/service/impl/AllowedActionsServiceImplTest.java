@@ -1,9 +1,12 @@
 package com.wheelshiftpro.service.impl;
 
 import com.wheelshiftpro.dto.response.CarResponse;
+import com.wheelshiftpro.dto.response.ClientResponse;
+import com.wheelshiftpro.dto.response.FinancialTransactionResponse;
 import com.wheelshiftpro.dto.response.InquiryResponse;
 import com.wheelshiftpro.dto.response.MotorcycleResponse;
 import com.wheelshiftpro.dto.response.ReservationResponse;
+import com.wheelshiftpro.dto.response.SaleResponse;
 import com.wheelshiftpro.dto.response.TaskResponse;
 import com.wheelshiftpro.entity.Car;
 import com.wheelshiftpro.entity.Employee;
@@ -14,10 +17,12 @@ import com.wheelshiftpro.enums.InquiryStatus;
 import com.wheelshiftpro.enums.MotorcycleStatus;
 import com.wheelshiftpro.enums.ReservationStatus;
 import com.wheelshiftpro.enums.TaskStatus;
+import com.wheelshiftpro.enums.TransactionType;
 import com.wheelshiftpro.enums.rbac.RoleType;
 import com.wheelshiftpro.repository.CarRepository;
 import com.wheelshiftpro.repository.MotorcycleRepository;
 import com.wheelshiftpro.security.EmployeeUserDetails;
+import com.wheelshiftpro.security.RecordAccess;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -35,6 +40,8 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -42,6 +49,7 @@ class AllowedActionsServiceImplTest {
 
     @Mock CarRepository carRepository;
     @Mock MotorcycleRepository motorcycleRepository;
+    @Mock RecordAccess recordAccess;
 
     @InjectMocks AllowedActionsServiceImpl service;
 
@@ -61,6 +69,42 @@ class AllowedActionsServiceImplTest {
         EmployeeUserDetails details = new EmployeeUserDetails(e);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(details, null, details.getAuthorities()));
+    }
+
+    @Nested
+    @DisplayName("records shared with WRITE")
+    class SharedForWriting {
+
+        @Test
+        @DisplayName("a WRITE grant adds EDIT and nothing else that needs the permission")
+        void writeGrantAddsEdit() {
+            as(1, RoleType.INSPECTOR);
+            when(recordAccess.canWrite(anyString(), eq(7L))).thenReturn(true);
+
+            assertThat(service.forCar(CarResponse.builder().id(7L).status(CarStatus.AVAILABLE).build()))
+                    .containsExactly("EDIT", "CREATE_INSPECTION");
+            assertThat(service.forInquiry(InquiryResponse.builder().id(7L).status(InquiryStatus.OPEN).build()))
+                    .containsExactly("EDIT");
+            assertThat(service.forReservation(
+                    ReservationResponse.builder().id(7L).status(ReservationStatus.CONFIRMED).build()))
+                    .containsExactly("EDIT");
+            assertThat(service.forClient(ClientResponse.builder().id(7L).build())).containsExactly("EDIT");
+            assertThat(service.forSale(SaleResponse.builder().id(7L).build())).containsExactly("EDIT");
+            assertThat(service.forTransaction(FinancialTransactionResponse.builder().id(7L)
+                    .transactionType(TransactionType.REPAIR).build())).containsExactly("EDIT");
+        }
+
+        @Test
+        @DisplayName("without a grant, and on the ledger row of a sale, nothing can be edited")
+        void nothingToEdit() {
+            as(1, RoleType.INSPECTOR);
+            assertThat(service.forClient(ClientResponse.builder().id(7L).build())).isEmpty();
+
+            as(1, RoleType.SUPER_ADMIN);
+            assertThat(service.forTransaction(FinancialTransactionResponse.builder().id(7L)
+                    .transactionType(TransactionType.SALE).build())).isEmpty();
+            assertThat(service.forClient(ClientResponse.builder().id(7L).build())).containsExactly("EDIT");
+        }
     }
 
     @Nested

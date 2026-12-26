@@ -33,4 +33,10 @@ public class ClientResponse {
     private LocalDate lastPurchase;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+
+    /**
+     * Actions the current employee may perform on this record (detail endpoint only; omitted in
+     * lists). See {@code AllowedActionsService} for the vocabulary.
+     */
+    private List<String> allowedActions;
 }

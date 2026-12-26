@@ -84,7 +84,7 @@ public class DataScopeServiceImpl implements DataScopeService {
         scope = dataScopeRepository.save(scope);
         log.info("Scope added successfully with ID: {}", scope.getId());
 
-        auditService.log(AuditCategory.EMPLOYEE, scope.getId(), "CREATE_DATA_SCOPE",
+        auditService.log(AuditCategory.EMPLOYEE, employeeId, "CREATE_DATA_SCOPE",
                 AuditLevel.CRITICAL, resolveCurrentEmployee(),
                 "Employee " + employeeId + " — " + request.getScopeType() + "=" + value + " (" + request.getEffect() + ")");
 
@@ -115,7 +115,7 @@ public class DataScopeServiceImpl implements DataScopeService {
 
         log.info("Scope updated successfully: {}", scopeId);
 
-        auditService.log(AuditCategory.EMPLOYEE, scopeId, "UPDATE_DATA_SCOPE",
+        auditService.log(AuditCategory.EMPLOYEE, scope.getEmployee().getId(), "UPDATE_DATA_SCOPE",
                 AuditLevel.CRITICAL, resolveCurrentEmployee(),
                 "Scope " + scope.getScopeType() + " updated to effect " + scope.getEffect());
 
@@ -134,7 +134,7 @@ public class DataScopeServiceImpl implements DataScopeService {
         dataScopeRepository.delete(scope);
         log.info("Scope removed successfully: {}", scopeId);
 
-        auditService.log(AuditCategory.EMPLOYEE, scopeId, "DELETE_DATA_SCOPE",
+        auditService.log(AuditCategory.EMPLOYEE, employeeId, "DELETE_DATA_SCOPE",
                 AuditLevel.CRITICAL, resolveCurrentEmployee(),
                 "Scope " + scope.getScopeType() + " removed from employee " + employeeId);
     }

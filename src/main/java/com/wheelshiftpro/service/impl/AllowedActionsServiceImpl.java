@@ -1,9 +1,12 @@
 package com.wheelshiftpro.service.impl;
 
 import com.wheelshiftpro.dto.response.CarResponse;
+import com.wheelshiftpro.dto.response.ClientResponse;
+import com.wheelshiftpro.dto.response.FinancialTransactionResponse;
 import com.wheelshiftpro.dto.response.InquiryResponse;
 import com.wheelshiftpro.dto.response.MotorcycleResponse;
 import com.wheelshiftpro.dto.response.ReservationResponse;
+import com.wheelshiftpro.dto.response.SaleResponse;
 import com.wheelshiftpro.dto.response.TaskResponse;
 import com.wheelshiftpro.entity.Car;
 import com.wheelshiftpro.entity.Motorcycle;
@@ -12,11 +15,13 @@ import com.wheelshiftpro.enums.InquiryStatus;
 import com.wheelshiftpro.enums.MotorcycleStatus;
 import com.wheelshiftpro.enums.ReservationStatus;
 import com.wheelshiftpro.enums.TaskStatus;
+import com.wheelshiftpro.enums.TransactionType;
 import com.wheelshiftpro.repository.CarRepository;
 import com.wheelshiftpro.repository.MotorcycleRepository;
 import com.wheelshiftpro.security.CurrentEmployee;
 import com.wheelshiftpro.security.EmployeeUserDetails;
 import com.wheelshiftpro.security.Perm;
+import com.wheelshiftpro.security.RecordAccess;
 import com.wheelshiftpro.service.AllowedActionsService;
 import com.wheelshiftpro.service.TaskTransitions;
 import com.wheelshiftpro.service.VehicleStatusRules;
@@ -55,6 +60,7 @@ public class AllowedActionsServiceImpl implements AllowedActionsService {
 
     private final CarRepository carRepository;
     private final MotorcycleRepository motorcycleRepository;
+    private final RecordAccess recordAccess;
 
     // ── Vehicles ─────────────────────────────────────────────────────────────
 
@@ -74,6 +80,8 @@ public class AllowedActionsServiceImpl implements AllowedActionsService {
                         .filter(s -> s != status)
                         .forEach(s -> actions.add(AllowedActionsService.changeStatus(s)));
             }
+        } else if (recordAccess.canWrite("CAR", car.getId())) {
+            actions.add(EDIT);
         }
         if (perms.contains(Perm.CARS_DELETE) && status != CarStatus.RESERVED) {
             actions.add(DELETE);
@@ -131,7 +139,7 @@ public class AllowedActionsServiceImpl implements AllowedActionsService {
         List<String> actions = new ArrayList<>();
         boolean writer = perms.contains(Perm.INQUIRIES_WRITE);
 
-        if (writer && status != InquiryStatus.CLOSED) {
+        if (status != InquiryStatus.CLOSED && (writer || recordAccess.canWrite("INQUIRY", inquiry.getId()))) {
             actions.add(EDIT);
         }
         if (perms.contains(Perm.INQUIRIES_ASSIGN) && status != InquiryStatus.CLOSED) {
@@ -188,6 +196,8 @@ public class AllowedActionsServiceImpl implements AllowedActionsService {
         if (active && perms.contains(Perm.RESERVATIONS_WRITE)) {
             actions.add(EDIT);
             actions.add(CANCEL);
+        } else if (active && recordAccess.canWrite("RESERVATION", reservation.getId())) {
+            actions.add(EDIT);
         }
         if (active && perms.contains(Perm.RESERVATIONS_DEPOSIT)) {
             actions.add(depositPaid ? MARK_DEPOSIT_UNPAID : MARK_DEPOSIT_PAID);
@@ -225,6 +235,31 @@ public class AllowedActionsServiceImpl implements AllowedActionsService {
             actions.add(DELETE);
         }
         return actions;
+    }
+
+    // ── Clients, sales, financial transactions ───────────────────────────────
+
+    @Override
+    public List<String> forClient(ClientResponse client) {
+        return editIf(Perm.CLIENTS_WRITE, "CLIENT", client.getId());
+    }
+
+    @Override
+    public List<String> forSale(SaleResponse sale) {
+        return editIf(Perm.SALES_UPDATE, "SALE", sale.getId());
+    }
+
+    @Override
+    public List<String> forTransaction(FinancialTransactionResponse transaction) {
+        if (transaction.getTransactionType() == TransactionType.SALE) {
+            return List.of(); // created by a sale: changes only with it
+        }
+        return editIf(Perm.TRANSACTIONS_UPDATE, "TRANSACTION", transaction.getId());
+    }
+
+    private List<String> editIf(String permission, String resourceType, Long id) {
+        return currentPermissions().contains(permission) || recordAccess.canWrite(resourceType, id)
+                ? List.of(EDIT) : List.of();
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────

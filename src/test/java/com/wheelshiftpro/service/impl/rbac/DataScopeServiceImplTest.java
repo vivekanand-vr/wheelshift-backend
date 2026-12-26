@@ -129,7 +129,7 @@ class DataScopeServiceImplTest {
             assertThat(result.getScopeType()).isEqualTo(ScopeType.LOCATION);
             assertThat(result.getScopeValue()).isEqualTo("3");
 
-            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(10L), eq("CREATE_DATA_SCOPE"),
+            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(1L), eq("CREATE_DATA_SCOPE"),
                     eq(AuditLevel.CRITICAL), any(), any());
             verify(notificationEventHelper).notifyEmployee(eq(1L),
                     eq(NotificationEventType.DATA_SCOPE_CHANGED), any(), eq(10L), any());
@@ -301,7 +301,7 @@ class DataScopeServiceImplTest {
 
             assertThat(result).isNotNull();
             assertThat(scope.getEffect()).isEqualTo(ScopeEffect.EXCLUDE);
-            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(5L), eq("UPDATE_DATA_SCOPE"),
+            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(1L), eq("UPDATE_DATA_SCOPE"),
                     eq(AuditLevel.CRITICAL), any(), any());
         }
 
@@ -354,7 +354,7 @@ class DataScopeServiceImplTest {
             dataScopeService.removeScopeFromEmployee(5L);
 
             verify(dataScopeRepository).delete(scope);
-            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(5L), eq("DELETE_DATA_SCOPE"),
+            verify(auditService).log(eq(AuditCategory.EMPLOYEE), eq(1L), eq("DELETE_DATA_SCOPE"),
                     eq(AuditLevel.CRITICAL), any(), any());
         }
 

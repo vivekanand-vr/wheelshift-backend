@@ -38,6 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
@@ -100,6 +101,7 @@ public class AuthServiceImpl implements AuthService {
         String jwt = jwtTokenProvider.generateToken(authentication);
         Employee employee = employeeService.findByEmail(email)
                 .orElseThrow(() -> new BadCredentialsException(INVALID_CREDENTIALS));
+        employeeRepository.markLogin(employee.getId(), LocalDateTime.now());
 
         AuthResponse response = buildSession(employee, jwt);
         response.setAccessToken(jwt);

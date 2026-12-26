@@ -230,7 +230,7 @@ Every endpoint has a typed response, including statistics, dashboards and conver
 | Upload limits | `GET /meta/file-types` |
 | "Assign to…" employee picker (any role) | `GET /employees/lookup?q=&role=&status=ACTIVE` → `{id, name, position, status, roles}` |
 | Client picker | `GET /clients/lookup?q=&status=ACTIVE` → `{id, name, email, phone, status}` |
-| Which buttons to show on a detail page | `allowedActions: string[]` on `GET /cars/{id}`, `/motorcycles/{id}`, `/inquiries/{id}`, `/reservations/{id}`, `/tasks/{id}` |
+| Which buttons to show on a detail page | `allowedActions: string[]` on `GET /cars/{id}`, `/motorcycles/{id}`, `/inquiries/{id}`, `/reservations/{id}`, `/tasks/{id}`; only `EDIT` on `/clients/{id}`, `/sales/{id}`, `/financial-transactions/{id}` |
 
 `allowedActions` vocabulary: `EDIT`, `MOVE`, `DELETE`, `ASSIGN`, `CANCEL`, `CHANGE_STATUS:<STATUS>`, `CREATE_RESERVATION`, `CREATE_INSPECTION`, `CREATE_INQUIRY`, `CONVERT_TO_RESERVATION`, `CONVERT_TO_SALE`, `SCORE_LEAD`, `MARK_DEPOSIT_PAID`, `MARK_DEPOSIT_UNPAID`. They are computed from the caller's permissions (the same ones the action endpoints check) and the record state. Render exactly these actions and hide the rest. It is absent on list items.
 

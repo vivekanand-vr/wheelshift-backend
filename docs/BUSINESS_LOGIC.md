@@ -69,7 +69,7 @@ This document defines all business rules, workflows, side effects, validations, 
 - Business-rule violations (`BusinessException`) return **409** with a `code` (e.g. `INVALID_STATUS_TRANSITION`); `@Valid` body failures return **422**; malformed JSON / bad enum or date values return **400 `MALFORMED_REQUEST`**; missing role returns **403**; a record outside the caller's data scope returns **403 `DATA_SCOPE_DENIED`** (see Cross-Cutting Rules).
 - Action endpoints (status change, move, assign, deposit, conversions) take a **JSON body**. The old query parameters are still accepted but deprecated; the body wins when both are present.
 - Timestamps are UTC ISO-8601 with `Z` (e.g. `2026-12-04T10:15:30Z`).
-- Detail endpoints for cars, motorcycles, inquiries, reservations and tasks return an `allowedActions` array computed from the record status, the caller's roles and (for tasks) the assignee. The rules below are what that array advertises.
+- Detail endpoints for cars, motorcycles, inquiries, reservations and tasks return an `allowedActions` array computed from the record status, the caller's roles and (for tasks) the assignee. A record shared with `WRITE` adds `EDIT`; clients, sales and financial transactions advertise only `EDIT`. The rules below are what that array advertises.
 
 ---
 

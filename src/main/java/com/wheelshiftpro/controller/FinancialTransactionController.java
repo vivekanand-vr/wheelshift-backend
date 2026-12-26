@@ -7,6 +7,7 @@ import com.wheelshiftpro.dto.response.FinancialTransactionResponse;
 import com.wheelshiftpro.dto.response.PageResponse;
 import com.wheelshiftpro.enums.PaymentMethod;
 import com.wheelshiftpro.enums.TransactionType;
+import com.wheelshiftpro.service.AllowedActionsService;
 import com.wheelshiftpro.service.FinancialTransactionService;
 import com.wheelshiftpro.security.Perm;
 import io.swagger.v3.oas.annotations.Operation;
@@ -29,6 +30,7 @@ import java.time.LocalDate;
 public class FinancialTransactionController {
 
     private final FinancialTransactionService financialTransactionService;
+    private final AllowedActionsService allowedActionsService;
 
     @PostMapping
     @Operation(summary = "Create a new financial transaction", description = "Creates a new financial transaction record")
@@ -56,6 +58,7 @@ public class FinancialTransactionController {
     public ResponseEntity<ApiResponse<FinancialTransactionResponse>> getFinancialTransactionById(
             @Parameter(description = "Financial Transaction ID") @PathVariable Long id) {
         FinancialTransactionResponse response = financialTransactionService.getTransactionById(id);
+        response.setAllowedActions(allowedActionsService.forTransaction(response));
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 

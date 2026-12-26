@@ -38,6 +38,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.time.LocalDateTime;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.Optional;
@@ -128,6 +129,7 @@ class AuthServiceImplTest {
             verify(loginAttemptService).checkAllowed(EMAIL, IP);
             verify(loginAttemptService).recordSuccess(EMAIL);
             verify(loginAttemptService, never()).recordFailure(any(), any());
+            verify(employeeRepository).markLogin(eq(12L), any(LocalDateTime.class));
         }
 
         @Test
